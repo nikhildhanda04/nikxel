@@ -592,7 +592,7 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
                 ["title": e.title, "help": e.help, "text": (try? String(contentsOf: e.url, encoding: .utf8)) ?? ""]
             } ?? NSNull(),
             "erp": ["connected": ERP.isConnected, "waiting": erpWaiting, "problem": erpProblem,
-                    "url": NikxelSettings.erpURL ?? (ERP.isConnected ? ERP.base : "")],
+                    "url": ERP.isConnected ? ERP.base : (NikxelSettings.erpURL ?? "")],
             "templateEditor": template.map { slug -> [String: Any] in
                 ["slug": slug, "name": SummaryTemplates.displayName(for: slug), "shipped": SummaryTemplates.isShipped(slug),
                  "text": (try? String(contentsOf: SummaryTemplates.url(for: slug), encoding: .utf8)) ?? "",
@@ -635,7 +635,7 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
                 "slack": Slack.isConnected,
                 "reminders": reminders == .fullAccess,
                 "dashboard": CloudSync.token != nil,
-                "erp": NikxelSettings.erpConnected,
+                "erp": ERP.isConnected,
             ],
             "usageToday": UsageLog.line(all),
             "usageAverage": days == 0 ? "" : UsageLog.line(avg),
@@ -745,18 +745,18 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
                 erpProblem = "That doesn’t look like a web address. Try something like erp.yourcompany.com."
                 return
             }
-            if ERP.isConnected { ERP.disconnect() }   // a new address is a different ERP
             NikxelSettings.erpURL = address.absoluteString
             erpProblem = ""
             erpWaiting = true
-            app?.signInERP { [weak self] ok in
+            app?.signInERP(host: address.host?.lowercased() ?? ERP.host) { [weak self] ok in
                 guard let self = self else { return }
                 self.erpWaiting = false
                 self.erpProblem = ok ? "" : ERP.signInProblem
                 self.push()
             }
         case "cancel":
-            DispatchQueue.global(qos: .userInitiated).async { ERP.quit() }   // the sign-in sees its window gone and reports
+            let h = ERP.address(url)?.host?.lowercased() ?? ERP.host
+            DispatchQueue.global(qos: .userInitiated).async { ERP.with(host: h) { ERP.quit() } }   // the sign-in sees its window gone and reports
         case "disconnect":
             ERP.disconnect()
             erpProblem = ""

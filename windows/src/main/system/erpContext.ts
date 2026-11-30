@@ -1,26 +1,33 @@
 import * as fs from "fs";
-import { nikxelPath, writeAtomic } from "../core/paths";
+import * as path from "path";
+import { writeAtomic } from "../core/paths";
+import { profileHome } from "./profiles";
 
 /// Work-and-business facts Nikxel has read from the user's ERP, kept sealed in
-/// ~/.nikxel/twin/erp.md (0600, like the twin profile). Its own file — the
+/// ~/.nikxel/twin/erp-<host>.md (0600, like the twin profile). Its own file — the
 /// voice distiller rewrites profile.md wholesale through the LLM and can't be
 /// trusted to preserve a foreign region, so ERP facts live apart and inject
 /// alongside, after the user's own context (so the user always wins).
 /// Mirrors ErpContext.swift.
-const file = () => nikxelPath("twin/erp.md");
+const twinDir = () => path.join(profileHome.dir, "twin");
+const file = (host: string) => path.join(twinDir(), `erp-${host}.md`);
 
 export const ErpContext = {
-  get facts(): string {
-    try { return fs.readFileSync(file(), "utf8"); } catch { return ""; }
+  facts(host: string): string {
+    try { return fs.readFileSync(file(host), "utf8"); } catch { return ""; }
   },
-  set facts(v: string) {
-    if (v) { writeAtomic(file(), v); try { fs.chmodSync(file(), 0o600); } catch { /* perms best-effort */ } }
-    else { try { fs.rmSync(file(), { force: true }); } catch { /* already gone */ } }
+  setFacts(v: string, host: string): void {
+    if (v) { writeAtomic(file(host), v); try { fs.chmodSync(file(host), 0o600); } catch { /* perms best-effort */ } }
+    else { try { fs.rmSync(file(host), { force: true }); } catch { /* already gone */ } }
   },
 
-  /// The ERP facts as a prompt block, or "" when empty.
+  /// The ERP facts of every host as a prompt block (a "### <host>" group each when there's more than one), or "" when empty.
   get injectedBlock(): string {
-    const t = this.facts.trim();
+    let names: string[] = [];
+    try { names = fs.readdirSync(twinDir()); } catch { /* none yet */ }
+    const all = names.filter(n => n.startsWith("erp-") && n.endsWith(".md")).sort()
+      .map(n => n.slice(4, -3)).map(h => ({ h, t: this.facts(h).trim() })).filter(x => x.t);
+    const t = all.length === 1 ? all[0].t : all.map(x => `### ${x.h}\n${x.t}`).join("\n\n");
     return t ? `What Nikxel has learned about this user's work and business from their ERP — the projects, tasks, people, and customers they work with.\n${t}` : "";
   },
 
@@ -47,13 +54,13 @@ ${capturedText}`;
   /// runs without a browser in tests). Empty capture keeps the old facts; a
   /// blank/refusal read keeps them too (via `accept`). The browser-backed
   /// capture and the connection guard live in ErpCrawl.ingest.
-  async ingestWith(capture: () => Promise<string[]>,
+  async ingestWith(host: string, capture: () => Promise<string[]>,
                    runPrompt: (prompt: string, kind: string) => Promise<string>): Promise<void> {
     const sections = await capture();
     if (!sections.length) return;
     let out = "";
     try { out = await runPrompt(this.readerPrompt(this.boundText(sections)), "erp-ingest"); } catch { /* keep old */ }
-    this.facts = this.accept(out, this.facts);
+    this.setFacts(this.accept(out, this.facts(host)), host);
   },
 
   /// True for a nav link the read-only crawl must NOT follow — logout and

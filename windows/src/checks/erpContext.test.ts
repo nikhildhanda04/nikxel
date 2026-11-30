@@ -38,31 +38,31 @@ test("ErpContext: store, injected block, reader prompt, accept, boundText, inges
   assert.ok(rp.includes("CAPTURED ERP TEXT HERE"));
 
   // injectedBlock: empty store ⇒ empty block; non-empty ⇒ header + facts.
-  EC.facts = "";
+  EC.setFacts("", "x.com");
   assert.equal(EC.injectedBlock, "");
-  EC.facts = "Customer C&N Distributors — active";
+  EC.setFacts("Customer C&N Distributors — active", "x.com");
   assert.ok(EC.injectedBlock.includes("Customer C&N Distributors"));
   assert.ok(EC.injectedBlock.length > "Customer C&N Distributors — active".length); // has a header line
 
   // file is 0600 and empty removes it.
-  const f = path.join(home, ".nikxel", "twin", "erp.md");
+  const f = path.join(home, ".nikxel", "twin", "erp-x.com.md");
   assert.equal((fs.statSync(f).mode & 0o777), 0o600);
-  EC.facts = "";
+  EC.setFacts("", "x.com");
   assert.ok(!fs.existsSync(f));
 
   // ingestWith: keeps old facts on empty capture; stores new facts otherwise.
-  EC.facts = "OLD FACTS";
-  await EC.ingestWith(async () => [], async () => "NEW");
-  assert.equal(EC.facts, "OLD FACTS");
-  await EC.ingestWith(async () => ["Project Rentop — yours"], async () => "Project Rentop — yours — due Fri");
-  assert.ok(EC.facts.includes("Rentop"));
+  EC.setFacts("OLD FACTS", "x.com");
+  await EC.ingestWith("x.com", async () => [], async () => "NEW");
+  assert.equal(EC.facts("x.com"), "OLD FACTS");
+  await EC.ingestWith("x.com", async () => ["Project Rentop — yours"], async () => "Project Rentop — yours — due Fri");
+  assert.ok(EC.facts("x.com").includes("Rentop"));
 
   // userContextBlock puts ERP facts before the user's own context (so the user wins).
   const Settings = require("../main/core/settings").Settings;
-  Settings.userContext = "ZZUSER"; EC.facts = "AAERP";
+  Settings.userContext = "ZZUSER"; EC.setFacts("AAERP", "x.com");
   const b: string = Settings.userContextBlock;
   assert.ok(b.indexOf("AAERP") >= 0 && b.indexOf("AAERP") < b.indexOf("ZZUSER"));
-  EC.facts = "";
+  EC.setFacts("", "x.com");
 
   fs.rmSync(home, { recursive: true, force: true });
 });

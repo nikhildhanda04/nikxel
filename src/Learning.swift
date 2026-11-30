@@ -233,7 +233,7 @@ enum Learning {
             chats: days.flatMap { WhatsAppActivityLogger.readLog(file: "chats", for: $0) },
             bot: days.flatMap { WhatsAppActivityLogger.readLog(file: "bot", for: $0) },
             edits: edits(since: days.last.map { Calendar.current.startOfDay(for: $0) } ?? end, kinds: ["meeting", "notes"]).map(\.text),
-            erp: days.reversed().flatMap { d in ERP.tasksTouched(on: d).map { (day: dayKey(d), name: $0.name, project: $0.project) } },
+            erp: days.reversed().flatMap { d in ERP.tasksTouchedAll(on: d).map { (day: dayKey(d), name: $0.task.name, project: $0.task.project) } },
             settings: settings, declined: answered)
         let context = [dayLogger.roleGuidance(), NikxelSettings.userContextBlock, NikxelSettings.languageInstruction].filter { !$0.isEmpty }.joined(separator: "\n\n")
         let reply: String

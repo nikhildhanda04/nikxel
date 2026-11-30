@@ -656,7 +656,7 @@ DAILY SUMMARIES:
                 let projects = CloudSync.projects().map(\.name)
                 let prompt = self.summaryPrompt(report: report, date: date, projects: projects)
                 let output = TwinProfile.correct(try self.momGenerator.runPrompt(prompt, kind: "daily-summary"))
-                    + Self.erpTasksSection(ERP.tasksTouched(on: date))
+                    + Self.erpTasksSection(ERP.tasksTouchedAll(on: date))
                 let fileURL = self.summaryFileURL(for: date)
                 try output.write(to: fileURL, atomically: true, encoding: .utf8)
                 // The .md stays: it's what the WhatsApp bot's memory reads back.
@@ -1200,11 +1200,11 @@ DAILY SUMMARIES:
 
     /// The "## ERP tasks" section appended after the model's output: one bullet per task
     /// the user touched today, project-tagged like the work bullets. "" when there are none.
-    static func erpTasksSection(_ tasks: [ERP.TouchedTask]) -> String {
+    static func erpTasksSection(_ tasks: [(host: String, task: ERP.TouchedTask)]) -> String {
         if tasks.isEmpty { return "" }
-        return "\n## ERP tasks\n" + tasks.map { t in
+        return "\n## ERP tasks\n" + tasks.map { (host, t) in
             "- " + (t.project.isEmpty ? "" : "[[\(t.project)]] ") + t.name + (t.stage.isEmpty ? "" : " — \(t.stage)")
-                + (t.deadline.isEmpty ? "" : " (due \(t.deadline))") + "\n"
+                + (t.deadline.isEmpty ? "" : " (due \(t.deadline))") + " {@erp:\(host)}\n"
         }.joined()
     }
 

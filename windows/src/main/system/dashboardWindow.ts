@@ -440,11 +440,10 @@ function erpOp(op: string, url: string): void {
       if (erpWaiting) return;
       const address = ERP.address(url);
       if (!address) { erpProblem = "That doesn’t look like a web address. Try something like erp.yourcompany.com."; return; }
-      if (ERP.isConnected()) ERP.disconnect();   // a new address is a different ERP
       Settings.erpURL = address.href;
       erpProblem = "";
       erpWaiting = true;
-      void ERP.signIn().then(ok => {
+      void ERP.signIn(address.hostname.toLowerCase()).then(ok => {
         erpWaiting = false;
         erpProblem = ok ? "" : (ERP.signInProblem || "Sign-in didn’t finish. Try again.");
         push();
@@ -718,7 +717,7 @@ function state(): Record<string, unknown> {
     whatsNew: WhatsNew.forPage(),
     whatsNewUnseen: WhatsNew.pending(),
     update: host?.availableUpdate() ?? null,
-    erp: { connected: ERP.isConnected(), waiting: erpWaiting, problem: erpProblem, url: Settings.erpURL || (ERP.isConnected() ? ERP.base() : "") },
+    erp: { connected: ERP.isConnected(), waiting: erpWaiting, problem: erpProblem, url: ERP.isConnected() ? ERP.base() : Settings.erpURL },
     templateEditor: template ? {
       slug: template, name: SummaryTemplates.displayName(template), shipped: SummaryTemplates.isShipped(template),
       text: readText(SummaryTemplates.url(template)) ?? "", rev: templateRev, creating: templateNew, error: templateError,

@@ -133,7 +133,7 @@ test("project tags: hidden on the page, carried in the embedded day, pill in the
 });
 
 test("erpTasksSection", () => {
-  assert.equal(DayLogger.erpTasksSection([{ name: "Sign-out button", project: "Produce POS", stage: "In Progress", deadline: "2026-11-25" }, { name: "X", project: "", stage: "Done", deadline: "" }]),
-    "\n## ERP tasks\n- [[Produce POS]] Sign-out button — In Progress (due 2026-11-25)\n- X — Done\n");
+  assert.equal(DayLogger.erpTasksSection([{ host: "erp.x.com", task: { name: "Sign-out button", project: "Produce POS", stage: "In Progress", deadline: "2026-11-25" } }, { host: "erp.x.com", task: { name: "X", project: "", stage: "Done", deadline: "" } }]),
+    "\n## ERP tasks\n- [[Produce POS]] Sign-out button — In Progress (due 2026-11-25) {@erp:erp.x.com}\n- X — Done {@erp:erp.x.com}\n");
   assert.equal(DayLogger.erpTasksSection([]), "");
 });

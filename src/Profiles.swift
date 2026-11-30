@@ -71,6 +71,15 @@ enum Profiles {
         store = s
     }
 
+    /// Gives the active profile this ERP host when it has none.
+    static func linkERP(_ host: String) {
+        var s = store
+        guard let id = (s.profiles.first { $0.id == s.active } ?? s.profiles.first)?.id,
+              let i = s.profiles.firstIndex(where: { $0.id == id }), s.profiles[i].erp == nil else { return }
+        s.profiles[i].erp = host
+        store = s
+    }
+
     static func fillGoogleEmail(_ email: String) {
         var s = store
         guard s.profiles.contains(where: { $0.google == "_pending" }) else { return }

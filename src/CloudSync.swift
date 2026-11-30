@@ -271,6 +271,7 @@ enum CloudSync {
             if line.hasPrefix("- ") || line.hasPrefix("* ") {
                 open = false
                 var text = String(line.dropFirst(2)).replacingOccurrences(of: "**", with: "")
+                    .replacingOccurrences(of: #" \{@[^}]*\}\s*$"#, with: "", options: .regularExpression)   // source tag, not part of what
                 var type = base
                 // Any [word] tag is hidden on the daily page, so strip it here; unknown ones keep the default type.
                 if let r = text.range(of: #"^\[[a-z]+\]\s*"#, options: .regularExpression) {

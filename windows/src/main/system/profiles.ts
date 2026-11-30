@@ -69,6 +69,15 @@ export function linkGoogle(email: string): void {
   save(s);
 }
 
+/// Gives the active profile this ERP host when it has none.
+export function linkERP(host: string): void {
+  const s = load();
+  const pr = s.profiles.find(x => x.id === s.active) ?? s.profiles[0];
+  if (!pr || pr.erp) return;
+  pr.erp = host;
+  save(s);
+}
+
 export function fillGoogleEmail(email: string): void {
   const s = load();
   if (!s.profiles.some(x => x.google === "_pending")) return;

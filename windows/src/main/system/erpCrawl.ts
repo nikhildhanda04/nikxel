@@ -1,6 +1,6 @@
 import { BrowserWindow, session } from "electron";
 import { cblog } from "../core/diag";
-import { base, PARTITION, isConnected, hasLiveSession } from "./erp";
+import { base, partition, hosts, hasLiveSession } from "./erp";
 import { ErpContext } from "./erpContext";
 import { chromeUserAgent } from "../whatsapp/chromeWhatsApp";
 
@@ -21,29 +21,31 @@ const ODOO_APPS = ["project", "contacts", "to-do", "crm", "sale", "purchase", "s
 
 function delay(ms: number): Promise<void> { return new Promise(r => setTimeout(r, ms)); }
 
-/// Crawl the connected ERP and fold the result into the sealed ERP facts.
-/// Skips (keeping old facts) unless there's a live session.
+/// Crawl every connected ERP and fold each result into that host's sealed ERP facts.
+/// Skips a host (keeping its old facts) unless there's a live session.
 export async function ingest(runPrompt: (prompt: string, kind: string) => Promise<string>): Promise<void> {
-  if (!isConnected() || !(await hasLiveSession())) { cblog("ErpCrawl: ingest skipped — no live ERP session"); return; }
-  await ErpContext.ingestWith(capture, runPrompt);
+  for (const h of hosts()) {
+    if (!(await hasLiveSession(h))) { cblog(`ErpCrawl: ingest skipped for ${h} — no live ERP session`); continue; }
+    await ErpContext.ingestWith(h, () => capture(h), runPrompt);
+  }
 }
 
 /// Bounded sweep of the user's ERP → the captured section texts. [] on any
 /// failure (not authenticated, blocked, logged out).
-export async function capture(): Promise<string[]> {
+export async function capture(host?: string): Promise<string[]> {
   const ua = chromeUserAgent();
-  session.fromPartition(PARTITION).setUserAgent(ua);
+  session.fromPartition(partition(host)).setUserAgent(ua);
   let win: BrowserWindow | null = null;
   try {
     win = new BrowserWindow({
       show: false, width: 1400, height: 1000,
-      webPreferences: { partition: PARTITION, contextIsolation: true, nodeIntegration: false, sandbox: true },
+      webPreferences: { partition: partition(host), contextIsolation: true, nodeIntegration: false, sandbox: true },
     });
     win.webContents.setUserAgent(ua);
-    await win.loadURL(`${base()}/odoo/`, { userAgent: ua }).catch(() => { /* SPA loads async; waitForApp handles it */ });
+    await win.loadURL(`${base(host)}/odoo/`, { userAgent: ua }).catch(() => { /* SPA loads async; waitForApp handles it */ });
     if (!(await waitForApp(win))) { cblog("ErpCrawl: app didn't load (blocked or logged out)"); return []; }
     const odoo = await evalBool(win, "!!document.querySelector('.o_main_navbar, .o_web_client')");
-    const sections = odoo ? await captureOdoo(win) : await captureGeneric(win);
+    const sections = odoo ? await captureOdoo(win, host) : await captureGeneric(win);
     cblog(`ErpCrawl: captured ${sections.length} section(s)`);
     return sections;
   } catch (e) { cblog(`ErpCrawl: ${e}`); return []; }
@@ -96,11 +98,11 @@ async function waitForApp(win: BrowserWindow, timeoutMs = 25000): Promise<boolea
 /// apps aren't plain links, so discovery by anchor fails; direct `/odoo/<app>`
 /// navigation is what works. Apps the install lacks render an empty state and
 /// fall below KEEP_MIN, so the fixed list self-filters to what the user has.
-async function captureOdoo(win: BrowserWindow): Promise<string[]> {
+async function captureOdoo(win: BrowserWindow, host?: string): Promise<string[]> {
   const sections: string[] = [];
   for (const slug of ODOO_APPS) {
     if (sections.length >= MAX_SECTIONS) break;
-    await navigate(win, `${base()}/odoo/${slug}`);
+    await navigate(win, `${base(host)}/odoo/${slug}`);
     await waitForContent(win, ".o_content");
     const text = await textOf(win, ".o_content");
     if (text.length > KEEP_MIN) sections.push(`## ${slug}\n${text}`);

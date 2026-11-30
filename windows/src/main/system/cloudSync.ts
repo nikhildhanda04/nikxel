@@ -249,7 +249,7 @@ export class CloudSync {
       if (!base) continue;
       if (line.startsWith("- ") || line.startsWith("* ")) {
         open = false;
-        let text = line.slice(2).replace(/\*\*/g, "");
+        let text = line.slice(2).replace(/\*\*/g, "").replace(/ \{@[^}]*\}\s*$/, ""); // source tag, not part of what
         let type = base;
         // Any [word] tag is hidden on the daily page, so strip it here; unknown ones keep the default type.
         const tag = /^\[([a-z]+)\]\s*/.exec(text);

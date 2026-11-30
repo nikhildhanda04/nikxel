@@ -701,7 +701,7 @@ ${report}`;
         const projects = (await CloudSync.projects()).map(p => p.name);
         const prompt = this.summaryPrompt(report, date, projects);
         const output = TwinProfile.correct(await this.momGenerator.runPrompt(prompt, "daily-summary"))
-          + DayLogger.erpTasksSection(await ERP.tasksTouched(date).catch(() => []));
+          + DayLogger.erpTasksSection(await ERP.tasksTouchedAll(date).catch(() => []));
         const file = this.summaryFile(date);
         await fs.promises.writeFile(file, output, "utf8");
         // The .md stays: it's what the WhatsApp bot's memory reads back.
@@ -1142,10 +1142,10 @@ ${report}`;
 
   /// The "## ERP tasks" section appended after the model's output: one bullet per task
   /// the user touched today, project-tagged like the work bullets. "" when there are none.
-  static erpTasksSection(tasks: ERP.TouchedTask[]): string {
+  static erpTasksSection(tasks: { host: string; task: ERP.TouchedTask }[]): string {
     if (!tasks.length) return "";
-    return "\n## ERP tasks\n" + tasks.map(t => "- " + (t.project ? `[[${t.project}]] ` : "") + t.name
-      + (t.stage ? ` — ${t.stage}` : "") + (t.deadline ? ` (due ${t.deadline})` : "") + "\n").join("");
+    return "\n## ERP tasks\n" + tasks.map(({ host, task: t }) => "- " + (t.project ? `[[${t.project}]] ` : "") + t.name
+      + (t.stage ? ` — ${t.stage}` : "") + (t.deadline ? ` (due ${t.deadline})` : "") + ` {@erp:${host}}\n`).join("");
   }
 
   private summaryPrompt(report: string, date: Date, projects: string[] = []): string {

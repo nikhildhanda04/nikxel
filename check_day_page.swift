@@ -43,10 +43,10 @@ import Foundation
             check(items.first?["project"] as? String == "Produce POS", "embedded item carries project")
         } else { check(false, "embedded day (project)") }
         check(ph.contains("pv-proj"), "preview shows project pill")
-        let tasks = [ERP.TouchedTask(name: "Sign-out button", project: "Produce POS", stage: "In Progress", deadline: "2026-11-25"),
-                     ERP.TouchedTask(name: "X", project: "", stage: "Done", deadline: "")]
-        check(DayLogger.erpTasksSection(tasks) == "\n## ERP tasks\n- [[Produce POS]] Sign-out button — In Progress (due 2026-11-25)\n- X — Done\n", "erpTasksSection")
-        check(DayLogger.erpTasksSection([]) == "", "erpTasksSection empty")
+        let tasks = [(host: "erp.x.com", task: ERP.TouchedTask(name: "Sign-out button", project: "Produce POS", stage: "In Progress", deadline: "2026-11-25")),
+                     (host: "erp.x.com", task: ERP.TouchedTask(name: "X", project: "", stage: "Done", deadline: ""))]
+        check(DayLogger.erpTasksSection(tasks) == "\n## ERP tasks\n- [[Produce POS]] Sign-out button — In Progress (due 2026-11-25) {@erp:erp.x.com}\n- X — Done {@erp:erp.x.com}\n", "erpTasksSection")
+        check(DayLogger.erpTasksSection([] as [(host: String, task: ERP.TouchedTask)]) == "", "erpTasksSection empty")
         print(fails == 0 ? "ALL PASS" : "\(fails) FAILED"); exit(fails == 0 ? 0 : 1)
     }
 }

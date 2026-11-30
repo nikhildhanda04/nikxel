@@ -120,7 +120,7 @@ export class ChatSession {
       `Slack: ${yn(Slack.isConnected())}; ERP: ${yn(ERP.isConnected())}; Organization: ${yn(CloudSync.token() !== null)}` +
       (ERP.isConnected() ? "\nWith ERP connected, I read its open tasks live (below, when the question is about tasks) and I create a task when asked to make or draft one. Never say I can't reach the ERP." : "");
     // ERP tasks as they are now, when the question (or automation) is about them.
-    const erp = ERP.asksAboutTasks(text) ? await ERP.openTasksBlock() : "";
+    const erp = ERP.asksAboutTasks(text) ? await ERP.openTasksBlockAll() : "";
     // What they attached comes first after who they are: it's what the question is usually about.
     const fileBlocks = attached.map(f => Attachments.block(f)).filter((b): b is string => !!b).join("\n\n");
     let context = [Settings.userContextBlock, fileBlocks, attach, live, status, erp, named, this.waSnapshot, this.mailSnapshot,

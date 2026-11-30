@@ -263,9 +263,9 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     /// Opens the sign-in window on the ERP's address and waits for the login.
     /// `done` runs on the main thread; on false, ERP.signInProblem says why.
-    func signInERP(_ done: @escaping (Bool) -> Void) {
+    func signInERP(host: String, _ done: @escaping (Bool) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
-            ERP.signIn { ok in
+            ERP.with(host: host) { ERP.signIn { ok in
                 DispatchQueue.main.async {
                     self.refreshERPMenu()
                     if ok {
@@ -279,7 +279,7 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                     }
                     done(ok)
                 }
-            }
+            } }
         }
     }
 

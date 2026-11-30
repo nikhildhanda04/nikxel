@@ -113,7 +113,7 @@ final class ChatSession {
                 \(ERP.isConnected ? "With ERP connected, I read its open tasks live (below, when the question is about tasks) and I create a task when asked to make or draft one. Never say I can't reach the ERP." : "")
                 """
             // ERP tasks as they are now, when the question (or automation) is about them.
-            let erp = ERP.asksAboutTasks(text) ? ERP.openTasksBlock() : ""
+            let erp = ERP.asksAboutTasks(text) ? ERP.openTasksBlockAll() : ""
             // What they attached comes first after who they are: it's what the question is usually about.
             let fileBlocks = attached.compactMap { Attachments.block($0) }.joined(separator: "\n\n")
             var context = [NikxelSettings.userContextBlock, fileBlocks, attach, live, status, erp, named, self.waSnapshot, self.mailSnapshot,

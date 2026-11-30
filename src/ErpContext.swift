@@ -1,32 +1,38 @@
 import Foundation
 
 /// Work-and-business facts Nikxel has read from the user's ERP, kept sealed in
-/// ~/.nikxel/twin/erp.md (0600, like the twin profile). Its own file — the
+/// ~/.nikxel/twin/erp-<host>.md (0600, like the twin profile). Its own file — the
 /// voice distiller rewrites profile.md wholesale through the LLM and can't be
 /// trusted to preserve a foreign region, so ERP facts live apart and inject
 /// alongside, after the user's own context (so the user always wins).
 /// Mirrors erpContext.ts.
 enum ErpContext {
-    private static var file: String { NSHomeDirectory() + "/.nikxel/twin/erp.md" }
+    private static var twinDir: String { Profiles.home + "/.nikxel/twin" }
+    static func file(_ host: String) -> String { twinDir + "/erp-\(host).md" }
 
-    static var facts: String {
-        get { (try? String(contentsOfFile: file, encoding: .utf8)) ?? "" }
-        set {
-            if !newValue.isEmpty {
-                try? FileManager.default.createDirectory(atPath: (file as NSString).deletingLastPathComponent,
-                                                         withIntermediateDirectories: true)
-                try? newValue.write(toFile: file, atomically: true, encoding: .utf8)
-                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file)
-            } else {
-                try? FileManager.default.removeItem(atPath: file)
-            }
+    static func facts(_ host: String) -> String { (try? String(contentsOfFile: file(host), encoding: .utf8)) ?? "" }
+    static func setFacts(_ v: String, host: String) {
+        let f = file(host)
+        if !v.isEmpty {
+            try? FileManager.default.createDirectory(atPath: twinDir, withIntermediateDirectories: true)
+            try? v.write(toFile: f, atomically: true, encoding: .utf8)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: f)
+        } else {
+            try? FileManager.default.removeItem(atPath: f)
         }
     }
 
-    /// The ERP facts as a prompt block, or "" when empty.
+    /// The ERP facts of every host as a prompt block (a "### <host>" group each when there's more than one), or "" when empty.
     static var injectedBlock: String {
-        let t = facts.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty else { return "" }
+        let all = ((try? FileManager.default.contentsOfDirectory(atPath: twinDir)) ?? [])
+            .filter { $0.hasPrefix("erp-") && $0.hasSuffix(".md") }.sorted()
+            .map { String($0.dropFirst(4).dropLast(3)) }
+            .compactMap { h -> (String, String)? in
+                let t = facts(h).trimmingCharacters(in: .whitespacesAndNewlines)
+                return t.isEmpty ? nil : (h, t)
+            }
+        guard !all.isEmpty else { return "" }
+        let t = all.count == 1 ? all[0].1 : all.map { "### \($0.0)\n\($0.1)" }.joined(separator: "\n\n")
         return "What Nikxel has learned about this user's work and business from their ERP — the projects, tasks, people, and customers they work with.\n\(t)"
     }
 
@@ -56,11 +62,11 @@ enum ErpContext {
     /// it runs without a browser in tests). Empty capture keeps the old facts;
     /// a blank/refusal read keeps them too (via `accept`). The browser-backed
     /// capture and the connection guard live in ErpCrawl.ingest.
-    static func ingestWith(capture: () -> [String], runPrompt: (_ prompt: String, _ kind: String) throws -> String) {
+    static func ingestWith(host: String, capture: () -> [String], runPrompt: (_ prompt: String, _ kind: String) throws -> String) {
         let sections = capture()
         guard !sections.isEmpty else { return }
         let out = (try? runPrompt(readerPrompt(capturedText: boundText(sections: sections)), "erp-ingest")) ?? ""
-        facts = accept(new: out, old: facts)
+        setFacts(accept(new: out, old: facts(host)), host: host)
     }
 
     /// True for a nav link the read-only crawl must NOT follow — logout and

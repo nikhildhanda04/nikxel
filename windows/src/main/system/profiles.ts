@@ -92,7 +92,9 @@ export function migrateProfiles(): void {
   };
   let settings: any = {};
   try { settings = JSON.parse(fs.readFileSync(p("settings.json"), "utf8")); } catch { /* none yet */ }
-  const host = typeof settings.erpURL === "string" ? erpHost(settings.erpURL) : null;
+  // No erpURL means the default ERP (erp.ts base()'s fallback), if one was ever connected.
+  const host = (typeof settings.erpURL === "string" ? erpHost(settings.erpURL) : null)
+    ?? (settings.erpConnected || fs.existsSync(p("erp_session")) || fs.existsSync(p("twin", "erp.md")) ? "erp.forklyft.in" : null);
   const id = crypto.randomBytes(4).toString("hex");
   const pr: Profile = { id, name: typeof settings.orgName === "string" && settings.orgName ? settings.orgName : "Personal", google: null, erp: host, orgId: null, orgName: null };
 

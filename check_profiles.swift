@@ -57,6 +57,11 @@ import Foundation
         Profiles.migrate()
         check(Profiles.active?.google == "_pending" && ex(d + "google/_pending.json") && !ex(d + "google_creds.json"), "our client: token kept")
 
+        d = fresh()
+        w(d + "erp_session", "abc"); w(d + "twin/erp.md", "x")
+        Profiles.migrate()
+        check(Profiles.active?.erp == "erp.forklyft.in" && r(d + "erp/erp.forklyft.in/session") == "abc" && ex(d + "twin/erp-erp.forklyft.in.md") && !ex(d + "erp_session"), "no erpURL: default ERP migrated")
+
         exit(fails == 0 ? 0 : 1)
     }
 }

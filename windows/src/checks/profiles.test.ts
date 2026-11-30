@@ -60,4 +60,11 @@ test("Profiles: migrate, fill email, remove refcounts, owner", () => {
   P.migrateProfiles();
   assert.equal(P.activeProfile()!.google, "_pending");
   assert.ok(ex(path.join(d, "google/_pending.json")) && !ex(path.join(d, "google_creds.json")));
+
+  d = fresh();
+  w(path.join(d, "erp_session"), "abc"); w(path.join(d, "twin/erp.md"), "x");
+  P.migrateProfiles();
+  assert.equal(P.activeProfile()!.erp, "erp.forklyft.in");
+  assert.equal(r(path.join(d, "erp/erp.forklyft.in/session")), "abc");
+  assert.ok(ex(path.join(d, "twin/erp-erp.forklyft.in.md")) && !ex(path.join(d, "erp_session")));
 });

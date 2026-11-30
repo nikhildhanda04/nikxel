@@ -81,7 +81,9 @@ enum Profiles {
             return true
         }
         let settings = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: dir + "/settings.json")))) as? [String: Any]
+        // No erpURL means the default ERP (ERP.base's fallback), if one was ever connected.
         let host = (settings?["erpURL"] as? String).flatMap { ERPAddress.host($0) }
+            ?? (fm.fileExists(atPath: dir + "/erp_session") || fm.fileExists(atPath: dir + "/twin/erp.md") ? "erp.forklyft.in" : nil)
         let id = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(8)).lowercased()
         var p = Profile(id: id, name: (settings?["orgName"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Personal",
                         google: nil, erp: host, orgId: nil, orgName: nil)

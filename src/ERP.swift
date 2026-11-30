@@ -30,11 +30,11 @@ enum ERP {
         return body()
     }
     private static func dir(_ h: String) -> String { Profiles.home + "/.nikxel/erp/" + h }
-    /// Every erp/<host>/ that holds a session.
+    /// Every ERP a profile references that holds a session.
     static var hosts: [String] {
-        let root = Profiles.home + "/.nikxel/erp"
+        let root = Profiles.home + "/.nikxel/erp", used = Set(Profiles.all().compactMap(\.erp))
         return ((try? FileManager.default.contentsOfDirectory(atPath: root)) ?? []).filter {
-            ((try? String(contentsOfFile: root + "/\($0)/session", encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) == false
+            used.contains($0) && ((try? String(contentsOfFile: root + "/\($0)/session", encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) == false
         }.sorted()
     }
     /// Why the last sign-in didn't connect, for the Connections page.
@@ -579,6 +579,7 @@ extension ERP {
     static func signIn(done: @escaping (Bool) -> Void) {
         quit()  // clear any prior instance (blocks until gone)
         signInProblem = ""
+        let prev = storedSession   // a failed or cancelled sign-in must leave a working session alone
         guard launch() else {
             signInProblem = ChromeBot.availableBrowser() == nil
                 ? "I need Chrome, Edge or Brave to open the sign-in. Install one, then try again."
@@ -592,7 +593,7 @@ extension ERP {
         let deadline = Date().addingTimeInterval(180)
         while Date() < deadline {
             guard isPortOpen() else {
-                cblog("ERP: sign-in window closed — cancelled"); storedSession = nil
+                cblog("ERP: sign-in window closed — cancelled"); storedSession = prev
                 signInProblem = "The window closed before you signed in."
                 done(false); return
             }
@@ -600,7 +601,7 @@ extension ERP {
             // (anonymous at first); sessionUID over HTTP confirms it's logged in.
             if captureSession(), let uid = sessionUID(), uid > 0 {
                 cblog("ERP: signed in (uid \(uid))")
-                Profiles.linkERP(host)
+                Profiles.setActiveERP(host)
                 quit()   // no resident browser — reads and writes go over HTTPS
                 done(true); return
             }
@@ -608,7 +609,7 @@ extension ERP {
         }
         cblog("ERP: sign-in timed out")
         signInProblem = "No sign-in after 3 minutes. Check it’s your ERP’s address, then try again."
-        storedSession = nil
+        storedSession = prev
         quit()
         done(false)
     }

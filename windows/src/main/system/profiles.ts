@@ -69,13 +69,16 @@ export function linkGoogle(email: string): void {
   save(s);
 }
 
-/// Gives the active profile this ERP host when it has none.
-export function linkERP(host: string): void {
+/// Points the active profile at this ERP host (replacing its old one); the old host's
+/// erp/<host>/ goes when no profile references it any more.
+export function setActiveERP(host: string): void {
   const s = load();
   const pr = s.profiles.find(x => x.id === s.active) ?? s.profiles[0];
-  if (!pr || pr.erp) return;
+  if (!pr) return;
+  const old = pr.erp;
   pr.erp = host;
   save(s);
+  if (old && old !== host && !s.profiles.some(x => x.erp === old)) rm(p("erp", old));
 }
 
 export function fillGoogleEmail(email: string): void {

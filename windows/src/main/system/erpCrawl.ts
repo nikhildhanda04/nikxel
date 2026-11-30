@@ -1,6 +1,6 @@
 import { BrowserWindow, session } from "electron";
 import { cblog } from "../core/diag";
-import { base, partition, hosts, hasLiveSession } from "./erp";
+import { base, partition, hosts, hasLiveSession, storedSession } from "./erp";
 import { ErpContext } from "./erpContext";
 import { chromeUserAgent } from "../whatsapp/chromeWhatsApp";
 
@@ -42,6 +42,9 @@ export async function capture(host?: string): Promise<string[]> {
       webPreferences: { partition: partition(host), contextIsolation: true, nodeIntegration: false, sandbox: true },
     });
     win.webContents.setUserAgent(ua);
+    // The partition may be empty (a session migrated from an older build): seed it from the stored session.
+    const sid = storedSession(host);
+    if (sid) await session.fromPartition(partition(host)).cookies.set({ url: base(host), name: "session_id", value: sid }).catch(() => { /* best effort */ });
     await win.loadURL(`${base(host)}/odoo/`, { userAgent: ua }).catch(() => { /* SPA loads async; waitForApp handles it */ });
     if (!(await waitForApp(win))) { cblog("ErpCrawl: app didn't load (blocked or logged out)"); return []; }
     const odoo = await evalBool(win, "!!document.querySelector('.o_main_navbar, .o_web_client')");

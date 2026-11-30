@@ -5,7 +5,7 @@ import { richHtml } from "../recording/markdown";
 import { Settings } from "../core/settings";
 import { TwinProfile } from "./twinProfile";
 import { chromeUserAgent } from "../whatsapp/chromeWhatsApp";
-import { activeProfile, linkERP, profileHome } from "./profiles";
+import { activeProfile, allProfiles, setActiveERP, profileHome } from "./profiles";
 import * as fs from "fs";
 import * as path from "path";
 
@@ -34,12 +34,13 @@ export function base(host?: string): string {
 }
 const dir = (h: string) => path.join(profileHome.dir, "erp", h);
 
-/// Every erp/<host>/ that holds a session.
+/// Every ERP a profile references that holds a session.
 export function hosts(): string[] {
   const root = path.join(profileHome.dir, "erp");
   let names: string[] = [];
   try { names = fs.readdirSync(root); } catch { /* none yet */ }
-  return names.filter(h => !!storedSession(h)).sort();
+  const used = new Set(allProfiles().map(x => x.erp));
+  return names.filter(h => used.has(h) && !!storedSession(h)).sort();
 }
 
 /// The Odoo session cookie captured at sign-in, or "". Lives in a 0600 file (same as the Mac),
@@ -448,6 +449,7 @@ function significantWords(s: string): Set<string> {
 /// nothing stays open. Resolves true once connected. Closing the window cancels.
 export async function signIn(host?: string): Promise<boolean> {
   const h = hostOf(host), part = partition(h);
+  const prev = storedSession(h); // a failed or cancelled sign-in must leave a working session alone
   const ua = chromeUserAgent();
   session.fromPartition(part).setUserAgent(ua);
   const w = new BrowserWindow({
@@ -463,14 +465,14 @@ export async function signIn(host?: string): Promise<boolean> {
   await delay(1500);
   const deadline = Date.now() + 180000;
   while (Date.now() < deadline) {
-    if (!win || w.isDestroyed()) { cblog("ERP: sign-in window closed — cancelled"); setSession("", h); signInProblem = "The window closed before you signed in."; return false; }
+    if (!win || w.isDestroyed()) { cblog("ERP: sign-in window closed — cancelled"); setSession(prev, h); signInProblem = "The window closed before you signed in."; return false; }
     // captureSession stores whatever cookie the partition holds (anonymous at
     // first); sessionUID over HTTP confirms it's logged in.
     if (await captureSession(h)) {
       const uid = await sessionUID(h);
       if (uid && uid > 0) {
         cblog(`ERP: signed in (uid ${uid})`);
-        linkERP(h);
+        setActiveERP(h);
         win = null;
         if (!w.isDestroyed()) w.destroy();
         return true;
@@ -480,7 +482,7 @@ export async function signIn(host?: string): Promise<boolean> {
   }
   cblog("ERP: sign-in timed out");
   signInProblem = "No sign-in after 3 minutes. Check it’s your ERP’s address, then try again.";
-  setSession("", h);
+  setSession(prev, h);
   win = null;
   if (!w.isDestroyed()) w.destroy();
   return false;

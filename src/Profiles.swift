@@ -71,13 +71,16 @@ enum Profiles {
         store = s
     }
 
-    /// Gives the active profile this ERP host when it has none.
-    static func linkERP(_ host: String) {
+    /// Points the active profile at this ERP host (replacing its old one); the old host's
+    /// erp/<host>/ goes when no profile references it any more.
+    static func setActiveERP(_ host: String) {
         var s = store
         guard let id = (s.profiles.first { $0.id == s.active } ?? s.profiles.first)?.id,
-              let i = s.profiles.firstIndex(where: { $0.id == id }), s.profiles[i].erp == nil else { return }
+              let i = s.profiles.firstIndex(where: { $0.id == id }) else { return }
+        let old = s.profiles[i].erp
         s.profiles[i].erp = host
         store = s
+        if let o = old, o != host, !s.profiles.contains(where: { $0.erp == o }) { try? FileManager.default.removeItem(atPath: dir + "/erp/" + o) }
     }
 
     static func fillGoogleEmail(_ email: String) {

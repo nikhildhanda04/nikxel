@@ -2163,9 +2163,17 @@ var SELF_ORG = { loaded: true, loading: false, error: '', org: { id: 'self-o', n
   projects: [{ id: 'self-p', name: 'Example project', description: '', members: [{ user_id: 'self-me', name: 'You' }], last_activity: null }],
   shared: { meetings: [], days: [] }, roles: [{ key: 'owner', name: 'Owner', perms: [], fixed: true, people: 1 }, { key: 'member', name: 'Member', perms: [], people: 1 }],
   orgs: [{ id: 'self-o', name: 'Example organization', role_name: 'Owner', active: true }], sel: null, open: null, invite: null, note: '', newProj: '', erp: null };
+// Tours wait until the window is on screen: describeSelf loads this page hidden at launch.
+function whenShown(f) {
+  if (!document.hidden) return f();
+  document.addEventListener('visibilitychange', function once() { if (document.hidden) return; document.removeEventListener('visibilitychange', once); f(); });
+}
 function selfState(s) {
   var x = JSON.parse(JSON.stringify(s || {}));
   x.active = null; x.editor = null; x.templateEditor = null; x.tour = false;
+  // The screens, not the user's data: their meetings, tasks, people and replies stay out of the map.
+  x.library = []; x.tabs = []; x.tasks = []; x.people = []; x.automations = []; x.automationRuns = {}; x.nikxelSuggested = [];
+  x.botReplies = []; x.neverReply = []; x.usageDays = []; x.today = {}; x.name = ''; x.waOwnName = ''; x.userContext = '';
   x.status = Object.assign({}, x.status, { google: true, dashboard: true, whatsapp: true });
   x.erp = Object.assign({}, x.erp, { connected: true, waiting: false, problem: '', url: (x.erp && x.erp.url) || 'https://example-erp.example.com' });
   var pr = x.profiles = x.profiles || {};
@@ -2249,13 +2257,13 @@ window.nx = {
     if (was && was.profiles && s.profiles && was.profiles.active !== s.profiles.active) profileChanged();
     if (!was) {
       document.body.classList.toggle('folded', !!s.sideCollapsed);
-      if (s.tour) setTimeout(function () { if (!S.active && !S.editor && !T) startTour(); }, reduce ? 200 : 1400);
-      maybeFeatureTour();
+      if (s.tour) whenShown(function () { setTimeout(function () { if (!S.active && !S.editor && !T) startTour(); }, reduce ? 200 : 1400); });
+      whenShown(maybeFeatureTour);
       show(s.section || 'home', !reduce);
       return syncDialogs();
     }
-    if (s.tour && !was.tour) startTour();   // replayed from Advanced
-    if (!s.tour && was.tour) maybeFeatureTour();
+    if (s.tour && !was.tour) whenShown(startTour);   // replayed from Advanced
+    if (!s.tour && was.tour) whenShown(maybeFeatureTour);
     document.body.classList.toggle('folded', !!s.sideCollapsed);
     syncDialogs();
     if (was.active !== s.active) return show(current, !s.active);

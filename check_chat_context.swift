@@ -52,7 +52,8 @@ import Foundation
         let off = MOMGenerator.claudeArgs(lookup: false, selfDir: "/s", documentsDir: "/d")
         check(off[off.firstIndex(of: "--allowed-tools")! + 1] == "" && !off.contains("--add-dir"), "no lookup: no tools, as today")
         let on = MOMGenerator.claudeArgs(lookup: true, selfDir: "/s x", documentsDir: "/d")
-        check(on[on.firstIndex(of: "--allowed-tools")! + 1] == "Read,Grep,Glob", "lookup: read-only tools")
+        check(on[on.firstIndex(of: "--tools")! + 1] == "Read,Grep,Glob" && !off.contains("--tools"), "lookup: only the read-only tools exist (no shell)")
+        check(on[on.firstIndex(of: "--allowed-tools")! + 1] == "", "lookup: no allow rule, so reads outside the two folders are refused")
         check(on.contains("/s x") && on.contains("/d") && on.filter { $0 == "--add-dir" }.count == 2, "both folders added, a path with a space as one arg")
         check(["--setting-sources", "--strict-mcp-config", "--no-session-persistence", "--disable-slash-commands"].allSatisfy(on.contains), "isolation kept")
 

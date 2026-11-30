@@ -78,7 +78,9 @@ test("ChatContext: the chat looks Nikxel up instead of a fixed guide", () => {
   assert.equal(off[off.indexOf("--allowed-tools") + 1], "");
   assert.ok(!off.includes("--add-dir"));
   const on = claudeArgs(true, "C:\\Users\\a b\\.nikxel\\self", "/d");
-  assert.equal(on[on.indexOf("--allowed-tools") + 1], "Read,Grep,Glob");
+  assert.equal(on[on.indexOf("--tools") + 1], "Read,Grep,Glob");
+  assert.ok(!off.includes("--tools"));
+  assert.equal(on[on.indexOf("--allowed-tools") + 1], "");   // no allow rule: reads outside the two folders are refused
   assert.ok(on.includes("C:\\Users\\a b\\.nikxel\\self") && on.includes("/d") && on.filter(a => a === "--add-dir").length === 2);
   for (const f of ["--setting-sources", "--strict-mcp-config", "--no-session-persistence", "--disable-slash-commands"]) assert.ok(on.includes(f), f);
 });

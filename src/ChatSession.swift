@@ -138,11 +138,14 @@ final class ChatSession {
             do {
                 // The chat looks Nikxel and the user's files up itself (Claude Code); other AI tools get the description inlined.
                 let lookup = !automation && NikxelSettings.connectedAgent == .claude
-                let a = try agent.runPrompt(ChatContext.prompt(context: context, history: history, question: text, today: today,
-                                                               selfInline: lookup || automation ? "" : SelfKnowledge.inlineFallback()),
-                                            // An automation writes more (an SOP, a follow-up email) and nobody's waiting on it.
-                                            kind: "chat", claudeModel: automation ? "sonnet" : "haiku", timeout: automation ? 180 : 60, lookup: lookup)
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let ask = { (look: Bool) in
+                    try agent.runPrompt(ChatContext.prompt(context: context, history: history, question: text, today: today,
+                                                           selfInline: look || automation ? "" : SelfKnowledge.inlineFallback()),
+                                        // An automation writes more (an SOP, a follow-up email) and nobody's waiting on it.
+                                        kind: "chat", claudeModel: automation ? "sonnet" : "haiku", timeout: automation ? 180 : 60, lookup: look)
+                }
+                // A Claude Code too old for the lookup flags fails the run; answer the old way instead.
+                let a = try (lookup ? ((try? ask(true)) ?? ask(false)) : ask(false)).trimmingCharacters(in: .whitespacesAndNewlines)
                 cblog("ChatSession: \(context.count) chars of context, answered")
                 finish(a, answered: true)
             } catch MOMGenerator.MOMError.agentNotFound {

@@ -364,10 +364,11 @@ class MOMGenerator {
         }
     }
 
-    /// Claude Code's flags. Without `lookup` it gets no tools at all. With it, read-only tools limited to
-    /// the two folders (`--add-dir`; anything else would need a permission prompt, which -p refuses).
+    /// Claude Code's flags. Without `lookup` it gets no tools at all. With it, only Read, Grep and Glob exist
+    /// (no shell), and with no allow rule they work only inside the working folder and the `--add-dir`s:
+    /// a read anywhere else (~/.nikxel's sign-ins, say) needs a permission prompt, which -p refuses.
     static func claudeArgs(lookup: Bool, selfDir: String, documentsDir: String) -> [String] {
-        ["-p", "--allowed-tools", lookup ? "Read,Grep,Glob" : "",
+        ["-p"] + (lookup ? ["--tools", "Read,Grep,Glob"] : []) + ["--allowed-tools", "",
          "--setting-sources", "", "--strict-mcp-config",
          "--disable-slash-commands", "--no-session-persistence",
          "--output-format", "json"] + (lookup ? ["--add-dir", selfDir, "--add-dir", documentsDir] : [])
@@ -409,7 +410,7 @@ class MOMGenerator {
 
         let task = Process()
         task.executableURL = URL(fileURLWithPath: binary)
-        if lookup { try? FileManager.default.createDirectory(atPath: SelfKnowledge.dir, withIntermediateDirectories: true) }
+        if lookup { for d in [SelfKnowledge.dir, SelfKnowledge.documents] { try? FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true) } }
         task.currentDirectoryURL = lookup ? URL(fileURLWithPath: SelfKnowledge.dir) : workspace
         task.arguments = (lookup ? MOMGenerator.claudeArgs(lookup: true, selfDir: SelfKnowledge.dir, documentsDir: SelfKnowledge.documents) : backend.buildArgs(prompt))
             + (agent == .claude && claudeModel != nil ? ["--model", claudeModel!] : [])

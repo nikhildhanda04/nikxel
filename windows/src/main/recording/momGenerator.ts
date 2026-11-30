@@ -341,7 +341,7 @@ export class MOMGenerator {
 
     // The other CLIs get the description inlined instead (chatContext.prompt).
     const lookup = !!opts.lookup && agent === "claude";
-    if (lookup) ensureDir(selfDir());
+    if (lookup) { ensureDir(selfDir()); ensureDir(selfDocumentsDir()); }
     const args = [...(lookup ? claudeArgs(true, selfDir(), selfDocumentsDir()) : backend.buildArgs()),
       ...(agent === "claude" && opts.claudeModel ? ["--model", opts.claudeModel] : [])];
 
@@ -522,10 +522,11 @@ export class MOMGenerator {
   }
 }
 
-/// Claude Code's flags. Without `lookup` it gets no tools at all. With it, read-only tools limited to the two
-/// folders (--add-dir; anything else would need a permission prompt, which -p refuses). Port of MOMGenerator.claudeArgs.
+/// Claude Code's flags. Without `lookup` it gets no tools at all. With it, only Read, Grep and Glob exist (no
+/// shell), and with no allow rule they work only inside the working folder and the --add-dirs: a read anywhere
+/// else (~/.nikxel's sign-ins, say) needs a permission prompt, which -p refuses. Port of MOMGenerator.claudeArgs.
 export function claudeArgs(lookup: boolean, selfDir: string, documentsDir: string): string[] {
-  return ["-p", "--allowed-tools", lookup ? "Read,Grep,Glob" : "",
+  return ["-p", ...(lookup ? ["--tools", "Read,Grep,Glob"] : []), "--allowed-tools", "",
     "--setting-sources", "", "--strict-mcp-config",
     "--disable-slash-commands", "--no-session-persistence",
     "--output-format", "json", ...(lookup ? ["--add-dir", selfDir, "--add-dir", documentsDir] : [])];

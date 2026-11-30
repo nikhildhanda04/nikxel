@@ -141,8 +141,10 @@ export class ChatSession {
       // An automation writes more (an SOP, a follow-up email) and nobody's waiting on it.
       // The chat looks Nikxel and the user's files up itself (Claude Code); other AI tools get the description inlined.
       const lookup = !automation && Settings.connectedAgent === "claude";
-      const a = (await this.agent.runPrompt(prompt(context, history, text, today, lookup || automation ? "" : inlineFallback()),
-        "chat", automation ? "sonnet" : "haiku", automation ? 180 : 60, lookup)).trim();
+      const ask = (look: boolean) => this.agent.runPrompt(prompt(context, history, text, today, look || automation ? "" : inlineFallback()),
+        "chat", automation ? "sonnet" : "haiku", automation ? 180 : 60, look);
+      // A Claude Code too old for the lookup flags fails the run; answer the old way instead.
+      const a = (lookup ? await ask(true).catch(() => ask(false)) : await ask(false)).trim();
       cblog(`ChatSession: ${context.length} chars of context, answered`);
       return finish(a, true);
     } catch (e) {

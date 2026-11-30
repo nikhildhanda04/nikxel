@@ -6,9 +6,9 @@ import WebKit
 
 /// A state shaped like DashboardWindowController.state(), with just enough in it for every screen to draw.
 let sample = #"""
-{"section":"home","library":[],"tabs":[],"active":null,"sideCollapsed":false,"recording":false,"micMuted":false,"visible":true,
+{"section":"home","library":[{"file":"/x/m.md","title":"PRIVATE MEETING TITLE","date":"2026-11-30 10:00","kind":"meetings"}],"tabs":[],"active":null,"sideCollapsed":false,"recording":false,"micMuted":false,"visible":true,
  "templateShipped":true,"openInApp":true,"appearance":"system","tour":false,"whatsNew":[{"id":"2026-11-30","items":[{"title":"Profiles","body":"Switch between Google accounts.","tour":[]}]}],
- "whatsNewUnseen":[],"update":null,"tasks":[],"people":[],"today":{},"recordingSince":0,"captureLabel":"Meeting","botReplies":[],"neverReply":[],
+ "whatsNewUnseen":[],"update":null,"tasks":[{"text":"PRIVATE TASK","done":false,"file":"/x/m.md","n":0,"mine":true}],"people":[{"name":"PRIVATE PERSON","count":1}],"today":{},"recordingSince":0,"captureLabel":"Meeting","botReplies":[],"neverReply":[],
  "usageDays":[],"automations":[],"automationRuns":{},"automationRunning":"","nikxelSuggested":[],"ideas":[],"editor":null,
  "erp":{"connected":false,"waiting":false,"problem":"","url":""},"profiles":{"active":"a","profiles":[{"id":"a","name":"Personal"}],"accounts":[],"erps":[]},
  "templateEditor":null,"hour":10,"name":"Sam","waOwnName":"Sam","userContext":"","language":"auto","transcriptionLanguage":"en","avatarSize":"medium",
@@ -51,6 +51,7 @@ final class Loader: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         check(md.contains("## Add a profile"), "add-profile screen included")
         check(!md.contains("undefined") && !md.contains("[object"), "no JS junk")
         check(md.count > 4000, "substantial map (\(md.count) chars)")
+        check(!md.contains("PRIVATE"), "the user's own meetings, tasks and people stay out of the map")
         if CommandLine.arguments.count > 1 { try? md.write(toFile: CommandLine.arguments[1], atomically: true, encoding: .utf8) }
         exit(fails > 0 ? 1 : 0)
     }

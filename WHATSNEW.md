@@ -16,6 +16,22 @@ the first time someone opens Nikxel after updating (and again from Show me).
   meeting summary, pointing at its Push to dashboard bar.
 -->
 
+## 2026-11-30.4
+
+### Tasks from your WhatsApp chats
+When someone asks you for something in any chat, like “can you send the deck by Friday?”, I add it to **Tasks**, marked with who asked, and to Google Tasks. This works with auto-replies on or off. Turn it off in WhatsApp → **Tasks from chats**.
+tour: tasks | Asks from your chats | Things people ask you for on WhatsApp show up here, with who asked.
+tour: whatsapp | Tasks from chats | Switch this off if you'd rather I didn't pick up tasks from your chats.
+
+### Tick a task once
+Ticking a task in a meeting's notes ticks it in **Tasks**, and ticking it in Tasks ticks it in the notes.
+
+### Back-to-back calls are recorded
+A call that starts while I'm still writing up the last one is recorded now. Before, I said I was recording when I wasn't.
+
+### Nikxel on Windows is lighter
+I no longer watch every mouse movement on your PC, I check for coding agents and your projects less often, and I close windows I'm not using. Your computer should feel smoother with me running.
+
 ## 2026-11-30.3
 
 ### Ask me anything about Nikxel

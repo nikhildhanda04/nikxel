@@ -53,6 +53,14 @@ import Foundation
         check(replies.map { $0["name"] as? String } == ["Priya", "Ali"], "bot replies newest first")
         try? fm.removeItem(at: tmp)
 
+        let ps: [DashboardData.ProfileRow] = [("a1", "Work", "me@work.com", "erp.work.com", "Acme"), ("b2", "Side", "me@gmail.com", nil, "Globex")]
+        let pl = DashboardData.profiles(active: "b2", profiles: ps, accounts: ["me@work.com", "me@gmail.com", "x@y.com", "_pending"], erps: ["erp.work.com"])
+        check((pl["accounts"] as? [String])?.count == 3, "three accounts, the _pending one left out")
+        check(pl["active"] as? String == "b2", "active is the active id")
+        let rows = pl["profiles"] as? [[String: Any]] ?? []
+        check(rows.count == 2 && rows[1]["orgName"] as? String == "Globex" && rows[1]["erp"] is NSNull && rows[0]["google"] as? String == "me@work.com", "profile rows carry google, erp and orgName")
+        check((pl["erps"] as? [String]) == ["erp.work.com"], "erps listed")
+
         print(fails == 0 ? "ALL OK" : "\(fails) FAILED"); exit(fails == 0 ? 0 : 1)
     }
 }

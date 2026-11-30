@@ -62,6 +62,14 @@ import Foundation
         Profiles.migrate()
         check(Profiles.active?.erp == "erp.forklyft.in" && r(d + "erp/erp.forklyft.in/session") == "abc" && ex(d + "twin/erp-erp.forklyft.in.md") && !ex(d + "erp_session"), "no erpURL: default ERP migrated")
 
+        d = fresh()
+        Profiles.migrate()
+        let n = Profiles.create("Side")
+        w(d + "google/x@y.com.json", "{}"); Profiles.setGoogle("x@y.com", for: n.id)
+        check(Profiles.active?.id == n.id && Profiles.active?.google == "x@y.com", "create makes the profile active; setGoogle points it at an account")
+        Profiles.unlinkGoogle("x@y.com")
+        check(Profiles.active?.google == nil && !ex(d + "google/x@y.com.json"), "unlinkGoogle clears the profile and removes the token file")
+
         exit(fails == 0 ? 0 : 1)
     }
 }

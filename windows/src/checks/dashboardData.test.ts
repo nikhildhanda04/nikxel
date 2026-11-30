@@ -64,3 +64,14 @@ test("search, bot replies, tasks and people", () => {
   assert.equal(people[0].mine.length, 1, "my open item, listed under Ali");
   fs.rmSync(tmp, { recursive: true });
 });
+
+test("profiles payload", () => {
+  const pl = DashboardData.profiles("b2",
+    [{ id: "a1", name: "Work", google: "me@work.com", erp: "erp.work.com", orgName: "Acme" }, { id: "b2", name: "Side", google: "me@gmail.com", orgName: "Globex" }],
+    ["me@work.com", "me@gmail.com", "x@y.com", "_pending"], ["erp.work.com"]);
+  assert.equal(pl.accounts.length, 3, "the _pending account is left out");
+  assert.equal(pl.active, "b2");
+  assert.equal(pl.profiles[1].orgName, "Globex");
+  assert.equal(pl.profiles[1].erp, null);
+  assert.deepEqual(pl.erps, ["erp.work.com"]);
+});

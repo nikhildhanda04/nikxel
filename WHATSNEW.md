@@ -16,6 +16,12 @@ the first time someone opens Nikxel after updating (and again from Show me).
   meeting summary, pointing at its Push to dashboard bar.
 -->
 
+## 2026-11-30.2
+
+### Profiles for each of your companies
+Work for more than one company? A profile keeps one Google account, one ERP and one organization together. Pick the profile at the top of the sidebar, or from **Profile** in the menu bar, and everything I do for the organization, your ERP and your mail follows it. Your meetings and days stay the same. **Add profile…** walks you through a name, a Google account, an ERP and an organization. Connections lists every account I'm signed in to, each with **Disconnect**. Assign and Send now name the profile and organization they go to.
+tour: connections | Your profiles | Every Google account, ERP and profile is listed here. Disconnect one, add a profile, or switch from the Profile menu at the top of the sidebar.
+
 ## 2026-11-30
 
 ### I tell you when there's an update

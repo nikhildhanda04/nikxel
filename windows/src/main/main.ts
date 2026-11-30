@@ -10,7 +10,7 @@ import { promptText } from "./core/prompt";
 import { powershell } from "./core/proc";
 import { CAPTURE_MODE_NAMES, Settings } from "./core/settings";
 import { StateMachine } from "./core/stateMachine";
-import { migrateProfiles } from "./system/profiles";
+import { activeProfile, allProfiles, migrateProfiles, setActive } from "./system/profiles";
 import { CardKind, ui } from "./core/ui";
 import { createAvatarWindow } from "./avatar/avatarWindow";
 import * as AvatarChat from "./system/avatarChat";
@@ -364,6 +364,12 @@ class NikxelApp {
     const bot = this.chatbotEngine.isEnabled;
     const template: MenuItemConstructorOptions[] = [
       { label: "Open Nikxel…", click: () => Dashboard.show() },
+      // Profile ▸ the profiles with a tick on the active one, then Add profile…
+      { label: "Profile", submenu: [
+        ...allProfiles().map(p => ({ label: p.name, type: "checkbox" as const, checked: p.id === activeProfile()?.id, click: () => setActive(p.id) })),
+        { type: "separator" as const },
+        { label: "Add profile…", click: () => Dashboard.show("profile-new") },
+      ] },
       { type: "separator" },
       // The tray is the deliberate path, so it isn't blocked while a summary
       // is still being written.

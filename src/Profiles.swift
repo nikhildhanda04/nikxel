@@ -51,6 +51,27 @@ enum Profiles {
         try? fm.removeItem(atPath: dir + "/cloud/" + id)
         if let g = p.google, !s.profiles.contains(where: { $0.google == g }) { try? fm.removeItem(atPath: dir + "/google/\(g).json") }
         if let e = p.erp, !s.profiles.contains(where: { $0.erp == e }) { try? fm.removeItem(atPath: dir + "/erp/" + e) }
+        if s.active == nil { NotificationCenter.default.post(name: Notification.Name("NikxelProfileChanged"), object: nil) }
+    }
+
+    /// A new, empty profile, made active.
+    @discardableResult static func create(_ name: String) -> Profile {
+        let p = Profile(id: String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(8)).lowercased(),
+                        name: name, google: nil, erp: nil, orgId: nil, orgName: nil)
+        upsert(p); setActive(p.id)
+        return p
+    }
+
+    /// Points profile `id` at this Google account.
+    static func setGoogle(_ email: String, for id: String) {
+        guard var p = all().first(where: { $0.id == id }) else { return }
+        p.google = email; upsert(p)
+    }
+
+    /// Disconnects a Google account: its token file goes and every profile that used it is left without one.
+    static func unlinkGoogle(_ email: String) {
+        for var p in all() where p.google == email { p.google = nil; upsert(p) }
+        try? FileManager.default.removeItem(atPath: dir + "/google/\(email).json")
     }
 
     static func owner(source: String) -> Profile? {

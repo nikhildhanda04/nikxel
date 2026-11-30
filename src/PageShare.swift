@@ -274,7 +274,7 @@ enum PageShare {
         case "/erp":
             // Just whether Assign buttons should show. Matching + create happen
             // server-side on /assign, so the page needs no roster.
-            return ["connected": ERP.isConnected]
+            return ["connected": ERP.isConnected, "label": Profiles.all().count > 1 ? "Assign in \(Profiles.active?.name ?? "") ERP" : "Assign in ERP"]
         case "/assign":
             guard ERP.isConnected else { return ["error": "Connect your ERP under Connections in Nikxel first."] }
             guard ERP.hasLiveSession() else {
@@ -749,7 +749,7 @@ li.task .nx-assign.done{background:#34c759;opacity:1}
       var whoEl=li.querySelector(".chip.who"), who="";
       if(whoEl){ var c=whoEl.cloneNode(true), av=c.querySelector(".av"); if(av)av.remove(); who=c.textContent.trim(); }
       var dueEl=li.querySelector(".chip.due"), dueText=dueEl?dueEl.textContent.replace(/^Due\s*/,"").trim():"";
-      var btn=document.createElement("button"); btn.type="button"; btn.className="nx-assign"; btn.textContent="Assign in ERP";
+      var btn=document.createElement("button"); btn.type="button"; btn.className="nx-assign"; var lbl=r.label||"Assign in ERP"; btn.textContent=lbl;
       btn.onclick=function(e){
         e.preventDefault(); e.stopPropagation();
         if(btn.classList.contains("done")){ if(btn._url) window.open(btn._url,"_blank"); return; }
@@ -758,7 +758,7 @@ li.task .nx-assign.done{background:#34c759;opacity:1}
         call("assign",{ title:title, who:who, due:parseDue(dueText) }).then(function(r){
           btn.disabled=false;
           if(r && r.url){ btn._url=r.url; btn.classList.add("done"); btn.textContent="Open in ERP ✓"; window.open(r.url,"_blank"); }
-          else { btn.textContent="Assign in ERP"; alert((r&&r.error)||"Couldn't create the task in ERP."); }
+          else { btn.textContent=lbl; alert((r&&r.error)||"Couldn't create the task in ERP."); }
         });
       };
       (li.querySelector("label")||li).appendChild(btn);

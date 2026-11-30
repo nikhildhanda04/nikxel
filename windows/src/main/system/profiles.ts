@@ -48,6 +48,28 @@ export function removeProfile(id: string): void {
   rm(p("cloud", id));
   if (pr.google && !s.profiles.some(x => x.google === pr.google)) rm(p("google", `${pr.google}.json`));
   if (pr.erp && !s.profiles.some(x => x.erp === pr.erp)) rm(p("erp", pr.erp));
+  if (s.active == null) bus.emit("profile-changed");
+}
+
+/// A new, empty profile, made active.
+export function createProfile(name: string): Profile {
+  const pr: Profile = { id: crypto.randomBytes(4).toString("hex"), name, google: null, erp: null, orgId: null, orgName: null };
+  upsertProfile(pr); setActive(pr.id);
+  return pr;
+}
+
+/// Points profile `id` at this Google account.
+export function setGoogle(email: string, id: string): void {
+  const s = load(); const pr = s.profiles.find(x => x.id === id);
+  if (pr) { pr.google = email; save(s); }
+}
+
+/// Disconnects a Google account: its token file goes and every profile that used it is left without one.
+export function unlinkGoogle(email: string): void {
+  const s = load();
+  for (const pr of s.profiles) if (pr.google === email) pr.google = null;
+  save(s);
+  rm(p("google", `${email}.json`));
 }
 
 /// "g:<email>" / "erp:<host>" -> the first profile using it.

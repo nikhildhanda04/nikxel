@@ -25,7 +25,8 @@ import { Automations } from "./automations";
 import { ChatSession } from "./chatSession";
 import * as WhatsNew from "./whatsNew";
 import { CloudSync } from "./cloudSync";
-import { activeProfile } from "./profiles";
+import { activeProfile, allProfiles, createProfile, removeProfile, setActive, setGoogle, unlinkGoogle } from "./profiles";
+import { bus } from "../core/bus";
 import * as DashboardData from "./dashboardData";
 import * as DayPage from "./dayPage";
 import * as ERP from "./erp";
@@ -104,6 +105,8 @@ export function init(h: DashboardHost): void {
     return true;
   };
   Automations.onChange = push;
+  // A profile switch (here or from the tray): the page reads the Organization side again.
+  bus.on("profile-changed", push);
   Automations.onOpen = () => show("automations");
   ipcMain.on("dashboard:msg", (e, m) => { if (win && e.sender === win.webContents) handle(m); });
   ipcMain.on("dashboard:reply", (e, id: number, v: unknown) => { if (win && e.sender === win.webContents) reply(id, v); });
@@ -327,6 +330,7 @@ function handle(m: Record<string, any>): void {   // eslint-disable-line @typesc
       void CloudSync.switchOrg(req).then(error => { cblog(`Dashboard: organization switch ${error ? "failed" : "done"}`); reply(id, { error }); push(); });
       break;
     }
+    case "profile": profileOp(m); break;
     case "tourMeeting": {
       // A tour step that lives inside a meeting summary: the newest one opens, and its page shows the step.
       const mt = SummaryLibrary.scan().find(e => e.kind === "meetings" && /\.html$/i.test(e.file));
@@ -436,6 +440,27 @@ function run(name: string): void {
     case "openInBrowser": if (active) void shell.openPath(active.file); return;
     case "revealSummary": if (active) revealFile(active.file); return;
     default: host?.action(name);
+  }
+}
+
+/// The profile switcher, Add profile and Connections: switch, add, remove, give a profile a Google
+/// account, add or disconnect a Google account, disconnect an ERP. Changes that move the active
+/// profile emit profile-changed, which pushes fresh state.
+function profileOp(m: Record<string, any>): void {   // eslint-disable-line @typescript-eslint/no-explicit-any
+  const id = m.id, pid = String(m.id ?? "");
+  switch (m.op) {
+    case "switch": setActive(pid); break;
+    case "add": {
+      const name = String(m.name ?? "").trim();
+      if (!name) return reply(id, { error: "Give the profile a name." });
+      reply(id, { id: createProfile(name).id });
+      break;
+    }
+    case "remove": if (allProfiles().length > 1) { removeProfile(pid); push(); } break;
+    case "link": if (typeof m.email === "string") { setGoogle(m.email, pid); push(); } break;
+    case "googleAdd": void GoogleAuth.add().then(email => { reply(id, { email }); push(); }); break;
+    case "googleRemove": if (typeof m.email === "string") { unlinkGoogle(m.email); push(); } break;
+    case "erpRemove": if (typeof m.host === "string") { ERP.disconnect(m.host); push(); } break;
   }
 }
 
@@ -724,7 +749,9 @@ function state(): Record<string, unknown> {
     whatsNew: WhatsNew.forPage(),
     whatsNewUnseen: WhatsNew.pending(),
     update: host?.availableUpdate() ?? null,
-    erp: { connected: ERP.isConnected(), waiting: erpWaiting, problem: erpProblem, url: ERP.isConnected() ? ERP.base() : Settings.erpURL },
+    erp: { connected: !!activeProfile()?.erp && ERP.isConnected(), waiting: erpWaiting, problem: erpProblem,
+           url: !activeProfile()?.erp ? "" : ERP.isConnected() ? ERP.base() : Settings.erpURL },
+    profiles: DashboardData.profiles(activeProfile()?.id, allProfiles(), GoogleAuth.all.map(a => a.email).sort(), ERP.hosts()),
     templateEditor: template ? {
       slug: template, name: SummaryTemplates.displayName(template), shipped: SummaryTemplates.isShipped(template),
       text: readText(SummaryTemplates.url(template)) ?? "", rev: templateRev, creating: templateNew, error: templateError,

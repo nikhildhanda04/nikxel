@@ -33,6 +33,7 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private var waChatTasksItem: NSMenuItem?
     private var waConnectItem: NSMenuItem?
     private var erpConnectItem: NSMenuItem?
+    private var profileMenu: NSMenu?
     private var updateMenuItem: NSMenuItem?
     private var checkingForUpdates = false
     /// What the background check last found, while there's something to install: the sidebar's
@@ -346,6 +347,11 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         // Only what's needed in a hurry; every setting lives in the Nikxel window.
         let dashboard = NSMenuItem(title: "Open Nikxel…", action: #selector(openDashboard), keyEquivalent: ",")
         dashboard.target = self; menu.addItem(dashboard)
+        let profile = NSMenuItem(title: "Profile", action: nil, keyEquivalent: ""), profileMenu = NSMenu()
+        profile.submenu = profileMenu; menu.addItem(profile)
+        self.profileMenu = profileMenu
+        rebuildProfileMenu()
+        NotificationCenter.default.addObserver(forName: Notification.Name("NikxelProfileChanged"), object: nil, queue: .main) { [weak self] _ in self?.rebuildProfileMenu() }
         menu.addItem(NSMenuItem.separator())
 
         let record = NSMenuItem(title: "Start/Stop Recording", action: #selector(toggleRecording), keyEquivalent: "r")
@@ -376,6 +382,23 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         quit.target = self; menu.addItem(quit)
         statusItem.menu = menu
     }
+
+    /// Profile ▸ the profiles with a tick on the active one, then Add profile…
+    private func rebuildProfileMenu() {
+        guard let m = profileMenu else { return }
+        m.removeAllItems()
+        let active = Profiles.active?.id
+        for p in Profiles.all() {
+            let i = NSMenuItem(title: p.name, action: #selector(pickProfile(_:)), keyEquivalent: "")
+            i.target = self; i.representedObject = p.id; i.state = p.id == active ? .on : .off
+            m.addItem(i)
+        }
+        m.addItem(NSMenuItem.separator())
+        let add = NSMenuItem(title: "Add profile…", action: #selector(addProfile), keyEquivalent: "")
+        add.target = self; m.addItem(add)
+    }
+    @objc private func pickProfile(_ item: NSMenuItem) { if let id = item.representedObject as? String { Profiles.setActive(id) } }
+    @objc private func addProfile() { DashboardWindowController.show(section: "profile-new") }
 
     @objc func toggleVisibility() {
         if window.isVisible {

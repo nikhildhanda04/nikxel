@@ -119,6 +119,10 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
         super.init(window: window)
         window.delegate = self
         Automations.shared.onChange = { [weak self] in self?.push() }
+        // A profile switch (here or from the menu bar): the page reads the Organization side again.
+        NotificationCenter.default.addObserver(forName: Notification.Name("NikxelProfileChanged"), object: nil, queue: .main) { [weak self] _ in
+            self?.app?.refreshERPMenu(); self?.push()
+        }
         config.userContentController.add(self, name: "nx")
         web.navigationDelegate = self
         web.uiDelegate = self
@@ -317,6 +321,8 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
                 cblog("Dashboard: organization switch \(error == nil ? "done" : "failed")")
                 DispatchQueue.main.async { self.reply(id, ["error": (error as Any?) ?? NSNull()]); self.push() }
             }
+        case "profile":
+            profileOp(body)
         case "tourMeeting":
             // A tour step that lives inside a meeting summary: the newest one opens, and its page shows the step.
             guard let m = SummaryLibrary.scan().first(where: { $0.kind == "meetings" && $0.file.pathExtension == "html" }) else { return Self.tourResume(skip: false) }
@@ -599,8 +605,11 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
             "editor": editing.map { e -> [String: Any] in
                 ["title": e.title, "help": e.help, "text": (try? String(contentsOf: e.url, encoding: .utf8)) ?? ""]
             } ?? NSNull(),
-            "erp": ["connected": ERP.isConnected, "waiting": erpWaiting, "problem": erpProblem,
-                    "url": ERP.isConnected ? ERP.base : (NikxelSettings.erpURL ?? "")],
+            "erp": ["connected": ERP.activeHost != nil && ERP.isConnected, "waiting": erpWaiting, "problem": erpProblem,
+                    "url": ERP.activeHost == nil ? "" : ERP.isConnected ? ERP.base : (NikxelSettings.erpURL ?? "")],
+            "profiles": DashboardData.profiles(active: Profiles.active?.id,
+                profiles: Profiles.all().map { ($0.id, $0.name, $0.google, $0.erp, $0.orgName) },
+                accounts: GoogleAuth.all.map(\.email).sorted(), erps: ERP.hosts),
             "templateEditor": template.map { slug -> [String: Any] in
                 ["slug": slug, "name": SummaryTemplates.displayName(for: slug), "shipped": SummaryTemplates.isShipped(slug),
                  "text": (try? String(contentsOf: SummaryTemplates.url(for: slug), encoding: .utf8)) ?? "",
@@ -739,6 +748,34 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
         case "replayTour": CoachTour.replay()
         case "openInBrowser": if let url = active?.file { NSWorkspace.shared.open(url) }
         case "revealSummary": if let url = active?.file { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+        default: break
+        }
+    }
+
+    /// The profile switcher, Add profile and Connections: switch, add, remove, give a profile a Google
+    /// account, add or disconnect a Google account, disconnect an ERP. Changes that move the active
+    /// profile post NikxelProfileChanged, which pushes fresh state.
+    private func profileOp(_ body: [String: Any]) {
+        let id = body["id"] as? Int ?? 0, pid = body["id"] as? String ?? ""
+        switch body["op"] as? String ?? "" {
+        case "switch": Profiles.setActive(pid)
+        case "add":
+            let name = (body["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty else { return reply(id, ["error": "Give the profile a name."]) }
+            reply(id, ["id": Profiles.create(name).id])
+        case "remove":
+            if Profiles.all().count > 1 { Profiles.remove(pid); push() }
+        case "link":
+            if let email = body["email"] as? String { Profiles.setGoogle(email, for: pid); push() }
+        case "googleAdd":
+            GoogleAuth.add { [weak self] email in
+                self?.reply(id, ["email": (email as Any?) ?? NSNull()])
+                self?.push()
+            }
+        case "googleRemove":
+            if let email = body["email"] as? String { Profiles.unlinkGoogle(email); push() }
+        case "erpRemove":
+            if let host = body["host"] as? String { ERP.with(host: host) { ERP.disconnect() }; app?.refreshERPMenu(); push() }
         default: break
         }
     }

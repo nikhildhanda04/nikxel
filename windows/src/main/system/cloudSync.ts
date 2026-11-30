@@ -1,6 +1,8 @@
 import * as fs from "fs";
 import * as crypto from "crypto";
-import { nikxelPath, writeAtomic, readText } from "../core/paths";
+import * as path from "path";
+import { writeAtomic, readText } from "../core/paths";
+import { activeProfile, allProfiles, upsertProfile, removeProfile, setActive, profileHome } from "./profiles";
 
 /// Pairs this PC with the org dashboard and pushes the derived work summary.
 /// DATA BOUNDARY: the only things that ever leave are {kind, date, headline, items:[{id,section,what,type,minutes,details,project}]}, sent on the user's Send click
@@ -13,6 +15,8 @@ export interface DayItem { id: string; section: string; what: string; type: stri
 export type Poster = (path: string, body: unknown, bearer: string | null) => Promise<any | null>;
 /// Resolves the parsed JSON body on 2xx, null on any failure.
 export type Getter = (path: string, bearer: string | null) => Promise<any | null>;
+/// The status and parsed body of a POST, null when the server can't be reached.
+export type StatusPoster = (path: string, body: unknown, bearer: string | null) => Promise<{ status: number; data: any } | null>;
 export interface Project { id: string; name: string }
 
 /// The sections that are sent (work and meetings; never chats or open tasks),
@@ -22,12 +26,19 @@ const SECTION_TYPES: Record<string, string> = { "what you worked on": "other", "
 export class CloudSync {
   /// Production dashboard API; set NIKXEL_BACKEND to point at a local dev server.
   static backendBase(): string { return process.env.NIKXEL_BACKEND || "https://nikxel-api.viziontools.com"; }
-  static tokenFile(): string { return nikxelPath("cloud-token"); }
+  static tokenFile(id: string): string { return path.join(profileHome.dir, "cloud", id); }
 
-  static token(): string | null {
-    const t = (readText(CloudSync.tokenFile()) ?? "").trim();
+  /// One device token per profile (cloud/<id>); null when that profile isn't connected to an org.
+  static tokenFor(profileId: string): string | null {
+    const t = (readText(CloudSync.tokenFile(profileId)) ?? "").trim();
     return t === "" ? null : t;
   }
+  static token(): string | null { const p = activeProfile(); return p ? CloudSync.tokenFor(p.id) : null; }
+
+  static httpSend: StatusPoster = async (p, body, bearer) => {
+    const res = await CloudSync.send(p, body, bearer);
+    return res ? { status: res.status, data: await res.json().catch(() => null) } : null;
+  };
 
   /// The raw response, null when the server can't be reached.
   static async send(p: string, body: unknown, bearer: string | null): Promise<Response | null> {
@@ -59,48 +70,66 @@ export class CloudSync {
   /// device token, in place of a pairing code. The ID token is all that's sent; the Gmail and
   /// Calendar tokens it came with stay in ~/.nikxel. null when connected, else what to tell them.
   /// Port of CloudSync.signIn. `extra` starts an organization ({org_name}) or joins one ({invite}).
-  static async signIn(idToken: string, extra: Record<string, string> = {}): Promise<string | null> {
-    let status = 0, obj: Record<string, unknown> | null = null;
-    try {
-      const res = await fetch(CloudSync.backendBase() + "/api/auth/app", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...extra, id_token: idToken }), signal: AbortSignal.timeout(20_000),
-      });
-      status = res.status; obj = await res.json().catch(() => null) as Record<string, unknown> | null;
-    } catch { return "Couldn’t reach your organization’s server. Check your internet, then try again."; }
+  static async signIn(idToken: string, extra: Record<string, string> = {}, send: StatusPoster = CloudSync.httpSend): Promise<string | null> {
+    const r = await send("/api/auth/app", { ...extra, id_token: idToken }, null);
+    if (!r) return "Couldn’t reach your organization’s server. Check your internet, then try again.";
+    const { status, data: obj } = r;
     if (status === 403) return "Your Google account isn’t in an organization yet. Start one below, or paste an invite link from your admin.";
     if (status === 404) return "That invite link doesn’t work any more. Ask your admin for a new one.";
     if (status === 503) return "Your organization’s server isn’t set up for Google sign-in yet. Use a pairing code for now.";
-    if (status >= 200 && status < 300 && typeof obj?.deviceToken === "string" && CloudSync.save(obj.deviceToken)) return null;
+    if (status >= 200 && status < 300 && typeof obj?.deviceToken === "string" && CloudSync.save(obj.deviceToken, typeof obj.org === "string" ? obj.org : undefined, extra.org)) return null;
     return "Sign-in didn’t work" + (typeof obj?.error === "string" ? ` (${obj.error})` : "") + ". Try again.";
   }
 
   /// Switches this computer to another of the user's organizations ({org}: its id), or starts ({org_name})
   /// or joins ({invite}) one, without signing in again: the server swaps this device's token for one there.
   /// null when done, else what to tell them.
-  static async switchOrg(body: Record<string, string>): Promise<string | null> {
+  static async switchOrg(body: Record<string, string>, send: StatusPoster = CloudSync.httpSend): Promise<string | null> {
     const tok = CloudSync.token();
     if (!tok) return "Connect this computer to your organization first.";
-    let status = 0, obj: Record<string, unknown> | null = null;
-    try {
-      const res = await fetch(CloudSync.backendBase() + "/api/me/switch", {
-        method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${tok}` }, body: JSON.stringify(body), signal: AbortSignal.timeout(20_000),
-      });
-      status = res.status; obj = await res.json().catch(() => null) as Record<string, unknown> | null;
-    } catch { return "Couldn’t reach your organization’s server. Check your internet, then try again."; }
+    const r = await send("/api/me/switch", body, tok);
+    if (!r) return "Couldn’t reach your organization’s server. Check your internet, then try again.";
+    const { status, data: obj } = r;
     if (status === 404) return body.invite ? "That invite link doesn’t work any more. Ask your admin for a new one." : "You’re not in that organization any more.";
-    if (status >= 200 && status < 300 && typeof obj?.deviceToken === "string" && CloudSync.save(obj.deviceToken)) return null;
+    if (status >= 200 && status < 300 && typeof obj?.deviceToken === "string" && CloudSync.save(obj.deviceToken, typeof obj.org === "string" ? obj.org : undefined, body.org)) return null;
     return "That didn’t work" + (typeof obj?.error === "string" ? ` (${obj.error})` : "") + ". Try again.";
   }
 
-  private static save(token: string): boolean {
-    if (!token) return false;
+  /// Stores the token for the active profile and records which org it is for. orgId is null when unknown
+  /// (a pairing code, or a new or joined org: the server returns only the name).
+  private static save(token: string, org?: string, orgId?: string): boolean {
+    const p = activeProfile();
+    if (!token || !p) return false;
     try {
-      writeAtomic(CloudSync.tokenFile(), token);
-      fs.chmodSync(CloudSync.tokenFile(), 0o600); // best-effort on Windows
+      writeAtomic(CloudSync.tokenFile(p.id), token);
+      fs.chmodSync(CloudSync.tokenFile(p.id), 0o600); // best-effort on Windows
     } catch { /* chmod unsupported */ }
-    try { fs.rmSync(CloudSync.projectsFile(), { force: true }); } catch { /* best-effort */ } // the last user's project names
-    try { fs.rmSync(CloudSync.projectFeedFile(), { force: true }); } catch { /* best-effort */ }
-    return CloudSync.token() === token;
+    for (const f of [CloudSync.projectsFile(p.id), CloudSync.projectFeedFile(p.id)]) try { fs.rmSync(f, { force: true }); } catch { /* best-effort */ } // this profile's last org's project names; others keep theirs
+    if (CloudSync.tokenFor(p.id) !== token) return false;
+    upsertProfile({ ...p, orgId: orgId ?? null, orgName: org ?? p.orgName });
+    return true;
+  }
+
+  /// Picking another org of the same Google account adds a profile for it, signed in with its own device token
+  /// (never /me/switch, which would revoke this profile's token). An org that already has a profile just
+  /// becomes active. `identity` hands over the Google ID token (GoogleAuth.identityToken); on any failure the
+  /// new profile goes and the previous one is active again. null when done, else what to tell them.
+  static async addOrgProfile(orgId: string, identity: () => Promise<string | null>, send: StatusPoster = CloudSync.httpSend): Promise<string | null> {
+    const have = allProfiles().find(x => x.orgId === orgId);
+    if (have) { setActive(have.id); return null; }
+    const prev = activeProfile();
+    if (!prev) return "Connect this computer to your organization first.";
+    const id = crypto.randomUUID().replace(/-/g, "").slice(0, 8);
+    upsertProfile({ id, name: "Organization", google: prev.google, erp: null, orgId: null, orgName: null });
+    setActive(id);
+    const fail = (msg: string) => { removeProfile(id); setActive(prev.id); return msg; };
+    const t = await identity();
+    if (!t) return fail("Google sign-in didn’t finish. Try again.");
+    const err = await CloudSync.signIn(t, { org: orgId }, send);
+    if (err) return fail(err);
+    const p = allProfiles().find(x => x.id === id);
+    if (p?.orgName) upsertProfile({ ...p, name: p.orgName });
+    return null;
   }
 
   static readonly types = new Set(["coding", "shipped", "meeting", "research", "learning", "writing", "review", "planning", "comms", "other"]);
@@ -172,15 +201,18 @@ export class CloudSync {
     } catch { return { status: 0, data: null }; }
   }
 
-  /// Forgets this computer's pairing and the team's names cached for tags.
+  /// Forgets the active profile's pairing and the team's names cached for tags; other profiles keep theirs.
   static unpair(): void {
-    for (const f of [CloudSync.tokenFile(), CloudSync.projectsFile(), CloudSync.projectFeedFile()]) try { fs.rmSync(f, { force: true }); } catch { /* already gone */ }
+    const p = activeProfile();
+    if (!p) return;
+    for (const f of [CloudSync.tokenFile(p.id), CloudSync.projectsFile(p.id), CloudSync.projectFeedFile(p.id)]) try { fs.rmSync(f, { force: true }); } catch { /* already gone */ }
+    upsertProfile({ ...p, orgId: null, orgName: null });
   }
 
-  static projectsFile(): string { return nikxelPath("projects.json"); }
+  static projectsFile(id = activeProfile()?.id ?? ""): string { return path.join(profileHome.dir, `projects-${id}.json`); }
 
   /// The user's dashboard projects (for [[Project]] tags and Share to project). The last good list
-  /// (projects.json) when the dashboard can't be reached; [] when unpaired or never fetched.
+  /// (projects-<profileId>.json) when the dashboard can't be reached; [] when unpaired or never fetched.
   static async projects(get: Getter = CloudSync.httpGet): Promise<Project[]> {
     const tok = CloudSync.token();
     if (!tok) return [];
@@ -195,9 +227,9 @@ export class CloudSync {
     try { return parse(JSON.parse(readText(CloudSync.projectsFile()) ?? "null")) ?? []; } catch { return []; }
   }
 
-  static projectFeedFile(): string { return nikxelPath("project-feed.json"); }
+  static projectFeedFile(id = activeProfile()?.id ?? ""): string { return path.join(profileHome.dir, `project-feed-${id}.json`); }
 
-  /// The last 14 days of the user's project work (chat context). Cached to project-feed.json; the cache when the
+  /// The last 14 days of the user's project work (chat context). Cached to project-feed-<profileId>.json; the cache when the
   /// dashboard can't be reached. offline is true only when neither is available; { feed: [], offline: false } when unpaired.
   static async projectFeed(get: Getter = CloudSync.httpGet): Promise<{ feed: any[]; offline: boolean }> {
     const tok = CloudSync.token();

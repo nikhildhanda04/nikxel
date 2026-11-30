@@ -25,6 +25,7 @@ import { Automations } from "./automations";
 import { ChatSession } from "./chatSession";
 import * as WhatsNew from "./whatsNew";
 import { CloudSync } from "./cloudSync";
+import { activeProfile } from "./profiles";
 import * as DashboardData from "./dashboardData";
 import * as DayPage from "./dayPage";
 import * as ERP from "./erp";
@@ -317,6 +318,12 @@ function handle(m: Record<string, any>): void {   // eslint-disable-line @typesc
       // Another of the user's organizations ({org}), or a new ({org_name}) or joined ({invite}) one; no new sign-in.
       const id = m.id;
       const req = Object.fromEntries(([["org", m.org], ["org_name", m.orgName], ["invite", m.invite]] as const).filter(([, v]) => typeof v === "string" && v)) as Record<string, string>;
+      const act = activeProfile();
+      if (req.org && req.org !== act?.orgId && act?.google) {
+        // An org this profile isn't in: its own profile and device token (or the one that already exists).
+        void CloudSync.addOrgProfile(req.org, () => GoogleAuth.account(act.google!).identityToken()).then(error => { cblog(`Dashboard: organization profile ${error ? "failed" : "ready"}`); reply(id, { error }); push(); });
+        break;
+      }
       void CloudSync.switchOrg(req).then(error => { cblog(`Dashboard: organization switch ${error ? "failed" : "done"}`); reply(id, { error }); push(); });
       break;
     }

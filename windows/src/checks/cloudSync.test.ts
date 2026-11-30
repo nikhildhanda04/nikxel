@@ -41,6 +41,8 @@ test("CloudSync: dayItems, stable id, no-token no-op, pair, pushDay body", async
   assert.equal(est[2].minutes, 30);
   assert.deepEqual([est[3].minutes, est[3].what], [0, "Raise SLA to 2h — In Progress"]);
 
+  const PR = require("../main/system/profiles");
+  PR.upsertProfile({ id: "A", name: "A", google: "a@x.com", erp: null, orgId: null, orgName: null }); PR.setActive("A");
   let calls = 0;
   assert.equal(await CS.pushDay(md, "2026-11-20", new Set(), null, async () => { calls++; return null; }), false);
   assert.equal(calls, 0); // no token: no-op
@@ -55,7 +57,7 @@ test("CloudSync: dayItems, stable id, no-token no-op, pair, pushDay body", async
     p === "/api/pair" && b.code === "123456" ? { deviceToken: "tok123" } : null);
   assert.equal(ok, true);
   assert.equal(CS.token(), "tok123");
-  assert.ok(!fs.existsSync(CS.projectsFile()), "pair clears the previous project cache");
+  assert.ok(!fs.existsSync(CS.projectsFile()), "pair clears this profile's previous project cache");
 
   let sent: any, bearer: any;
   const r = await CS.pushDay(md, "2026-11-20", new Set([items[0].id]), null, async (_p: string, b: any, t: any) => { sent = b; bearer = t; return {}; });
@@ -105,7 +107,7 @@ test("CloudSync: dayItems, stable id, no-token no-op, pair, pushDay body", async
   assert.deepEqual(sh, { meeting_id: "2026-11-21-101500", title: "Meeting — 21 Nov", date: "2026-11-21", body: sb });
   assert.equal(await CS.shareMeeting("p1", "m", "t", "2026-11-21", "b", async () => null), false);
 
-  const feedFile = require("path").join(require("path").dirname(CS.projectsFile()), "project-feed.json");
+  const feedFile = require("path").join(require("path").dirname(CS.projectsFile()), "project-feed-A.json");
   assert.equal((await CS.projectFeed(async () => null)).offline, true, "no cache, fetch fails");
   let fp: any;
   const ff = await CS.projectFeed(async (p: string) => { fp = p; return [{ id: "p1", name: "POS", days: [] }]; });
@@ -115,4 +117,31 @@ test("CloudSync: dayItems, stable id, no-token no-op, pair, pushDay body", async
   assert.deepEqual([fc.feed.length, fc.offline], [1, false], "cached feed");
   await CS.pair("123456", async () => ({ deviceToken: "tok123" }));
   assert.ok(!fs.existsSync(feedFile), "pair clears the feed cache");
+
+  // per-profile tokens, caches, and another org adding a profile
+  const dir = path.dirname(CS.projectsFile());
+  PR.upsertProfile({ id: "B", name: "B", google: "b@x.com", erp: null, orgId: null, orgName: null });
+  fs.writeFileSync(path.join(dir, "projects-B.json"), "[]");
+  await CS.pair("1", async () => ({ deviceToken: "tokA2" }));
+  assert.deepEqual([CS.tokenFor("A"), CS.tokenFor("B")], ["tokA2", null], "save writes cloud/A, cloud/B untouched");
+  assert.ok(fs.existsSync(path.join(dir, "projects-B.json")), "save leaves B's caches");
+  PR.setActive("B");
+  await CS.pair("1", async () => ({ deviceToken: "tokB" }));
+  assert.deepEqual([CS.token(), CS.tokenFor("A")], ["tokB", "tokA2"], "setActive(B): token reads B's");
+  PR.setActive("A");
+  PR.upsertProfile({ ...PR.allProfiles().find((x: any) => x.id === "A"), orgId: "o1" });
+  let asked: any;
+  const fake = async (_p: string, b: any) => { asked = b; return { status: 200, data: { deviceToken: "t2", org: "Vizion" } }; };
+  assert.equal(await CS.addOrgProfile("o2", async () => "idtok", fake), null);
+  const np = PR.activeProfile();
+  assert.deepEqual([PR.allProfiles().length, np.orgId, np.orgName, np.google, np.erp], [3, "o2", "Vizion", "a@x.com", null], "addOrgProfile adds a profile for o2 and activates it");
+  assert.deepEqual(asked, { org: "o2", id_token: "idtok" });
+  assert.deepEqual([CS.tokenFor(np.id), CS.tokenFor("A")], ["t2", "tokA2"], "new profile has its own token, A's kept");
+  assert.equal(PR.allProfiles().find((x: any) => x.id === "A").orgId, "o1", "A's orgId unchanged");
+  assert.equal(await CS.addOrgProfile("o1", async () => assert.fail("no sign-in"), fake), null);
+  assert.deepEqual([PR.allProfiles().length, PR.activeProfile().id], [3, "A"], "existing org's profile: none created, switches to it");
+  assert.ok(await CS.addOrgProfile("o3", async () => null, fake));
+  assert.deepEqual([PR.allProfiles().length, PR.activeProfile().id], [3, "A"], "failed sign-in removes the new profile, restores A");
+  CS.unpair();
+  assert.deepEqual([CS.token(), CS.tokenFor("B")], [null, "tokB"], "unpair clears only the active profile");
 });

@@ -9,12 +9,14 @@ import CryptoKit
 enum CloudSync {
     /// Production dashboard API; set NIKXEL_BACKEND to point at a local dev server.
     static var backendBase: String { ProcessInfo.processInfo.environment["NIKXEL_BACKEND"] ?? "https://nikxel-api.viziontools.com" }
-    private static var tokenFile: String { NSHomeDirectory() + "/.nikxel/cloud-token" }
+    private static func tokenFile(_ id: String) -> String { Profiles.home + "/.nikxel/cloud/" + id }
 
-    static var token: String? {
-        let t = (try? String(contentsOfFile: tokenFile, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+    /// One device token per profile (cloud/<id>); nil when that profile isn't connected to an org.
+    static func token(for profileId: String) -> String? {
+        let t = (try? String(contentsOfFile: tokenFile(profileId), encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
         return (t?.isEmpty ?? true) ? nil : t
     }
+    static var token: String? { Profiles.active.flatMap { token(for: $0.id) } }
 
     /// Blocking POST (callers are off the main thread). Returns the 2xx body, nil on any failure.
     typealias Poster = (_ path: String, _ body: [String: Any], _ bearer: String?) -> Data?
@@ -63,9 +65,11 @@ enum CloudSync {
         return out
     }
 
-    /// Forgets this computer's pairing and the team's names cached for tags.
+    /// Forgets the active profile's pairing and the team's names cached for tags; other profiles keep theirs.
     static func unpair() {
-        for f in [tokenFile, projectsFile, projectFeedFile] { try? FileManager.default.removeItem(atPath: f) }
+        guard let p = Profiles.active else { return }
+        for f in [tokenFile(p.id), projectsFile(p.id), projectFeedFile(p.id)] { try? FileManager.default.removeItem(atPath: f) }
+        var q = p; q.orgId = nil; q.orgName = nil; Profiles.upsert(q)
     }
 
     static let httpPost: Poster = { path, body, bearer in
@@ -90,7 +94,8 @@ enum CloudSync {
         if r.status == 403 { return "Your Google account isn’t in an organization yet. Start one below, or paste an invite link from your admin." }
         if r.status == 404 { return "That invite link doesn’t work any more. Ask your admin for a new one." }
         if r.status == 503 { return "Your organization’s server isn’t set up for Google sign-in yet. Use a pairing code for now." }
-        guard (200..<300).contains(r.status), let tok = obj?["deviceToken"] as? String, save(token: tok) else {
+        guard (200..<300).contains(r.status), let tok = obj?["deviceToken"] as? String,
+              save(token: tok, org: obj?["org"] as? String, orgId: extra["org"]) else {
             return "Sign-in didn’t work" + ((obj?["error"] as? String).map { " (\($0))" } ?? "") + ". Try again."
         }
         return nil
@@ -104,22 +109,51 @@ enum CloudSync {
         guard let r = send("/api/me/switch", body, tok) else { return "Couldn’t reach your organization’s server. Check your internet, then try again." }
         let obj = r.data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         if r.status == 404 { return body["invite"] != nil ? "That invite link doesn’t work any more. Ask your admin for a new one." : "You’re not in that organization any more." }
-        guard (200..<300).contains(r.status), let new = obj?["deviceToken"] as? String, save(token: new) else {
+        guard (200..<300).contains(r.status), let new = obj?["deviceToken"] as? String,
+              save(token: new, org: obj?["org"] as? String, orgId: body["org"]) else {
             return "That didn’t work" + ((obj?["error"] as? String).map { " (\($0))" } ?? "") + ". Try again."
         }
         return nil
     }
 
-    private static func save(token tok: String) -> Bool {
-        guard !tok.isEmpty else { return false }
-        try? FileManager.default.createDirectory(atPath: (tokenFile as NSString).deletingLastPathComponent,
-                                                 withIntermediateDirectories: true)
-        guard FileManager.default.createFile(atPath: tokenFile, contents: Data(tok.utf8),
-                                             attributes: [.posixPermissions: 0o600]) else { return false }
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tokenFile)
-        try? FileManager.default.removeItem(atPath: projectsFile) // the last user's project names
-        try? FileManager.default.removeItem(atPath: projectFeedFile)
+    /// Stores the token for the active profile and records which org it is for. orgId is nil when unknown
+    /// (a pairing code, or a new or joined org: the server returns only the name).
+    private static func save(token tok: String, org: String? = nil, orgId: String? = nil) -> Bool {
+        guard !tok.isEmpty, var p = Profiles.active else { return false }
+        let f = tokenFile(p.id)
+        try? FileManager.default.createDirectory(atPath: (f as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        guard FileManager.default.createFile(atPath: f, contents: Data(tok.utf8), attributes: [.posixPermissions: 0o600]) else { return false }
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: f)
+        try? FileManager.default.removeItem(atPath: projectsFile(p.id)) // this profile's last org's project names; others keep theirs
+        try? FileManager.default.removeItem(atPath: projectFeedFile(p.id))
+        p.orgId = orgId; p.orgName = org ?? p.orgName
+        Profiles.upsert(p)
         return true
+    }
+
+    /// Picking another org of the same Google account adds a profile for it, signed in with its own device token
+    /// (never /me/switch, which would revoke this profile's token). An org that already has a profile just
+    /// becomes active. `identity` hands over the Google ID token (GoogleAuth.identityToken); on any failure the
+    /// new profile goes and the previous one is active again. `done` gets nil on success, else what to tell them.
+    static func addOrgProfile(orgId: String, identity: (@escaping (String?) -> Void) -> Void,
+                              send: @escaping StatusPoster = httpSend, done: @escaping (String?) -> Void) {
+        if let have = Profiles.all().first(where: { $0.orgId == orgId }) { Profiles.setActive(have.id); return done(nil) }
+        guard let prev = Profiles.active else { return done("Connect this computer to your organization first.") }
+        let id = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(8)).lowercased()
+        Profiles.upsert(Profile(id: id, name: "Organization", google: prev.google, erp: nil, orgId: nil, orgName: nil))
+        Profiles.setActive(id)
+        func fail(_ msg: String) { Profiles.remove(id); Profiles.setActive(prev.id); done(msg) }
+        identity { idToken in
+            guard let idToken else { return fail("Google sign-in didn’t finish. Try again.") }
+            DispatchQueue.global(qos: .userInitiated).async {
+                let err = signIn(idToken: idToken, extra: ["org": orgId], send: send)
+                DispatchQueue.main.async {
+                    if let err { return fail(err) }
+                    if var p = Profiles.all().first(where: { $0.id == id }), let n = p.orgName { p.name = n; Profiles.upsert(p) }
+                    done(nil)
+                }
+            }
+        }
     }
 
     /// The sections that are sent (work and meetings; never chats or open tasks),
@@ -191,10 +225,11 @@ enum CloudSync {
     } }
 
     struct Project: Equatable { let id, name: String }
-    private static var projectsFile: String { NSHomeDirectory() + "/.nikxel/projects.json" }
+    private static func projectsFile(_ id: String) -> String { Profiles.home + "/.nikxel/projects-\(id).json" }
+    private static var activeId: String { Profiles.active?.id ?? "" }
 
     /// The user's dashboard projects (for [[Project]] tags and Share to project). The last good list
-    /// (~/.nikxel/projects.json) when the dashboard can't be reached; [] when unpaired or never fetched.
+    /// (~/.nikxel/projects-<profileId>.json) when the dashboard can't be reached; [] when unpaired or never fetched.
     static func projects(get: Getter = httpGet) -> [Project] {
         guard let tok = token else { return [] }
         func parse(_ d: Data?) -> [Project]? {
@@ -205,26 +240,26 @@ enum CloudSync {
         }
         let d = get("/api/device/projects", tok)
         if let fresh = parse(d) {
-            try? d?.write(to: URL(fileURLWithPath: projectsFile), options: .atomic)
+            try? d?.write(to: URL(fileURLWithPath: projectsFile(activeId)), options: .atomic)
             return fresh
         }
-        return parse(FileManager.default.contents(atPath: projectsFile)) ?? []
+        return parse(FileManager.default.contents(atPath: projectsFile(activeId))) ?? []
     }
 
-    private static var projectFeedFile: String { NSHomeDirectory() + "/.nikxel/project-feed.json" }
+    private static func projectFeedFile(_ id: String) -> String { Profiles.home + "/.nikxel/project-feed-\(id).json" }
 
-    /// The last 14 days of the user's project work (chat context). Cached to project-feed.json; the cache when the
+    /// The last 14 days of the user's project work (chat context). Cached to project-feed-<profileId>.json; the cache when the
     /// dashboard can't be reached. offline is true only when neither is available; ([], false) when unpaired.
     static func projectFeed(get: Getter = httpGet) -> (feed: [[String: Any]], offline: Bool) {
         guard let tok = token else { return ([], false) }
         func parse(_ d: Data?) -> [[String: Any]]? { d.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [[String: Any]] }
         let d = get("/api/device/projects/feed?days=14", tok)
         if let fresh = parse(d) {
-            try? FileManager.default.createDirectory(atPath: (projectFeedFile as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-            try? d?.write(to: URL(fileURLWithPath: projectFeedFile), options: .atomic)
+            try? FileManager.default.createDirectory(atPath: (projectFeedFile(activeId) as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            try? d?.write(to: URL(fileURLWithPath: projectFeedFile(activeId)), options: .atomic)
             return (fresh, false)
         }
-        if let cached = parse(FileManager.default.contents(atPath: projectFeedFile)) { return (cached, false) }
+        if let cached = parse(FileManager.default.contents(atPath: projectFeedFile(activeId))) { return (cached, false) }
         return ([], true)
     }
 

@@ -2153,7 +2153,94 @@ document.addEventListener('input', function (e) {
   else if (e.target.id === 'tplraw') T.draft = e.target.value;
 });
 
+// --- the window describing itself (nx.selfMap) -------------------------------------
+// Every screen as Markdown, for the chat's self folder (SelfKnowledge). Drawn by the same VIEWS
+// as the window, from the live state with a little filled in, so rows that only show in some
+// situations (a second profile, a connected ERP, an organization) are described too.
+var SELF_ORG = { loaded: true, loading: false, error: '', org: { id: 'self-o', name: 'your organization' },
+  me: { user_id: 'self-me', name: 'You', email: 'you@example.com', role: 'owner', perms: [] },
+  members: [{ user_id: 'self-me', name: 'You', role: 'owner' }, { user_id: 'self-t', name: 'A teammate', role: 'member' }],
+  projects: [{ id: 'self-p', name: 'A project', description: '', members: [{ user_id: 'self-me', name: 'You' }], last_activity: null }],
+  shared: { meetings: [], days: [] }, roles: [{ key: 'owner', name: 'Owner', perms: [], fixed: true, people: 1 }, { key: 'member', name: 'Member', perms: [], people: 1 }],
+  orgs: [{ id: 'self-o', name: 'your organization', role_name: 'Owner', active: true }], sel: null, open: null, invite: null, note: '', newProj: '', erp: null };
+function selfState(s) {
+  var x = JSON.parse(JSON.stringify(s || {}));
+  x.active = null; x.editor = null; x.templateEditor = null; x.tour = false;
+  x.status = Object.assign({}, x.status, { google: true, dashboard: true, whatsapp: true });
+  x.erp = Object.assign({}, x.erp, { connected: true, waiting: false, problem: '', url: (x.erp && x.erp.url) || 'https://your-erp.example.com' });
+  var pr = x.profiles = x.profiles || {};
+  pr.profiles = (pr.profiles || []).concat([{ id: 'self-a', name: 'Work' }, { id: 'self-b', name: 'Side project' }]).slice(0, Math.max(2, (pr.profiles || []).length));
+  if (!pr.active) pr.active = pr.profiles[0].id;
+  if (!(pr.accounts || []).length) pr.accounts = ['you@example.com'];
+  if (!(pr.erps || []).length) pr.erps = ['your-erp.example.com'];
+  return x;
+}
+// Text with a space between pieces, so "WhatsApp" + "Connected" doesn't read "WhatsAppConnected"; avatars' letters skipped.
+function selfText(el) {
+  var parts = [], w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  while (w.nextNode()) if (!(w.currentNode.parentElement && w.currentNode.parentElement.closest('.av, .avatar, [aria-hidden="true"]'))) parts.push(w.currentNode.nodeValue);
+  return parts.join(' ').replace(/\s+/g, ' ').trim();
+}
+// What a row's controls offer, in words: button labels, the choices, "on/off switch", "text box".
+function selfControls(root) {
+  var out = [];
+  root.querySelectorAll('button, a, select, input, textarea').forEach(function (c) {
+    if (c.classList.contains('switch')) out.push('on/off switch');
+    else if (c.tagName === 'SELECT') out.push([].slice.call(c.options, 0, 8).map(function (o) { return selfText(o); }).filter(function (t) { return t && t !== 'undefined'; }).join(' / '));
+    else if (c.tagName === 'INPUT' || c.tagName === 'TEXTAREA') { if (c.type !== 'checkbox' && c.type !== 'hidden') out.push('text box' + (c.placeholder ? ' “' + c.placeholder + '”' : '')); }
+    else { var t = selfText(c) || c.getAttribute('aria-label') || c.title; if (t && t.length < 60) out.push(t); }
+  });
+  return out.filter(function (v, i) { return v && out.indexOf(v) === i; });
+}
+function selfWalk(root) {
+  var lines = [];
+  root.querySelectorAll('h2, h3, p.lead, .row, p.empty, ul.rules li').forEach(function (el) {
+    var r = el.parentElement && el.parentElement.closest('.row');
+    if (r) return;   // inside a row: described with it
+    if (el.tagName === 'H2') return lines.push('', '### ' + selfText(el));
+    if (el.tagName === 'H3') return lines.push('#### ' + selfText(el));
+    if (!el.classList.contains('row')) return selfText(el) && lines.push(selfText(el));
+    var b = el.querySelector('b'), sm = el.querySelector('small'), ctl = el.querySelector('.ctl');
+    var t = b ? selfText(b) : '', h = sm ? selfText(sm) : '', c = ctl ? selfControls(ctl) : [];
+    if (!t && !c.length) return;
+    lines.push('- **' + (t || 'Untitled') + '**' + (h ? ' — ' + h : '') + (c.length ? ' (' + c.join(' / ') + ')' : ''));
+  });
+  // Buttons that aren't on a settings row: tabs, filters, Add, New…
+  var loose = selfControls(root).filter(function (l) { return lines.join('\n').indexOf(l) < 0; });
+  if (loose.length) lines.push('', 'Also on this screen: ' + loose.join(' · '));
+  return lines;
+}
+function selfMap() {
+  var keep = { S: S, O: O, P: P, current: current, profMenu: profMenu }, x = selfState(S), errs = [];
+  var out = ['# The Nikxel window', '', 'Open it from the menu bar (Mac) or tray (Windows) icon → Open Nikxel…. A sidebar on the left lists the screens below. Settings read as **name** — what it does (its controls).'];
+  function one(key, title) {
+    var html = '';
+    try { S = x; current = key; html = VIEWS[key](x) || ''; } catch (e) { errs.push(key + ': ' + e.message); }
+    out.push('', '## ' + title);
+    if (!html) return out.push('(Open this screen in the Nikxel window to see it.)');
+    var d = document.createElement('div'); d.innerHTML = html;
+    out = out.concat(selfWalk(d));
+  }
+  try {
+    O = Object.assign({}, O, SELF_ORG);
+    S = x;
+    var side = document.createElement('div');
+    try { side.innerHTML = profileSwitcher() + profileMenuHTML(x.profiles); } catch (e) { errs.push('sidebar: ' + e.message); }
+    out.push('', '## Sidebar', '- **Profile** (top of the sidebar) — the active profile; click it to switch profiles or add one (' + selfControls(side).join(' / ') + ')',
+      '- **Organization** — opens your team space (the screens under “Organization” below); “Back to my Nikxel” returns.',
+      '- **Update** — appears at the bottom when a new version is out; press it to install.');
+    SECTIONS.forEach(function (s) { if (s) one(s[0], s[1]); });
+    one('profile-new', 'Add a profile (from Profile → Add profile…)');
+    out.push('', '# Organization', '', 'Your team space, opened from Organization in the sidebar. What you send here leaves your computer.');
+    ORG_SECTIONS.forEach(function (s) { one(s[0], s[1]); });
+    one('org-new', 'Add an organization (from Organizations → Add…)');
+  } finally { S = keep.S; O = keep.O; P = keep.P; current = keep.current; profMenu = keep.profMenu; }
+  window.nxSelfMapErrors = errs;
+  return out.join('\n').replace(/\n{3,}/g, '\n\n') + '\n';
+}
+
 window.nx = {
+  selfMap: selfMap,
   state: function (s) {
     var was = S;
     S = s;

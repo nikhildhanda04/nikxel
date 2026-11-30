@@ -157,6 +157,27 @@ import Foundation
         CloudSync.unpair()
         check(CloudSync.token == nil && CloudSync.token(for: "B") == "tokB3", "unpair clears only the active profile")
 
+        // Source tags: kept as `source`, never part of `what`, ids unchanged; defaultSkip = other profiles' items; sent stats follow the ticks.
+        let tagMd = "## ERP tasks\n- Fix bug — Done {@erp:a.com}\n## Meetings\n- Standup (30m) {@g:hi@nikxel.ai}\n- Planning 1h\n"
+        let plainMd = "## ERP tasks\n- Fix bug — Done\n## Meetings\n- Standup (30m)\n- Planning 1h\n"
+        let tagged = CloudSync.dayItems(fromDailySummary: tagMd).items
+        check(tagged.map(\.source) == ["erp:a.com", "g:hi@nikxel.ai", ""], "dayItems keeps the {@…} tag as source")
+        check(tagged.allSatisfy { !$0.what.contains("{@") } && tagged.map(\.id) == CloudSync.dayItems(fromDailySummary: plainMd).items.map(\.id), "tag not in what; ids equal the untagged lines'")
+        Profiles.upsert(Profile(id: "PA", name: "PA", google: nil, erp: "a.com", orgId: nil, orgName: nil))
+        Profiles.upsert(Profile(id: "PB", name: "PB", google: "hi@nikxel.ai", erp: nil, orgId: nil, orgName: nil))
+        Profiles.setActive("PA")
+        check(CloudSync.defaultSkip(tagged) == [tagged[1].id], "defaultSkip: only the other profile's item (untagged and own stay)")
+        let ghost = CloudSync.DayItem(id: "gh", section: "meetings", what: "Ghost", type: "meeting", minutes: 5, details: [], source: "g:nobody@x.com")
+        check(CloudSync.defaultSkip([ghost]) == [], "a source no profile owns is not skipped")
+        let meetIds = tagged.filter { $0.section == "meetings" }.map(\.id)
+        let today = ["coding": 30, "computer": 90, "messages": 4]
+        let full = CloudSync.sentStats(markers: [:], items: tagged, skip: [], today: today)
+        check(full == ["meetings": 2, "meetingMinutes": 90, "coding": 30, "computer": 90, "messages": 4], "stats: ticked meetings + today's stats")
+        let part = CloudSync.sentStats(markers: [:], items: tagged, skip: [meetIds[0], "stats"], today: today)
+        check(part == ["meetings": 1, "meetingMinutes": 60], "stats: unticked meeting and stats row leave only what's ticked")
+        check(CloudSync.sentStats(markers: ["meetings": 7, "coding": 11], items: tagged, skip: [], today: today)["meetings"] == 7
+              && CloudSync.sentStats(markers: ["coding": 11], items: tagged, skip: [], today: today)["coding"] == 11, "stat markers still override")
+
         print(fails == 0 ? "ALL PASS" : "\(fails) FAILED"); exit(fails == 0 ? 0 : 1)
     }
 }

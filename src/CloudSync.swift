@@ -311,7 +311,7 @@ enum CloudSync {
         return post("/api/projects/\(id)/meetings", ["meeting_id": meetingID, "title": title, "date": date, "body": body], tok) != nil
     }
 
-    struct DayItem: Equatable { let id, section, what, type: String; let minutes: Int; let details: [String]; var project = "" }
+    struct DayItem: Equatable { let id, section, what, type: String; let minutes: Int; let details: [String]; var project = ""; var source = "" }   // source: "", "g:<email>" or "erp:<host>"
 
     /// Top-level bullets of every "## " section but Summary; indented bullets become details.
     /// Minutes from "1h 30m" / "45 min" / "2h" (0 if none). Headline = first paragraph of Summary.
@@ -334,7 +334,11 @@ enum CloudSync {
             if line.hasPrefix("- ") || line.hasPrefix("* ") {
                 open = false
                 var text = String(line.dropFirst(2)).replacingOccurrences(of: "**", with: "")
-                    .replacingOccurrences(of: #" \{@[^}]*\}\s*$"#, with: "", options: .regularExpression)   // source tag, not part of what
+                var source = ""   // the trailing {@…} tag is kept as `source`, not part of what
+                if let r = text.range(of: #" \{@[^}]*\}\s*$"#, options: .regularExpression) {
+                    source = String(text[r].trimmingCharacters(in: .whitespaces).dropFirst(2).dropLast())
+                    text.removeSubrange(r)
+                }
                 var type = base
                 // Any [word] tag is hidden on the daily page, so strip it here; unknown ones keep the default type.
                 if let r = text.range(of: #"^\[[a-z]+\]\s*"#, options: .regularExpression) {
@@ -362,17 +366,35 @@ enum CloudSync {
                     .trimmingCharacters(in: CharacterSet(charactersIn: " —-–:,;"))
                 let low = what.lowercased()
                 if what.count < 3 || isNone(low) || low.hasPrefix("none today") || low.hasPrefix("nothing") || low.hasPrefix("no calls") || low.hasPrefix("no tasks") { continue }
-                out.append(DayItem(id: itemID(section: section, what: what), section: section, what: what, type: type, minutes: minutes, details: [], project: project))
+                out.append(DayItem(id: itemID(section: section, what: what), section: section, what: what, type: type, minutes: minutes, details: [], project: project, source: source))
                 open = true
             } else if open, line.hasPrefix(" ") || line.hasPrefix("\t") {
                 var d = line.trimmingCharacters(in: .whitespaces)
                 guard d.hasPrefix("- ") || d.hasPrefix("* ") else { continue }
                 d = String(d.dropFirst(2)).replacingOccurrences(of: "**", with: "")
                 let last = out.removeLast()
-                out.append(DayItem(id: last.id, section: last.section, what: last.what, type: last.type, minutes: last.minutes, details: last.details + [d], project: last.project))
+                out.append(DayItem(id: last.id, section: last.section, what: last.what, type: last.type, minutes: last.minutes, details: last.details + [d], project: last.project, source: last.source))
             }
         }
         return (headline, out)
+    }
+
+    /// Items whose source belongs to a profile other than the active one: unticked the first time a day is sent to this org.
+    /// Untagged items, and sources no profile owns, stay ticked.
+    static func defaultSkip(_ items: [DayItem]) -> [String] {
+        let me = Profiles.active?.id
+        return items.filter { !$0.source.isEmpty && (Profiles.owner(source: $0.source).map { $0.id != me } ?? false) }.map(\.id)
+    }
+
+    /// The tiles sent with a day: meetings and their minutes from the ticked meeting items (an owner <!--stat--> marker
+    /// still wins for the count); coding/computer/messages (`today`) only while the "stats" row is ticked.
+    static func sentStats(markers: [String: Int], items: [DayItem], skip: Set<String>, today: [String: Int]) -> [String: Int] {
+        var s = markers
+        let meets = items.filter { $0.section == "meetings" && !skip.contains($0.id) }
+        if !meets.isEmpty { s["meetings"] = markers["meetings"] ?? meets.count; s["meetingMinutes"] = meets.reduce(0) { $0 + $1.minutes } }
+        if skip.contains("stats") { for k in ["coding", "computer", "messages"] { s[k] = nil } }
+        else { for (k, v) in today where s[k] == nil { s[k] = v } }
+        return s
     }
 
     /// Same rule as NoteExporter.isNone (kept local so this file stands alone).

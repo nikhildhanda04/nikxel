@@ -103,7 +103,7 @@ enum PageShare {
     }
 
     /// Nil when the answer comes later through `later` (/dashboard, off this queue).
-    private static func handle(_ req: String, later: @escaping ([String: Any]) -> Void) -> [String: Any]? {
+    static func handle(_ req: String, later: @escaping ([String: Any]) -> Void) -> [String: Any]? {
         let q = { (k: String) in GoogleAuth.queryParam(request: req, key: k) }
         guard q("t") == token else { return ["error": "This page can only be shared from the Mac that made it."] }
         let route = req.split(separator: " ").dropFirst().first?.split(separator: "?").first ?? ""
@@ -229,30 +229,43 @@ enum PageShare {
             guard file.deletingLastPathComponent().lastPathComponent == "daily" else { return ["error": "Only a daily summary can be sent to the dashboard."] }
             let stem = file.deletingPathExtension().lastPathComponent
             let sentURL = file.deletingLastPathComponent().appendingPathComponent("\(stem).sent.json")
-            // Sent state is per org: the active profile's.
-            let org = ProjectShare.orgKey(Profiles.active), legacy = ProjectShare.legacyOrgKey()
+            // Sent state is per org: the active profile's. orgKey blocks (it may fetch the org), so all of it runs off the listener queue.
+            let active = Profiles.active
+            if route == "/dashboard" {
+                guard (q("profile") ?? "") == (active?.id ?? "") else {
+                    return ["error": "You switched profile. Reopen this page to send to \(active?.orgName ?? "your organization")."]
+                }
+                guard CloudSync.token != nil else { return ["error": "Connect Nikxel to the dashboard first (menu → Connect to Dashboard…)"] }
+            }
+            let md = try? String(contentsOf: file.deletingPathExtension().appendingPathExtension("md"), encoding: .utf8)
             if route == "/dashboard-state" {
-                let sent = OrgRecord.read(sentURL, org: org, legacyOrg: legacy) ?? [:]
-                return ["paired": CloudSync.token != nil, "skip": sent["skip"] as? [String] ?? [], "sentAt": sent["sentAt"] as? Double ?? NSNull()]
+                DispatchQueue.global().async {
+                    let org = ProjectShare.orgKey(active), legacy = ProjectShare.legacyOrgKey()
+                    let sent = OrgRecord.read(sentURL, org: org, legacyOrg: legacy) ?? [:]
+                    let orgName = Profiles.all().first { $0.id == active?.id }?.orgName
+                    later(["paired": CloudSync.token != nil, "skip": sent["skip"] as? [String] ?? [], "sentAt": sent["sentAt"] as? Double ?? NSNull(),
+                           "defaultSkip": CloudSync.defaultSkip(md.map { CloudSync.dayItems(fromDailySummary: $0).items } ?? []),
+                           "profile": active?.id ?? "", "org": orgName ?? NSNull()])
+                }
+                return nil
             }
-            guard CloudSync.token != nil else { return ["error": "Connect Nikxel to the dashboard first (menu → Connect to Dashboard…)"] }
-            guard let md = try? String(contentsOf: file.deletingPathExtension().appendingPathExtension("md"), encoding: .utf8) else {
-                return ["error": "Couldn't read this day's summary."]
-            }
+            guard let md = md else { return ["error": "Couldn't read this day's summary."] }
             let skip = (q("skip") ?? "").split(separator: ",").map(String.init)
-            let resend = OrgRecord.read(sentURL, org: org, legacyOrg: legacy) != nil
-            if !resend, CloudSync.dayItems(fromDailySummary: md).items.allSatisfy({ skip.contains($0.id) }) { return ["error": "Nothing left to send."] }
-            // Measured tiles so the dashboard shows the same numbers as this page:
-            // the day's stats, with any owner <!--stat--> marker overriding them.
-            var stats = CloudSync.statsFromMarkers(md)
+            let items = CloudSync.dayItems(fromDailySummary: md).items
+            // Measured tiles so the dashboard shows the same numbers as this page: the day's stats,
+            // with any owner <!--stat--> marker overriding them (meetings come from what's ticked).
+            var today: [String: Int] = [:]
             if let d = Self.ymd.date(from: stem), let s = DayLogger.current?.dayStats(for: d) {
-                if stats["computer"] == nil, s.activeSeconds >= 60 { stats["computer"] = Int((s.activeSeconds / 60).rounded()) }
-                if stats["coding"] == nil, s.codingSeconds >= 60 { stats["coding"] = Int((s.codingSeconds / 60).rounded()) }
-                if stats["meetings"] == nil, s.meetings > 0 { stats["meetings"] = s.meetings }
-                if stats["messages"] == nil, s.messages > 0 { stats["messages"] = s.messages }
+                if s.activeSeconds >= 60 { today["computer"] = Int((s.activeSeconds / 60).rounded()) }
+                if s.codingSeconds >= 60 { today["coding"] = Int((s.codingSeconds / 60).rounded()) }
+                if s.messages > 0 { today["messages"] = s.messages }
             }
-            // pushDay blocks for up to 20s; keep the listener free meanwhile.
+            let stats = CloudSync.sentStats(markers: CloudSync.statsFromMarkers(md), items: items, skip: Set(skip), today: today)
+            // orgKey and pushDay block for up to 20s each.
             DispatchQueue.global().async {
+                let org = ProjectShare.orgKey(active), legacy = ProjectShare.legacyOrgKey()
+                let resend = OrgRecord.read(sentURL, org: org, legacyOrg: legacy) != nil
+                if !resend, items.allSatisfy({ skip.contains($0.id) }) { return later(["error": "Nothing left to send."]) }
                 guard CloudSync.pushDay(summary: md, day: stem, skip: Set(skip), stats: stats.isEmpty ? nil : stats, allowEmpty: resend) else { return later(["error": "Couldn't reach the dashboard. Try again."]) }
                 OrgRecord.write(sentURL, org: org, legacyOrg: legacy, record: ["skip": skip, "sentAt": Date().timeIntervalSince1970])
                 later(["ok": true])
@@ -682,26 +695,34 @@ li.task .nx-assign.done{background:#34c759;opacity:1}
   // org dashboard. What was crossed out comes back from <day>.sent.json.
   var bar = document.querySelector(".nx-send");
   if (bar) {
-    var sendBtn = bar.querySelector("button"), sentMsg = bar.querySelector(".nx-sent");
+    var sendBtn = bar.querySelector("button"), sentMsg = bar.querySelector(".nx-sent"), profileId = "";
+    var statsRow = bar.querySelector(".nx-stats"), statsBox = statsRow.querySelector("input");
     var hhmm = function (s) { var d = new Date(s * 1000); return ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2); };
     call("dashboard-state").then(function (r) {
       if (!r || r.error) return;
       bar.hidden = false;
+      profileId = r.profile || "";
+      if (r.org) sendBtn.textContent = "Send to " + r.org;
+      // Other companies' items start unticked the first time this day is opened for this org; after a send, what was saved wins.
+      var skipped = (r.sentAt ? r.skip : r.defaultSkip) || [];
       document.querySelectorAll("[data-id]").forEach(function (el) {
-        if ((r.skip || []).indexOf(el.getAttribute("data-id")) >= 0) el.classList.add("x");
+        if (skipped.indexOf(el.getAttribute("data-id")) < 0) return;
+        el.classList.add("x");
+        if (el === statsRow) statsBox.checked = false;
       });
       if (r.sentAt) sentMsg.textContent = "Sent " + hhmm(r.sentAt);
     });
+    statsBox.onchange = function () { statsRow.classList.toggle("x", !statsBox.checked); };
     document.addEventListener("click", function (e) {
       if (bar.hidden || e.target.closest("a, input, button")) return;
-      var item = e.target.closest("[data-id]"); if (!item) return;
+      var item = e.target.closest("[data-id]"); if (!item || item === statsRow) return;
       e.preventDefault();   // a click on a task's text crosses it out rather than ticking it
       item.classList.toggle("x");
     });
     sendBtn.onclick = function () {
       var skip = [].map.call(document.querySelectorAll("[data-id].x"), function (el) { return el.getAttribute("data-id"); });
       sendBtn.disabled = true; sentMsg.textContent = "Sending…";
-      call("dashboard", { skip: skip.join(",") }).then(function (r) {
+      call("dashboard", { skip: skip.join(","), profile: profileId }).then(function (r) {
         sendBtn.disabled = false;
         sentMsg.textContent = (r && r.error) || "Sent ✓ " + hhmm(Date.now() / 1000);
       });

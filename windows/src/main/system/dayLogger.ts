@@ -19,6 +19,7 @@ import * as ErpCrawl from "./erpCrawl";
 import * as ERP from "./erp";
 import { DayPage } from "./dayPage";
 import { CloudSync } from "./cloudSync";
+import { GoogleSync } from "../google/googleSync";
 import { desktopRequest } from "./desktopHelper";
 import * as Slack from "./slack";
 
@@ -803,7 +804,8 @@ ${report}`;
         const content = await fs.promises.readFile(path.join(this.meetingsDir, f), "utf8");
         blurb = extractSection(content, "Summary") ?? "";
       } catch { /* unreadable: list it bare */ }
-      lines.push(blurb === "" ? `- ${time} — ${f}` : `- ${time} — ${f}\n  ${blurb.replace(/\n/g, "\n  ")}`);
+      const acct = GoogleSync.accountForNoteAt(path.join(this.meetingsDir, f)), tag = acct ? ` {@g:${acct}}` : ""; // which company's meeting this was
+      lines.push(blurb === "" ? `- ${time} — ${f}${tag}` : `- ${time} — ${f}${tag}\n  ${blurb.replace(/\n/g, "\n  ")}`);
     }
     return lines.join("\n");
   }
@@ -1221,6 +1223,7 @@ Rules:
 - Never invent activity not in the data. Inferring is OK ("session prompts mention 'typing lag' and you committed to StateMachine.swift, so you were fixing the typing bug") — flag uncertain inferences.
 - When session prompts and git activity disagree, prefer what the session prompts say the user was trying to do.
 - Start every top-level bullet in What you worked on, Meetings, Browsing & Reading and Other with one tag from [coding] [shipped] [meeting] [research] [learning] [writing] [review] [planning] [comms] [other], e.g. \`- [research] Compared three OCR libraries…\`. Pick [shipped] for a push, release or deploy.${projects.length ? "\n- After the type tag, add the project the bullet belongs to as `[[<exact name from the Projects list>]] `, only when it clearly belongs to one; otherwise add nothing." : ""}
+- Keep any {@…} tag at the end of a meeting bullet exactly as given.
 - Output ONLY the Markdown — no preamble, no closing remarks.
 
 ---

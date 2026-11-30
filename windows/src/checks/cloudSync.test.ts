@@ -15,7 +15,7 @@ test("CloudSync: dayItems, stable id, no-token no-op, pair, pushDay body", async
   const { headline, items } = CS.dayItems(md);
   assert.equal(headline, "Big day on the dashboard.");
   assert.equal(items.length, 3); // work + meetings only
-  assert.deepEqual({ ...items[0], id: "" }, { id: "", section: "what you worked on", what: "Fixed typing lag", type: "coding", minutes: 90, details: ["found the missing tap re-enable"], project: "" });
+  assert.deepEqual({ ...items[0], id: "" }, { id: "", section: "what you worked on", what: "Fixed typing lag", type: "coding", minutes: 90, details: ["found the missing tap re-enable"], project: "", source: "" });
   assert.deepEqual([items[1].type, items[1].minutes], ["other", 120]);
   assert.equal(items.find((i: any) => i.section === "meetings").type, "meeting");
   assert.ok(!items.some((i: any) => ["whatsapp", "open tasks"].includes(i.section)), "chats and open tasks never sent");
@@ -155,4 +155,22 @@ test("CloudSync: dayItems, stable id, no-token no-op, pair, pushDay body", async
   PR.setActive("A");
   CS.unpair();
   assert.deepEqual([CS.token(), CS.tokenFor("B")], [null, "tokB3"], "unpair clears only the active profile");
+
+  // Source tags: kept as `source`, never part of `what`, ids unchanged; defaultSkip = other profiles' items; sent stats follow the ticks.
+  const tagMd = "## ERP tasks\n- Fix bug — Done {@erp:a.com}\n## Meetings\n- Standup (30m) {@g:hi@nikxel.ai}\n- Planning 1h\n";
+  const plainMd = "## ERP tasks\n- Fix bug — Done\n## Meetings\n- Standup (30m)\n- Planning 1h\n";
+  const tagged = CS.dayItems(tagMd).items;
+  assert.deepEqual(tagged.map((i: any) => i.source), ["erp:a.com", "g:hi@nikxel.ai", ""], "dayItems keeps the {@…} tag as source");
+  assert.ok(tagged.every((i: any) => !i.what.includes("{@")) && JSON.stringify(tagged.map((i: any) => i.id)) === JSON.stringify(CS.dayItems(plainMd).items.map((i: any) => i.id)), "tag not in what; ids equal the untagged lines'");
+  PR.upsertProfile({ id: "PA", name: "PA", google: null, erp: "a.com", orgId: null, orgName: null });
+  PR.upsertProfile({ id: "PB", name: "PB", google: "hi@nikxel.ai", erp: null, orgId: null, orgName: null });
+  PR.setActive("PA");
+  assert.deepEqual(CS.defaultSkip(tagged), [tagged[1].id], "defaultSkip: only the other profile's item");
+  assert.deepEqual(CS.defaultSkip([{ id: "gh", section: "meetings", what: "Ghost", type: "meeting", minutes: 5, details: [], project: "", source: "g:nobody@x.com" }]), [], "a source no profile owns is not skipped");
+  const meetIds = tagged.filter((i: any) => i.section === "meetings").map((i: any) => i.id);
+  const today = { coding: 30, computer: 90, messages: 4 };
+  assert.deepEqual(CS.sentStats({}, tagged, new Set(), today), { meetings: 2, meetingMinutes: 90, coding: 30, computer: 90, messages: 4 });
+  assert.deepEqual(CS.sentStats({}, tagged, new Set([meetIds[0], "stats"]), today), { meetings: 1, meetingMinutes: 60 });
+  assert.equal(CS.sentStats({ meetings: 7, coding: 11 }, tagged, new Set(), today).meetings, 7, "stat marker wins for the count");
+  assert.equal(CS.sentStats({ coding: 11 }, tagged, new Set(), today).coding, 11, "stat marker wins for coding");
 });

@@ -15,7 +15,7 @@ import * as ERP from "./erp";
 import { NotePage } from "../recording/notePage";
 import { DayPage } from "./dayPage";
 import { CloudSync } from "./cloudSync";
-import { activeProfile } from "./profiles";
+import { activeProfile, allProfiles } from "./profiles";
 import * as OrgRecord from "./orgRecord";
 import { DayLogger } from "./dayLogger";
 import * as ProjectShare from "./projectShare";
@@ -76,7 +76,7 @@ export function start(): void {
 // One send at a time: two would fight over the open chat.
 let chain: Promise<unknown> = Promise.resolve();
 
-async function handle(url: URL): Promise<Record<string, unknown>> {
+export async function handle(url: URL): Promise<Record<string, unknown>> {
   const q = (k: string) => url.searchParams.get(k);
   if (q("t") !== token()) return { error: "This page can only be shared from the PC that made it." };
   const file = allowedFile(q("path"));
@@ -177,26 +177,34 @@ async function handle(url: URL): Promise<Record<string, unknown>> {
       if (path.basename(path.dirname(file)) !== "daily") return { error: "Only a daily summary can be sent to the dashboard." };
       const stem = path.basename(file).replace(/\.html$/i, ""), sentFile = path.join(path.dirname(file), `${stem}.sent.json`);
       // Sent state is per org: the active profile's.
-      const org = await ProjectShare.orgKey(activeProfile()), legacy = await ProjectShare.legacyOrgKey();
+      const active = activeProfile();
+      if (url.pathname === "/dashboard") {
+        if ((q("profile") ?? "") !== (active?.id ?? "")) return { error: `You switched profile. Reopen this page to send to ${active?.orgName ?? "your organization"}.` };
+        if (!CloudSync.token()) return { error: "Connect Nikxel to the dashboard first (menu → Connect to Dashboard…)" };
+      }
+      const md = readText(file.replace(/\.html$/i, ".md"));
+      const org = await ProjectShare.orgKey(active), legacy = await ProjectShare.legacyOrgKey();
       if (url.pathname === "/dashboard-state") {
         const sent = (OrgRecord.read(sentFile, org, legacy) ?? {}) as { skip?: string[]; sentAt?: number };
-        return { paired: CloudSync.token() !== null, skip: sent.skip ?? [], sentAt: sent.sentAt ?? null };
+        const orgName = allProfiles().find(x => x.id === active?.id)?.orgName ?? null;
+        return { paired: CloudSync.token() !== null, skip: sent.skip ?? [], sentAt: sent.sentAt ?? null,
+          defaultSkip: CloudSync.defaultSkip(md == null ? [] : CloudSync.dayItems(md).items), profile: active?.id ?? "", org: orgName };
       }
-      if (!CloudSync.token()) return { error: "Connect Nikxel to the dashboard first (menu → Connect to Dashboard…)" };
-      const md = readText(file.replace(/\.html$/i, ".md"));
       if (md == null) return { error: "Couldn't read this day's summary." };
       const skip = (q("skip") ?? "").split(",").filter(Boolean);
+      const items = CloudSync.dayItems(md).items;
       const resend = OrgRecord.read(sentFile, org, legacy) !== null;
-      if (!resend && CloudSync.dayItems(md).items.every(i => skip.includes(i.id))) return { error: "Nothing left to send." };
-      // Measured tiles so the dashboard shows the same numbers as this page.
-      const stats = CloudSync.statsFromMarkers(md);
+      if (!resend && items.every(i => skip.includes(i.id))) return { error: "Nothing left to send." };
+      // Measured tiles so the dashboard shows the same numbers as this page: the day's stats, with any
+      // owner <!--stat--> marker overriding them (meetings come from what's ticked).
+      const today: Record<string, number> = {};
       const s = DayLogger.current?.dayStats(new Date(stem + "T00:00"));
       if (s) {
-        if (stats.computer === undefined && s.activeSeconds >= 60) stats.computer = Math.round(s.activeSeconds / 60);
-        if (stats.coding === undefined && s.codingSeconds >= 60) stats.coding = Math.round(s.codingSeconds / 60);
-        if (stats.meetings === undefined && s.meetings > 0) stats.meetings = s.meetings;
-        if (stats.messages === undefined && s.messages > 0) stats.messages = s.messages;
+        if (s.activeSeconds >= 60) today.computer = Math.round(s.activeSeconds / 60);
+        if (s.codingSeconds >= 60) today.coding = Math.round(s.codingSeconds / 60);
+        if (s.messages > 0) today.messages = s.messages;
       }
+      const stats = CloudSync.sentStats(CloudSync.statsFromMarkers(md), items, new Set(skip), today);
       if (!(await CloudSync.pushDay(md, stem, new Set(skip), Object.keys(stats).length ? stats : null, undefined, resend))) return { error: "Couldn't reach the dashboard. Try again." };
       OrgRecord.write(sentFile, org, legacy, { skip, sentAt: Date.now() / 1000 });
       return { ok: true };
@@ -644,26 +652,34 @@ li.task .nx-assign.done{background:#34c759;opacity:1}
   // org dashboard. What was crossed out comes back from <day>.sent.json.
   var bar = document.querySelector(".nx-send");
   if (bar) {
-    var sendBtn = bar.querySelector("button"), sentMsg = bar.querySelector(".nx-sent");
+    var sendBtn = bar.querySelector("button"), sentMsg = bar.querySelector(".nx-sent"), profileId = "";
+    var statsRow = bar.querySelector(".nx-stats"), statsBox = statsRow.querySelector("input");
     var hhmm = function (s) { var d = new Date(s * 1000); return ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2); };
     call("dashboard-state").then(function (r) {
       if (!r || r.error) return;
       bar.hidden = false;
+      profileId = r.profile || "";
+      if (r.org) sendBtn.textContent = "Send to " + r.org;
+      // Other companies' items start unticked the first time this day is opened for this org; after a send, what was saved wins.
+      var skipped = (r.sentAt ? r.skip : r.defaultSkip) || [];
       document.querySelectorAll("[data-id]").forEach(function (el) {
-        if ((r.skip || []).indexOf(el.getAttribute("data-id")) >= 0) el.classList.add("x");
+        if (skipped.indexOf(el.getAttribute("data-id")) < 0) return;
+        el.classList.add("x");
+        if (el === statsRow) statsBox.checked = false;
       });
       if (r.sentAt) sentMsg.textContent = "Sent " + hhmm(r.sentAt);
     });
+    statsBox.onchange = function () { statsRow.classList.toggle("x", !statsBox.checked); };
     document.addEventListener("click", function (e) {
       if (bar.hidden || e.target.closest("a, input, button")) return;
-      var item = e.target.closest("[data-id]"); if (!item) return;
+      var item = e.target.closest("[data-id]"); if (!item || item === statsRow) return;
       e.preventDefault();   // a click on a task's text crosses it out rather than ticking it
       item.classList.toggle("x");
     });
     sendBtn.onclick = function () {
       var skip = [].map.call(document.querySelectorAll("[data-id].x"), function (el) { return el.getAttribute("data-id"); });
       sendBtn.disabled = true; sentMsg.textContent = "Sending…";
-      call("dashboard", { skip: skip.join(",") }).then(function (r) {
+      call("dashboard", { skip: skip.join(","), profile: profileId }).then(function (r) {
         sendBtn.disabled = false;
         sentMsg.textContent = (r && r.error) || "Sent ✓ " + hhmm(Date.now() / 1000);
       });

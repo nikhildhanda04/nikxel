@@ -81,7 +81,7 @@ enum DayPage {
         <main>
         \(hero(title: title, summary: sections.first { $0.key == "summary" }, morning: morning, daily: daily))
         \(stats.map(tiles) ?? "")
-        \(daily ? #"<div class="nx-send" hidden><p>Cross out anything you don't want to share, then send.</p><button>Send to dashboard</button><button class="nx-prev">Preview what's shared</button><span class="nx-sent"></span></div>"# : "")
+        \(daily ? #"<div class="nx-send" hidden><p>Cross out anything you don't want to share, then send.</p><label class="nx-stats" data-id="stats"><input type="checkbox" checked> Coding and computer time</label><button>Send to dashboard</button><button class="nx-prev">Preview what's shared</button><span class="nx-sent"></span></div>"# : "")
         \(body)
         \(preview)
         <footer>Written by Nikxel from \(morning ? "this week's daily summaries" : "today's activity") on this computer. Nothing here left it.</footer>
@@ -95,7 +95,7 @@ enum DayPage {
     private static func previewBlock(_ markdown: String) -> String {
         let (headline, items) = CloudSync.dayItems(fromDailySummary: markdown)
         let day: [String: Any] = ["headline": headline, "items": items.map {
-            ["id": $0.id, "section": $0.section, "what": $0.what, "type": $0.type, "minutes": $0.minutes, "details": $0.details, "project": $0.project] as [String: Any] }]
+            ["id": $0.id, "section": $0.section, "what": $0.what, "type": $0.type, "minutes": $0.minutes, "details": $0.details, "project": $0.project, "source": $0.source] as [String: Any] }]
         let json = (try? JSONSerialization.data(withJSONObject: day)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
         return "<script type=\"application/json\" id=\"nx-day\">\(json.replacingOccurrences(of: "<", with: "\\u003c"))</script>\n"
             + previewDialog + "\n<script>" + previewJS + "</script>"
@@ -449,6 +449,7 @@ enum DayPage {
     .nx-send[hidden] { display: none; }
     .nx-send p { flex: 1 1 240px; color: var(--muted); font-size: 14.5px; }
     .nx-send button { font: 600 14px/1 var(--sans); color: var(--bg); background: var(--accent); border: 0; border-radius: 999px; padding: 10px 16px; cursor: pointer; }
+    .nx-stats { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 14px; cursor: pointer; }
     .nx-send button:disabled { opacity: .6; cursor: default; }
     .nx-send .nx-prev { color: var(--accent); background: var(--indigo-soft); }
     .nx-pv { width: min(680px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 0; border: 1px solid var(--line); border-radius: 20px; background: var(--bg); color: var(--ink); }

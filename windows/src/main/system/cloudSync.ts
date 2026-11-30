@@ -2,7 +2,7 @@ import * as fs from "fs";
 import * as crypto from "crypto";
 import * as path from "path";
 import { writeAtomic, readText } from "../core/paths";
-import { activeProfile, allProfiles, upsertProfile, removeProfile, setActive, profileHome } from "./profiles";
+import { activeProfile, allProfiles, profileForSource, upsertProfile, removeProfile, setActive, profileHome } from "./profiles";
 
 /// Pairs this PC with the org dashboard and pushes the derived work summary.
 /// DATA BOUNDARY: the only things that ever leave are {kind, date, headline, items:[{id,section,what,type,minutes,details,project}]}, sent on the user's Send click
@@ -10,7 +10,7 @@ import { activeProfile, allProfiles, upsertProfile, removeProfile, setActive, pr
 /// (never the transcript or audio), plus the device token as bearer. Never logs, twin, erp.md, raw activity or email.
 /// Port of CloudSync.swift.
 
-export interface DayItem { id: string; section: string; what: string; type: string; minutes: number; details: string[]; project: string }
+export interface DayItem { id: string; section: string; what: string; type: string; minutes: number; details: string[]; project: string; source: string }
 /// Resolves the parsed JSON body on 2xx, null on any failure.
 export type Poster = (path: string, body: unknown, bearer: string | null) => Promise<any | null>;
 /// Resolves the parsed JSON body on 2xx, null on any failure.
@@ -158,7 +158,7 @@ export class CloudSync {
     const tok = CloudSync.token();
     if (!tok) return false;
     const { headline, items: all } = CloudSync.dayItems(summary);
-    const items = all.filter((i) => !skip.has(i.id));
+    const items = all.filter((i) => !skip.has(i.id)).map(({ source: _s, ...rest }) => rest); // source is local, never sent
     if (items.length === 0 && !allowEmpty) return false;
     const body: Record<string, unknown> = { kind: "day", date: day, headline: skip.has("headline") ? "" : headline, items };
     if (stats && Object.keys(stats).length) body.stats = stats; // measured tiles, so the dashboard matches the day page
@@ -296,7 +296,10 @@ export class CloudSync {
       if (!base) continue;
       if (line.startsWith("- ") || line.startsWith("* ")) {
         open = false;
-        let text = line.slice(2).replace(/\*\*/g, "").replace(/ \{@[^}]*\}\s*$/, ""); // source tag, not part of what
+        let text = line.slice(2).replace(/\*\*/g, "");
+        const tg = / \{@([^}]*)\}\s*$/.exec(text); // the source tag is kept as `source`, not part of what
+        const source = tg ? tg[1] : "";
+        if (tg) text = text.slice(0, tg.index);
         let type = base;
         // Any [word] tag is hidden on the daily page, so strip it here; unknown ones keep the default type.
         const tag = /^\[([a-z]+)\]\s*/.exec(text);
@@ -315,13 +318,31 @@ export class CloudSync {
           .replace(/^[ —\-–:,;]+|[ —\-–:,;]+$/g, "");
         const low = what.toLowerCase();
         if (what.length < 3 || CloudSync.isNone(low) || ["none today", "nothing", "no calls", "no tasks"].some((p) => low.startsWith(p))) continue;
-        out.push({ id: CloudSync.itemID(section, what), section, what, type, minutes, details: [], project });
+        out.push({ id: CloudSync.itemID(section, what), section, what, type, minutes, details: [], project, source });
         open = true;
       } else if (open && /^\s+[-*] /.test(line)) {
         out[out.length - 1].details.push(line.trim().slice(2).replace(/\*\*/g, ""));
       }
     }
     return { headline, items: out };
+  }
+
+  /// Items whose source belongs to a profile other than the active one: unticked the first time a day is sent to this org.
+  /// Untagged items, and sources no profile owns, stay ticked.
+  static defaultSkip(items: DayItem[]): string[] {
+    const me = activeProfile()?.id;
+    return items.filter(i => i.source && profileForSource(i.source) && profileForSource(i.source)!.id !== me).map(i => i.id);
+  }
+
+  /// The tiles sent with a day: meetings and their minutes from the ticked meeting items (an owner <!--stat--> marker
+  /// still wins for the count); coding/computer/messages (`today`) only while the "stats" row is ticked.
+  static sentStats(markers: Record<string, number>, items: DayItem[], skip: Set<string>, today: Record<string, number>): Record<string, number> {
+    const s = { ...markers };
+    const meets = items.filter(i => i.section === "meetings" && !skip.has(i.id));
+    if (meets.length) { s.meetings = markers.meetings ?? meets.length; s.meetingMinutes = meets.reduce((a, i) => a + i.minutes, 0); }
+    if (skip.has("stats")) { delete s.coding; delete s.computer; delete s.messages; }
+    else for (const [k, v] of Object.entries(today)) if (s[k] === undefined) s[k] = v;
+    return s;
   }
 
   /// Same rule as NoteExporter.isNone (kept local so this file stands alone).

@@ -780,10 +780,11 @@ DAILY SUMMARIES:
             if let content = try? String(contentsOf: f, encoding: .utf8) {
                 blurb = extractSection(content, heading: "Summary") ?? ""
             }
+            let tag = GoogleSync.account(forNoteAt: f).map { " {@g:\($0)}" } ?? ""   // which company's meeting this was
             if blurb.isEmpty {
-                lines.append("- \(time) — \(f.lastPathComponent)")
+                lines.append("- \(time) — \(f.lastPathComponent)\(tag)")
             } else {
-                lines.append("- \(time) — \(f.lastPathComponent)\n  \(blurb.replacingOccurrences(of: "\n", with: "\n  "))")
+                lines.append("- \(time) — \(f.lastPathComponent)\(tag)\n  \(blurb.replacingOccurrences(of: "\n", with: "\n  "))")
             }
         }
         return lines.joined(separator: "\n")
@@ -1282,6 +1283,7 @@ Rules:
 - Never invent activity not in the data. Inferring is OK ("session prompts mention 'typing lag' and you committed to StateMachine.swift, so you were fixing the typing bug") — flag uncertain inferences.
 - When session prompts and git activity disagree, prefer what the session prompts say the user was trying to do.
 - Start every top-level bullet in What you worked on, Meetings, Browsing & Reading and Other with one tag from [coding] [shipped] [meeting] [research] [learning] [writing] [review] [planning] [comms] [other], e.g. `- [research] Compared three OCR libraries…`. Pick [shipped] for a push, release or deploy.\(projects.isEmpty ? "" : "\n- After the type tag, add the project the bullet belongs to as `[[<exact name from the Projects list>]] `, only when it clearly belongs to one; otherwise add nothing.")
+- Keep any {@…} tag at the end of a meeting bullet exactly as given.
 - Output ONLY the Markdown — no preamble, no closing remarks.
 
 ---

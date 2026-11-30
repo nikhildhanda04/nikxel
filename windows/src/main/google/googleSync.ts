@@ -276,6 +276,13 @@ export abstract class GoogleSync {
     return (account ? profileForSource("g:" + account) : undefined) ?? activeProfile();
   }
 
+  /// The Google account a saved note was recorded under (note, else its transcript), null when unknown.
+  static accountForNoteAt(mdPath: string): string | null {
+    const read = (f: string) => { try { return fs.readFileSync(f, "utf8"); } catch { return null; } };
+    const note = read(mdPath), tr = read(mdPath.replace(/\.md$/i, ".transcript.txt"));
+    return (note ? GoogleSync.meetingAccount(note) : null) ?? (tr ? GoogleSync.meetingAccount(tr) : null);
+  }
+
   static profileForNoteAt(mdPath: string): Profile | undefined {
     const read = (p: string) => { try { return fs.readFileSync(p, "utf8"); } catch { return undefined; } };
     return GoogleSync.profileForNote(read(mdPath) ?? "", read(mdPath.replace(/\.md$/i, ".transcript.txt")));

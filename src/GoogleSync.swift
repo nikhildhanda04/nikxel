@@ -219,6 +219,12 @@ enum GoogleSync {
         (meetingAccount(md) ?? transcript.flatMap(meetingAccount)).flatMap { Profiles.owner(source: "g:" + $0) } ?? Profiles.active
     }
 
+    /// The Google account a saved note was recorded under (note, else its transcript), nil when unknown.
+    static func account(forNoteAt mdURL: URL) -> String? {
+        let read = { (u: URL) in try? String(contentsOf: u, encoding: .utf8) }
+        return read(mdURL).flatMap(meetingAccount) ?? read(mdURL.deletingPathExtension().appendingPathExtension("transcript.txt")).flatMap(meetingAccount)
+    }
+
     static func profile(forNoteAt mdURL: URL) -> Profile? {
         profile(forNote: (try? String(contentsOf: mdURL, encoding: .utf8)) ?? "",
                 transcript: try? String(contentsOf: mdURL.deletingPathExtension().appendingPathExtension("transcript.txt"), encoding: .utf8))

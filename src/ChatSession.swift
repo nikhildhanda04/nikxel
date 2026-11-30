@@ -110,6 +110,7 @@ final class ChatSession {
                 Calendar: \(yn(g?.isAuthorized == true && g?.hasScope("https://www.googleapis.com/auth/calendar.readonly") == true)); \
                 WhatsApp: \(yn(NikxelSettings.whatsappConnected)); WhatsApp auto-reply: \(ChatbotEngine.shared.isEnabled ? "on" : "off"); \
                 Slack: \(yn(Slack.isConnected)); ERP: \(yn(ERP.isConnected)); Organization: \(yn(CloudSync.token != nil))
+                Profiles: \(Profiles.all().map { $0.name + ($0.id == Profiles.active?.id ? " (active)" : "") }.joined(separator: ", "))
                 \(ERP.isConnected ? "With ERP connected, I read its open tasks live (below, when the question is about tasks) and I create a task when asked to make or draft one. Never say I can't reach the ERP." : "")
                 """
             // ERP tasks as they are now, when the question (or automation) is about them.
@@ -135,9 +136,12 @@ final class ChatSession {
                 return finish(ChatSession.makeERPTask(request: text, context: context, today: today, agent: agent), answered: true)
             }
             do {
-                let a = try agent.runPrompt(ChatContext.prompt(context: context, history: history, question: text, today: today),
+                // The chat looks Nikxel and the user's files up itself (Claude Code); other AI tools get the description inlined.
+                let lookup = !automation && NikxelSettings.connectedAgent == .claude
+                let a = try agent.runPrompt(ChatContext.prompt(context: context, history: history, question: text, today: today,
+                                                               selfInline: lookup || automation ? "" : SelfKnowledge.inlineFallback()),
                                             // An automation writes more (an SOP, a follow-up email) and nobody's waiting on it.
-                                            kind: "chat", claudeModel: automation ? "sonnet" : "haiku", timeout: automation ? 180 : 30)
+                                            kind: "chat", claudeModel: automation ? "sonnet" : "haiku", timeout: automation ? 180 : 60, lookup: lookup)
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 cblog("ChatSession: \(context.count) chars of context, answered")
                 finish(a, answered: true)

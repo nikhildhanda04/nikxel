@@ -1,5 +1,7 @@
 // Runnable check for ChatContext (local blocks, cap rule, prompt).
-//   swiftc -parse-as-library -target arm64-apple-macos15.0 -o /tmp/ccc src/ChatContext.swift src/CloudSync.swift src/NoteName.swift check_chat_context.swift && /tmp/ccc
+// The prompt names the self folder (SelfKnowledge) and the args live in MOMGenerator, so compile against all of src/:
+//   sed 's/^@main$//' src/NikxelApp.swift > /tmp/NikxelApp_cc.swift && swiftc -parse-as-library -target arm64-apple-macos15.0 \
+//     -o /tmp/ccc $(ls src/*.swift | grep -v NikxelApp.swift) /tmp/NikxelApp_cc.swift check_chat_context.swift && /tmp/ccc
 import Foundation
 
 @main struct Check {
@@ -43,6 +45,16 @@ import Foundation
 
         let p = ChatContext.prompt(context: "CTX", history: [(q: "first?", a: "one")], question: "second?", today: today)
         check(p.contains(day(0)) && p.contains("first?") && p.contains("one") && p.hasSuffix("second?"), "prompt")
+        check(!p.contains("HOW NIKXEL WORKS") && p.contains("README.md") && p.contains("git commits") && p.contains(SelfKnowledge.dir), "orientation replaces the guide")
+        let fb = ChatContext.prompt(context: "N", history: [], question: "q", today: today, selfInline: "## Connections")
+        check(fb.contains("## Connections") && !fb.contains("README.md"), "fallback inlines the description instead of pointing at files")
+
+        let off = MOMGenerator.claudeArgs(lookup: false, selfDir: "/s", documentsDir: "/d")
+        check(off[off.firstIndex(of: "--allowed-tools")! + 1] == "" && !off.contains("--add-dir"), "no lookup: no tools, as today")
+        let on = MOMGenerator.claudeArgs(lookup: true, selfDir: "/s x", documentsDir: "/d")
+        check(on[on.firstIndex(of: "--allowed-tools")! + 1] == "Read,Grep,Glob", "lookup: read-only tools")
+        check(on.contains("/s x") && on.contains("/d") && on.filter { $0 == "--add-dir" }.count == 2, "both folders added, a path with a space as one arg")
+        check(["--setting-sources", "--strict-mcp-config", "--no-session-persistence", "--disable-slash-commands"].allSatisfy(on.contains), "isolation kept")
 
         check(ChatContext.clickDecision(moved: 0, secondClick: false) == .chat, "click: still press opens chat")
         check(ChatContext.clickDecision(moved: 3.9, secondClick: false) == .chat, "click: 3.9 pt opens chat")

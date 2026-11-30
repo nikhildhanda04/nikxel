@@ -21,6 +21,7 @@ import { GoogleAuth } from "../google/googleAuth";
 import * as Gmail from "../google/gmail";
 import * as MailIntent from "../google/mailIntent";
 import { activeProfile, allProfiles } from "./profiles";
+import { inlineFallback } from "./selfKnowledge";
 
 /// One conversation with Nikxel: what the avatar's floating chat runs (and, on
 /// the Mac, the Nikxel window's Chat section). It reads the inbox and the project
@@ -119,6 +120,7 @@ export class ChatSession {
       `Calendar: ${yn(!!g?.isAuthorized && g.hasScope("https://www.googleapis.com/auth/calendar.readonly"))}; ` +
       `WhatsApp: ${yn(Settings.whatsappConnected)}; WhatsApp auto-reply: ${Settings.botEnabled ? "on" : "off"}; ` +
       `Slack: ${yn(Slack.isConnected())}; ERP: ${yn(ERP.isConnected())}; Organization: ${yn(CloudSync.token() !== null)}` +
+      `\nProfiles: ${allProfiles().map(p => p.name + (p.id === activeProfile()?.id ? " (active)" : "")).join(", ")}` +
       (ERP.isConnected() ? "\nWith ERP connected, I read its open tasks live (below, when the question is about tasks) and I create a task when asked to make or draft one. Never say I can't reach the ERP." : "");
     // ERP tasks as they are now, when the question (or automation) is about them.
     const erp = ERP.asksAboutTasks(text) ? await ERP.openTasksBlockAll() : "";
@@ -137,7 +139,10 @@ export class ChatSession {
     if (ERP.looksLikeTaskRequest(text)) return finish(await ChatSession.makeERPTask(text, context, today, this.agent), true);
     try {
       // An automation writes more (an SOP, a follow-up email) and nobody's waiting on it.
-      const a = (await this.agent.runPrompt(prompt(context, history, text, today), "chat", automation ? "sonnet" : "haiku", automation ? 180 : 30)).trim();
+      // The chat looks Nikxel and the user's files up itself (Claude Code); other AI tools get the description inlined.
+      const lookup = !automation && Settings.connectedAgent === "claude";
+      const a = (await this.agent.runPrompt(prompt(context, history, text, today, lookup || automation ? "" : inlineFallback()),
+        "chat", automation ? "sonnet" : "haiku", automation ? 180 : 60, lookup)).trim();
       cblog(`ChatSession: ${context.length} chars of context, answered`);
       return finish(a, true);
     } catch (e) {

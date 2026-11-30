@@ -2157,22 +2157,22 @@ document.addEventListener('input', function (e) {
 // Every screen as Markdown, for the chat's self folder (SelfKnowledge). Drawn by the same VIEWS
 // as the window, from the live state with a little filled in, so rows that only show in some
 // situations (a second profile, a connected ERP, an organization) are described too.
-var SELF_ORG = { loaded: true, loading: false, error: '', org: { id: 'self-o', name: 'your organization' },
+var SELF_ORG = { loaded: true, loading: false, error: '', org: { id: 'self-o', name: 'Example organization' },
   me: { user_id: 'self-me', name: 'You', email: 'you@example.com', role: 'owner', perms: [] },
-  members: [{ user_id: 'self-me', name: 'You', role: 'owner' }, { user_id: 'self-t', name: 'A teammate', role: 'member' }],
-  projects: [{ id: 'self-p', name: 'A project', description: '', members: [{ user_id: 'self-me', name: 'You' }], last_activity: null }],
+  members: [{ user_id: 'self-me', name: 'You', role: 'owner' }, { user_id: 'self-t', name: 'Example teammate', role: 'member' }],
+  projects: [{ id: 'self-p', name: 'Example project', description: '', members: [{ user_id: 'self-me', name: 'You' }], last_activity: null }],
   shared: { meetings: [], days: [] }, roles: [{ key: 'owner', name: 'Owner', perms: [], fixed: true, people: 1 }, { key: 'member', name: 'Member', perms: [], people: 1 }],
-  orgs: [{ id: 'self-o', name: 'your organization', role_name: 'Owner', active: true }], sel: null, open: null, invite: null, note: '', newProj: '', erp: null };
+  orgs: [{ id: 'self-o', name: 'Example organization', role_name: 'Owner', active: true }], sel: null, open: null, invite: null, note: '', newProj: '', erp: null };
 function selfState(s) {
   var x = JSON.parse(JSON.stringify(s || {}));
   x.active = null; x.editor = null; x.templateEditor = null; x.tour = false;
   x.status = Object.assign({}, x.status, { google: true, dashboard: true, whatsapp: true });
-  x.erp = Object.assign({}, x.erp, { connected: true, waiting: false, problem: '', url: (x.erp && x.erp.url) || 'https://your-erp.example.com' });
+  x.erp = Object.assign({}, x.erp, { connected: true, waiting: false, problem: '', url: (x.erp && x.erp.url) || 'https://example-erp.example.com' });
   var pr = x.profiles = x.profiles || {};
-  pr.profiles = (pr.profiles || []).concat([{ id: 'self-a', name: 'Work' }, { id: 'self-b', name: 'Side project' }]).slice(0, Math.max(2, (pr.profiles || []).length));
+  pr.profiles = (pr.profiles || []).concat([{ id: 'self-a', name: 'Example profile' }, { id: 'self-b', name: 'Example profile 2' }]).slice(0, Math.max(2, (pr.profiles || []).length));
   if (!pr.active) pr.active = pr.profiles[0].id;
-  if (!(pr.accounts || []).length) pr.accounts = ['you@example.com'];
-  if (!(pr.erps || []).length) pr.erps = ['your-erp.example.com'];
+  if (!(pr.accounts || []).length) pr.accounts = ['example@example.com'];
+  if (!(pr.erps || []).length) pr.erps = ['example-erp.example.com'];
   return x;
 }
 // Text with a space between pieces, so "WhatsApp" + "Connected" doesn't read "WhatsAppConnected"; avatars' letters skipped.
@@ -2212,7 +2212,8 @@ function selfWalk(root) {
 }
 function selfMap() {
   var keep = { S: S, O: O, P: P, current: current, profMenu: profMenu }, x = selfState(S), errs = [];
-  var out = ['# The Nikxel window', '', 'Open it from the menu bar (Mac) or tray (Windows) icon → Open Nikxel…. A sidebar on the left lists the screens below. Settings read as **name** — what it does (its controls).'];
+  var out = ['# The Nikxel window', '', 'Open it from the menu bar (Mac) or tray (Windows) icon → Open Nikxel…. A sidebar on the left lists the screens below. Settings read as **name** — what it does (its controls).',
+    '', 'Anything named “Example …” or “example.com” is a stand-in so every row shows here; it is not the user’s. This map shows what the screens offer, not the user’s current profiles, accounts or organization: rows like Remove appear only when they apply (Remove needs two or more profiles).'];
   function one(key, title) {
     var html = '';
     try { S = x; current = key; html = VIEWS[key](x) || ''; } catch (e) { errs.push(key + ': ' + e.message); }

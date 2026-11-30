@@ -16,6 +16,7 @@ import { createAvatarWindow } from "./avatar/avatarWindow";
 import * as AvatarChat from "./system/avatarChat";
 import { Automations } from "./system/automations";
 import * as Dashboard from "./system/dashboardWindow";
+import * as SelfKnowledge from "./system/selfKnowledge";
 import * as WhatsNew from "./system/whatsNew";
 import { CoachTour, TourHost } from "./system/coachTour";
 import * as Learning from "./system/learning";
@@ -357,6 +358,8 @@ class NikxelApp {
     const pop = () => this.tray.popUpContextMenu(this.buildMenu());
     this.tray.on("click", pop);
     this.tray.on("right-click", pop);
+    // Nikxel's description of itself for the chat, a little after launch so it never slows it.
+    setTimeout(() => { void SelfKnowledge.refresh(this.buildMenu(), Dashboard.describeSelf, Dashboard.samplePages); }, 5000);
   }
 
   /// Only what's needed in a hurry; every setting lives in the Nikxel window.

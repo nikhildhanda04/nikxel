@@ -28,6 +28,22 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
     /// Sends the open window fresh state (an update was found, say). No-op while it's closed.
     static func refresh() { shared?.push() }
 
+    /// Every screen as Markdown (nx.selfMap), for the chat's self folder (SelfKnowledge). Loads the page hidden
+    /// when the window isn't open (it then opens fast later). nil after 20 s or on a page error.
+    static func describeSelf(_ done: @escaping (String?) -> Void) {
+        if shared == nil { shared = DashboardWindowController() }
+        guard let c = shared else { return done(nil) }
+        let start = Date()
+        func attempt() {
+            guard c.pageLoaded else {
+                if Date().timeIntervalSince(start) > 20 { return done(nil) }
+                return DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { attempt() }
+            }
+            c.web.evaluateJavaScript("nx.selfMap()") { r, _ in done(r as? String) }
+        }
+        attempt()
+    }
+
     /// Opens the template dialog on Recording & notes: the menu bar's Edit and New.
     static func editTemplate(creating: Bool = false) {
         show(section: "meetings")

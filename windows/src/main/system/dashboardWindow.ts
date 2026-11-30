@@ -24,6 +24,8 @@ import { TourCoach } from "./tourCoach";
 import { Automations } from "./automations";
 import { ChatSession } from "./chatSession";
 import * as WhatsNew from "./whatsNew";
+import { EXTRACT_JS, pageMarkdown } from "./selfKnowledge";
+import { NotePage } from "../recording/notePage";
 import { CloudSync } from "./cloudSync";
 import { activeProfile, allProfiles, createProfile, removeProfile, setActive, setGoogle, unlinkGoogle } from "./profiles";
 import { bus } from "../core/bus";
@@ -144,6 +146,7 @@ TourCoach.resume = (skip) => { void win?.webContents.executeJavaScript(`nx.tourR
 export function show(to?: string): void {
   if (to) { section = to; showSection(); }
   if (!win) create();
+  else if (!win.isVisible()) { win.show(); win.focus(); }   // loaded hidden by describeSelf
   else { if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
   if (to && pageLoaded) void win?.webContents.executeJavaScript(`nx.go(${JSON.stringify(to)})`).catch(() => {});
 }
@@ -155,7 +158,7 @@ export function openSummary(file: string): void {
   else win?.webContents.once("did-finish-load", () => read(file));
 }
 
-function create(): void {
+function create(hidden = false): void {
   pageLoaded = false;
   win = new BrowserWindow({
     width: 1120, height: 780, minWidth: 900, minHeight: 620, title: "Nikxel",
@@ -164,7 +167,7 @@ function create(): void {
     icon: nativeImage.createFromPath(path.join(__dirname, "..", "..", "..", "resources", "icon.png")),
     webPreferences: { preload: preloadPath("dashboard"), contextIsolation: true, nodeIntegration: false },
   });
-  win.once("ready-to-show", () => win?.show());
+  win.once("ready-to-show", () => { if (!hidden) win?.show(); });
   win.on("focus", push);   // back from the browser or another app: connections may have changed
   win.on("resize", layout);
   win.on("closed", () => {
@@ -187,6 +190,36 @@ function create(): void {
 
 /// Sends the open window fresh state (an update was found, say). No-op while it's closed.
 export function refresh(): void { push(); }
+
+/// Every screen as Markdown (nx.selfMap), for the chat's self folder (selfKnowledge.ts). Loads the page hidden
+/// when the window isn't open. null after 20 s or on a page error. Port of describeSelf in DashboardWindow.swift.
+export async function describeSelf(): Promise<string | null> {
+  if (!win) create(true);
+  const start = Date.now();
+  while (!pageLoaded) {
+    if (Date.now() - start > 20_000 || !win) return null;
+    await new Promise(r => setTimeout(r, 500));
+  }
+  try { const r = await win!.webContents.executeJavaScript("nx.selfMap()"); return typeof r === "string" ? r : null; }
+  catch { return null; }
+}
+
+/// A sample meeting page and day page, loaded in a hidden window, their buttons and notes read off.
+export async function samplePages(): Promise<string> {
+  const pages: [string, string][] = [
+    ["An open meeting summary (Library → Meetings → a meeting)", NotePage.html("# Weekly sync — 2026-11-30 10:00\n\n## Summary\nThe team agreed the plan.\n\n## Action Items\n- [ ] Send the deck (You)\n")],
+    ["An open day summary (Library → Days → a day)", DayPage.DayPage.html("# Day — 2026-11-30\n\n## What you worked on\n- Coded the login page\n\n## ERP tasks\n- [[Web]] Fix login — Doing\n", null, false, true)],
+  ];
+  const w = new BrowserWindow({ show: false, width: 900, height: 700, webPreferences: { contextIsolation: true, nodeIntegration: false } });
+  let out = "# Meeting and day pages\n\nWhat an open summary offers.\n\n";
+  try {
+    for (const [title, html] of pages) {
+      await w.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(html)).catch(() => {});
+      out += pageMarkdown(title, String(await w.webContents.executeJavaScript(EXTRACT_JS).catch(() => ""))) + "\n";
+    }
+  } finally { w.destroy(); }
+  return out;
+}
 
 function push(): void {
   if (!win || !pageLoaded) return;

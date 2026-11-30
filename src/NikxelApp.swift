@@ -384,6 +384,8 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let quit = NSMenuItem(title: "Quit Nikxel", action: #selector(quitApp), keyEquivalent: "q")
         quit.target = self; menu.addItem(quit)
         statusItem.menu = menu
+        // Nikxel's description of itself for the chat, a little after launch so it never slows it.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { SelfKnowledge.refresh(menu: menu) }
     }
 
     /// Profile ▸ the profiles with a tick on the active one, then Add profile…

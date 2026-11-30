@@ -1,5 +1,6 @@
 // The Nikxel window describes every screen as Markdown (nx.selfMap), for the chat's self folder.
-//   swiftc -parse-as-library src/AvatarChat.swift src/DashboardPage.swift checks/check_self_map.swift -o /tmp/csm && /tmp/csm
+//   sed 's/^@main$//' src/NikxelApp.swift > /tmp/NikxelApp_sm.swift && swiftc -parse-as-library -target arm64-apple-macos15.0 \
+//     -o /tmp/csm $(ls src/*.swift | grep -v NikxelApp.swift) /tmp/NikxelApp_sm.swift checks/check_self_map.swift && /tmp/csm
 import Cocoa
 import WebKit
 

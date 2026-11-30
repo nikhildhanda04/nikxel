@@ -220,16 +220,21 @@ class MeetingCoordinator: AudioRecorderDelegate {
         }
     }
 
-    /// "[Google Meet]" lines listing who joined, with emails from the invite.
-    /// The summary prompt treats them as fact. Empty when no Meet was read.
+    /// "[Google Meet]" lines listing who joined, with emails from the invite. The summary prompt treats
+    /// them as fact. Starts with `account: <email>` when a calendar event matched: the Meet code's
+    /// event, or for Zoom/Teams (no code) the event running at `date`. Empty when neither applies.
+    /// Blocks on the calendar; call off main.
     static func meetHeader(_ meet: MeetSpeakers.Result, at date: Date) -> String {
-        guard let code = meet.code, !meet.names.isEmpty else { return "" }
-        let emails = MeetSpeakers.emails(code: code, around: date).emails  // .account goes into the note in a later change
+        var account: String?, emails: [String: String] = [:]
+        if let code = meet.code { (account, emails) = MeetSpeakers.emails(code: code, around: date) }
+        else { account = MeetSpeakers.account(at: date) }
+        let acct = account.map { "account: \($0)\n" } ?? ""
+        guard meet.code != nil, !meet.names.isEmpty else { return acct.isEmpty ? "" : acct + "\n" }
         let people = meet.names.map { name -> String in
             if isMe(name) { return "\(name) (Me)" }
             return MeetSpeakers.email(for: name, in: emails).map { "\(name) <\($0)>" } ?? name
         }
-        return "[Google Meet] Joined: \(people.joined(separator: ", "))\n"
+        return acct + "[Google Meet] Joined: \(people.joined(separator: ", "))\n"
             + "[Google Meet] \"Others\" lines are labelled with whoever Meet showed talking at that moment.\n\n"
     }
 

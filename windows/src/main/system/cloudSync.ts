@@ -225,18 +225,20 @@ export class CloudSync {
 
   /// The user's dashboard projects (for [[Project]] tags and Share to project). The last good list
   /// (projects-<profileId>.json) when the dashboard can't be reached; [] when unpaired or never fetched.
-  static async projects(get: Getter = CloudSync.httpGet): Promise<Project[]> {
-    const tok = CloudSync.token();
+  /// `profileId` picks another profile's org than the active one.
+  static async projects(get: Getter = CloudSync.httpGet, profileId?: string): Promise<Project[]> {
+    const pid = profileId ?? activeProfile()?.id ?? "";
+    const tok = CloudSync.tokenFor(pid);
     if (!tok) return [];
     const parse = (v: unknown): Project[] | null => Array.isArray(v)
       ? v.filter((r) => r && typeof r.id === "string" && typeof r.name === "string").map((r) => ({ id: r.id, name: r.name }))
       : null;
     const fresh = parse(await get("/api/device/projects", tok));
     if (fresh) {
-      try { writeAtomic(CloudSync.projectsFile(), JSON.stringify(fresh)); } catch { /* cache is best-effort */ }
+      try { writeAtomic(CloudSync.projectsFile(pid), JSON.stringify(fresh)); } catch { /* cache is best-effort */ }
       return fresh;
     }
-    try { return parse(JSON.parse(readText(CloudSync.projectsFile()) ?? "null")) ?? []; } catch { return []; }
+    try { return parse(JSON.parse(readText(CloudSync.projectsFile(pid)) ?? "null")) ?? []; } catch { return []; }
   }
 
   static projectFeedFile(id = activeProfile()?.id ?? ""): string { return path.join(profileHome.dir, `project-feed-${id}.json`); }
@@ -267,8 +269,9 @@ export class CloudSync {
 
   /// Sends a meeting's minutes to one of the user's projects; re-sharing the same meeting replaces it.
   /// False on no token or failed POST (404 when the user isn't on that project).
-  static async shareMeeting(projectID: string, meetingID: string, title: string, date: string, body: string, post: Poster = CloudSync.httpPost): Promise<boolean> {
-    const tok = CloudSync.token();
+  /// `profileId` sends it to that profile's org instead of the active one.
+  static async shareMeeting(projectID: string, meetingID: string, title: string, date: string, body: string, post: Poster = CloudSync.httpPost, profileId?: string): Promise<boolean> {
+    const tok = profileId ? CloudSync.tokenFor(profileId) : CloudSync.token();
     if (!tok) return false;
     return (await post(`/api/projects/${encodeURIComponent(projectID)}/meetings`, { meeting_id: meetingID, title, date, body }, tok)) !== null;
   }

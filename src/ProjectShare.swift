@@ -16,30 +16,45 @@ enum ProjectShare {
         return (stem, String((title.isEmpty ? "Meeting" : title).prefix(200)), String(NoteName.stamp(stem).prefix(10)), CloudSync.meetingShareBody(md))
     }
 
+    /// A profile's org id for OrgRecord keys: filled from /api/org when missing (blocking, call off main);
+    /// "_" when it still can't be resolved (offline).
+    static func orgKey(_ p: Profile?) -> String {
+        guard let p = p else { return OrgRecord.unknown }
+        CloudSync.fillOrg(p.id)
+        return Profiles.all().first { $0.id == p.id }?.orgId ?? OrgRecord.unknown
+    }
+
+    /// The org an old-shape sent/shared file belongs to: the migrated (first) profile's.
+    static func legacyOrgKey() -> String { orgKey(Profiles.all().first) }
+
     /// `project` nil: {paired, projects, body, suggested, why, sent}: body is exactly what Push sends,
     /// suggested the project Nikxel thinks it's from, sent where it last went. Otherwise sends to that
     /// project. Answers through `later`, off the listener queue (both can block 20s).
     static func handle(project: String?, file: URL, later: @escaping ([String: Any]) -> Void) {
         guard let m = meeting(file) else { return later(["error": "Only saved meeting minutes can be shared to a project."]) }
         let sentURL = file.deletingPathExtension().appendingPathExtension("shared.json")
+        // The meeting's own profile (its calendar account's), not whichever is active now.
+        let profile = GoogleSync.profile(forNoteAt: file.deletingPathExtension().appendingPathExtension("md"))
         DispatchQueue.global().async {
+            let pid = profile?.id, token = pid.flatMap { CloudSync.token(for: $0) }
+            let org = orgKey(profile), legacy = legacyOrgKey()
             guard let project = project else {
-                let paired = CloudSync.token != nil, projects = CloudSync.projects()
-                let sent = (try? Data(contentsOf: sentURL)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+                let paired = token != nil, projects = CloudSync.projects(profileId: pid)
+                let sent = OrgRecord.read(sentURL, org: org, legacyOrg: legacy)
                 let pick = suggest(projects, title: m.title, body: m.body, picks: Picks.load())
                 return later(["paired": paired, "projects": projects.map { ["id": $0.id, "name": $0.name] }, "body": m.body,
                               "suggested": (sent?["project"] as? String) ?? pick?.id ?? NSNull(), "why": sent == nil ? pick?.why ?? "" : "",
                               "sent": sent ?? NSNull()])
             }
-            guard CloudSync.token != nil else { return later(["error": "Connect Nikxel to the dashboard first"]) }
+            guard token != nil else { return later(["error": "Connect Nikxel to the dashboard first"]) }
             guard !project.isEmpty else { return later(["error": "Pick a project."]) }
-            let ok = CloudSync.shareMeeting(projectID: project, meetingID: m.id, title: m.title, date: m.date, body: m.body)
+            let ok = CloudSync.shareMeeting(projectID: project, meetingID: m.id, title: m.title, date: m.date, body: m.body, profileId: pid)
             cblog("ProjectShare: \(m.id) → \(project): \(ok ? "sent" : "failed")")
             guard ok else { return later(["error": "Couldn't push it. Check you're still on that project, then try again."]) }
             // Where it went (this page shows it), and what to suggest next time.
-            let name = CloudSync.projects().first { $0.id == project }?.name ?? ""
+            let name = CloudSync.projects(profileId: pid).first { $0.id == project }?.name ?? ""
             let sent: [String: Any] = ["project": project, "name": name, "at": Date().timeIntervalSince1970]
-            if let d = try? JSONSerialization.data(withJSONObject: sent) { try? d.write(to: sentURL, options: .atomic) }
+            OrgRecord.write(sentURL, org: org, legacyOrg: legacy, record: sent)
             var picks = Picks.load(); picks.last = project; picks.titles[seriesKey(m.title)] = project; picks.save()
             later(["ok": true, "sent": sent])
         }

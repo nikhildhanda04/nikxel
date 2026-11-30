@@ -205,6 +205,25 @@ enum GoogleSync {
         }
     }
 
+    // MARK: - Which account a meeting belongs to
+
+    /// The `account: <email>` line MeetingCoordinator.meetHeader wrote (bare, or after a "[Google Meet]" tag).
+    static func meetingAccount(_ md: String) -> String? {
+        guard let r = md.range(of: #"(?m)^(?:\[[^\]]+\]\s*)?account:\s*(\S+@\S+)\s*$"#, options: .regularExpression) else { return nil }
+        return md[r].components(separatedBy: "account:").last?.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The profile a note's follow-ups and shares go through: the one owning its account, else the active one.
+    /// The line lives in the transcript's header, so `transcript` (the .transcript.txt beside the note) is the fallback.
+    static func profile(forNote md: String, transcript: String? = nil) -> Profile? {
+        (meetingAccount(md) ?? transcript.flatMap(meetingAccount)).flatMap { Profiles.owner(source: "g:" + $0) } ?? Profiles.active
+    }
+
+    static func profile(forNoteAt mdURL: URL) -> Profile? {
+        profile(forNote: (try? String(contentsOf: mdURL, encoding: .utf8)) ?? "",
+                transcript: try? String(contentsOf: mdURL.deletingPathExtension().appendingPathExtension("transcript.txt"), encoding: .utf8))
+    }
+
     // MARK: - Entry point
 
     /// Reads `noteURL`, and if it contains anything actionable, asks the user
@@ -226,11 +245,11 @@ enum GoogleSync {
 
         // Don't nag someone who has never connected Google -- there is nothing
         // they can usefully do with the dialog.
-        guard (GoogleAuth.active?.isAuthorized ?? false) else { return }
+        guard let profile = profile(forNoteAt: mdURL), let google = profile.google.map({ GoogleAuth.account($0) }), google.isAuthorized else { return }
 
         let missing = ["https://www.googleapis.com/auth/tasks",
                        "https://www.googleapis.com/auth/calendar.events"]
-            .filter { !(GoogleAuth.active?.hasScope($0) ?? false) }
+            .filter { !google.hasScope($0) }
         if !missing.isEmpty {
             NikxelView.ask(icon: "🔑", title: "Reconnect Google to send these to Tasks", lines: [
                 "This summary has \(tasks.count) task\(tasks.count == 1 ? "" : "s")\(events.isEmpty ? "" : " and \(events.count) follow-up meeting\(events.count == 1 ? "" : "s")").",
@@ -251,8 +270,9 @@ enum GoogleSync {
 
         NikxelView.ask(icon: "✅", title: "Send this meeting's tasks to Google?", lines: lines, bulleted: true,
                        buttons: [
-                        (events.isEmpty ? "Add \(tasks.count) task\(tasks.count == 1 ? "" : "s")" : "Add to Google",
-                         { push(tasks: tasks, events: events, noteURL: mdURL) }),
+                        (Profiles.all().count > 1 ? "Add to \(profile.name)"
+                            : events.isEmpty ? "Add \(tasks.count) task\(tasks.count == 1 ? "" : "s")" : "Add to Google",
+                         { push(tasks: tasks, events: events, noteURL: mdURL, google: google) }),
                         ("Not now", {}),
                         ("Open note", { NSWorkspace.shared.openFile(noteURL) }),   // the format they chose, not the .md
                        ])
@@ -268,11 +288,11 @@ enum GoogleSync {
 
     // MARK: - Writing to Google
 
-    private static func push(tasks: [ActionItem], events: [FollowUp], noteURL: URL) {
-        GoogleAuth.withActiveToken { token in
+    private static func push(tasks: [ActionItem], events: [FollowUp], noteURL: URL, google: GoogleAuth) {
+        google.withAccessToken { token in
             guard let token = token else {
                 DispatchQueue.main.async {
-                    GoogleAuth.active?.showAlert("Couldn't refresh your Google login. Try Connect Google Account from the menu.")
+                    google.showAlert("Couldn't refresh your Google login. Try Connect Google Account from the menu.")
                 }
                 return
             }
@@ -311,7 +331,7 @@ enum GoogleSync {
                 var msg = created > 0 ? "Added \(created) item\(created == 1 ? "" : "s") to Google." : "Nothing was added."
                 if !meetLinks.isEmpty { msg += "\n\nMeet links:\n" + meetLinks.joined(separator: "\n") }
                 if !failures.isEmpty { msg += "\n\nFailed:\n" + failures.prefix(5).joined(separator: "\n") }
-                GoogleAuth.active?.showAlert(msg)
+                google.showAlert(msg)
             }
         }
     }

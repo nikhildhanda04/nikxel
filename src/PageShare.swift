@@ -229,8 +229,10 @@ enum PageShare {
             guard file.deletingLastPathComponent().lastPathComponent == "daily" else { return ["error": "Only a daily summary can be sent to the dashboard."] }
             let stem = file.deletingPathExtension().lastPathComponent
             let sentURL = file.deletingLastPathComponent().appendingPathComponent("\(stem).sent.json")
+            // Sent state is per org: the active profile's.
+            let org = ProjectShare.orgKey(Profiles.active), legacy = ProjectShare.legacyOrgKey()
             if route == "/dashboard-state" {
-                let sent = (try? Data(contentsOf: sentURL)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+                let sent = OrgRecord.read(sentURL, org: org, legacyOrg: legacy) ?? [:]
                 return ["paired": CloudSync.token != nil, "skip": sent["skip"] as? [String] ?? [], "sentAt": sent["sentAt"] as? Double ?? NSNull()]
             }
             guard CloudSync.token != nil else { return ["error": "Connect Nikxel to the dashboard first (menu → Connect to Dashboard…)"] }
@@ -238,7 +240,7 @@ enum PageShare {
                 return ["error": "Couldn't read this day's summary."]
             }
             let skip = (q("skip") ?? "").split(separator: ",").map(String.init)
-            let resend = FileManager.default.fileExists(atPath: sentURL.path)
+            let resend = OrgRecord.read(sentURL, org: org, legacyOrg: legacy) != nil
             if !resend, CloudSync.dayItems(fromDailySummary: md).items.allSatisfy({ skip.contains($0.id) }) { return ["error": "Nothing left to send."] }
             // Measured tiles so the dashboard shows the same numbers as this page:
             // the day's stats, with any owner <!--stat--> marker overriding them.
@@ -252,9 +254,7 @@ enum PageShare {
             // pushDay blocks for up to 20s; keep the listener free meanwhile.
             DispatchQueue.global().async {
                 guard CloudSync.pushDay(summary: md, day: stem, skip: Set(skip), stats: stats.isEmpty ? nil : stats, allowEmpty: resend) else { return later(["error": "Couldn't reach the dashboard. Try again."]) }
-                if let data = try? JSONSerialization.data(withJSONObject: ["skip": skip, "sentAt": Date().timeIntervalSince1970] as [String: Any]) {
-                    try? data.write(to: sentURL, options: .atomic)
-                }
+                OrgRecord.write(sentURL, org: org, legacyOrg: legacy, record: ["skip": skip, "sentAt": Date().timeIntervalSince1970])
                 later(["ok": true])
             }
             return nil

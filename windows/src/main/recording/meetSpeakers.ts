@@ -121,8 +121,30 @@ export class MeetSpeakers {
 
   /// The attendees of the event with Meet `code` in `account`'s calendar; null when it has no such event.
   private static async attendees(code: string, around: Date, account: GoogleAuth): Promise<any[] | null> {
+    const event = (await MeetSpeakers.events(around, account)).find(e => typeof e?.hangoutLink === "string" && e.hangoutLink.endsWith(code));
+    return event ? (Array.isArray(event.attendees) ? event.attendees : []) : null;
+  }
+
+  /// The account whose calendar has an event running at `date`, for calls with no Meet code (Zoom, Teams).
+  /// Authorized accounts only, sorted, first hit wins; null when none. Gives up after ~10s per account.
+  static async account(date: Date): Promise<string | null> {
+    for (const g of GoogleAuth.all.filter(a => a.isAuthorized).sort((a, b) => (a.email < b.email ? -1 : 1))) {
+      if ((await MeetSpeakers.events(date, g)).some(e => MeetSpeakers.overlaps(e, date))) return g.email;
+    }
+    return null;
+  }
+
+  /// True when `date` falls inside the event (ten minutes of slack before it starts: people join early).
+  static overlaps(event: any, date: Date): boolean {
+    const t = (k: string) => { const s = event?.[k]?.dateTime; return typeof s === "string" ? Date.parse(s) : NaN; };
+    const s = t("start"), e = t("end");
+    return date.getTime() >= s - 600_000 && date.getTime() <= e;
+  }
+
+  /// `account`'s primary-calendar events within 12h of `around` (recurring ones expanded). [] when it can't be read.
+  private static async events(around: Date, account: GoogleAuth): Promise<any[]> {
     let token: string;
-    try { token = await account.getAccessToken(); } catch { return null; }
+    try { token = await account.getAccessToken(); } catch { return []; }
     const params = new URLSearchParams({
       timeMin: new Date(around.getTime() - 12 * 3600_000).toISOString(),
       timeMax: new Date(around.getTime() + 12 * 3600_000).toISOString(),
@@ -134,10 +156,8 @@ export class MeetSpeakers {
         headers: { Authorization: `Bearer ${token}` },
         signal: AbortSignal.timeout(10_000),
       });
-      const items: any[] = ((await res.json()) as any)?.items ?? [];
-      const event = items.find(e => typeof e?.hangoutLink === "string" && e.hangoutLink.endsWith(code));
-      return event ? (Array.isArray(event.attendees) ? event.attendees : []) : null;
-    } catch { return null; }
+      return ((await res.json()) as any)?.items ?? [];
+    } catch { return []; }
   }
 
   /// The email for a name Meet showed: the invite's display name, or an

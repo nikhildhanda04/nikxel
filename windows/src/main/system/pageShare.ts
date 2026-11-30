@@ -15,6 +15,8 @@ import * as ERP from "./erp";
 import { NotePage } from "../recording/notePage";
 import { DayPage } from "./dayPage";
 import { CloudSync } from "./cloudSync";
+import { activeProfile } from "./profiles";
+import * as OrgRecord from "./orgRecord";
 import { DayLogger } from "./dayLogger";
 import * as ProjectShare from "./projectShare";
 import * as NoteName from "./noteName";
@@ -174,16 +176,17 @@ async function handle(url: URL): Promise<Record<string, unknown>> {
       // The daily page's Send bar. <stem>.sent.json beside it remembers what was crossed out.
       if (path.basename(path.dirname(file)) !== "daily") return { error: "Only a daily summary can be sent to the dashboard." };
       const stem = path.basename(file).replace(/\.html$/i, ""), sentFile = path.join(path.dirname(file), `${stem}.sent.json`);
+      // Sent state is per org: the active profile's.
+      const org = await ProjectShare.orgKey(activeProfile()), legacy = await ProjectShare.legacyOrgKey();
       if (url.pathname === "/dashboard-state") {
-        let sent: { skip?: string[]; sentAt?: number } = {};
-        try { sent = JSON.parse(readText(sentFile) ?? "{}"); } catch { /* never sent */ }
+        const sent = (OrgRecord.read(sentFile, org, legacy) ?? {}) as { skip?: string[]; sentAt?: number };
         return { paired: CloudSync.token() !== null, skip: sent.skip ?? [], sentAt: sent.sentAt ?? null };
       }
       if (!CloudSync.token()) return { error: "Connect Nikxel to the dashboard first (menu → Connect to Dashboard…)" };
       const md = readText(file.replace(/\.html$/i, ".md"));
       if (md == null) return { error: "Couldn't read this day's summary." };
       const skip = (q("skip") ?? "").split(",").filter(Boolean);
-      const resend = fs.existsSync(sentFile);
+      const resend = OrgRecord.read(sentFile, org, legacy) !== null;
       if (!resend && CloudSync.dayItems(md).items.every(i => skip.includes(i.id))) return { error: "Nothing left to send." };
       // Measured tiles so the dashboard shows the same numbers as this page.
       const stats = CloudSync.statsFromMarkers(md);
@@ -195,7 +198,7 @@ async function handle(url: URL): Promise<Record<string, unknown>> {
         if (stats.messages === undefined && s.messages > 0) stats.messages = s.messages;
       }
       if (!(await CloudSync.pushDay(md, stem, new Set(skip), Object.keys(stats).length ? stats : null, undefined, resend))) return { error: "Couldn't reach the dashboard. Try again." };
-      try { writeAtomic(sentFile, JSON.stringify({ skip, sentAt: Date.now() / 1000 })); } catch { /* sent anyway */ }
+      OrgRecord.write(sentFile, org, legacy, { skip, sentAt: Date.now() / 1000 });
       return { ok: true };
     }
     case "/erp":

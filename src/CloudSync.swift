@@ -255,8 +255,10 @@ enum CloudSync {
 
     /// The user's dashboard projects (for [[Project]] tags and Share to project). The last good list
     /// (~/.nikxel/projects-<profileId>.json) when the dashboard can't be reached; [] when unpaired or never fetched.
-    static func projects(get: Getter = httpGet) -> [Project] {
-        guard let tok = token else { return [] }
+    /// `profileId` picks another profile's org than the active one.
+    static func projects(profileId: String? = nil, get: Getter = httpGet) -> [Project] {
+        let pid = profileId ?? activeId
+        guard let tok = token(for: pid) else { return [] }
         func parse(_ d: Data?) -> [Project]? {
             (d.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [[String: Any]])?.compactMap { r in
                 guard let id = r["id"] as? String, let name = r["name"] as? String else { return nil }
@@ -265,10 +267,10 @@ enum CloudSync {
         }
         let d = get("/api/device/projects", tok)
         if let fresh = parse(d) {
-            try? d?.write(to: URL(fileURLWithPath: projectsFile(activeId)), options: .atomic)
+            try? d?.write(to: URL(fileURLWithPath: projectsFile(pid)), options: .atomic)
             return fresh
         }
-        return parse(FileManager.default.contents(atPath: projectsFile(activeId))) ?? []
+        return parse(FileManager.default.contents(atPath: projectsFile(pid))) ?? []
     }
 
     private static func projectFeedFile(_ id: String) -> String { Profiles.home + "/.nikxel/project-feed-\(id).json" }
@@ -302,8 +304,9 @@ enum CloudSync {
 
     /// Sends a meeting's minutes to one of the user's projects; re-sharing the same meeting replaces it.
     /// False on no token or failed POST (404 when the user isn't on that project).
-    static func shareMeeting(projectID: String, meetingID: String, title: String, date: String, body: String, post: Poster = httpPost) -> Bool {
-        guard let tok = token,
+    /// `profileId` sends it to that profile's org instead of the active one.
+    static func shareMeeting(projectID: String, meetingID: String, title: String, date: String, body: String, profileId: String? = nil, post: Poster = httpPost) -> Bool {
+        guard let tok = profileId.map({ token(for: $0) }) ?? token,
               let id = projectID.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-._~"))) else { return false }
         return post("/api/projects/\(id)/meetings", ["meeting_id": meetingID, "title": title, "date": date, "body": body], tok) != nil
     }

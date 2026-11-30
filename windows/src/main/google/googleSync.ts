@@ -7,6 +7,7 @@ import { cblog } from "../core/diag";
 import { ui } from "../core/ui";
 import { openFile } from "../core/open";
 import { GoogleAuth } from "./googleAuth";
+import { activeProfile, allProfiles, profileForSource, Profile } from "../system/profiles";
 import { rememberOwnTask } from "./reminderWatcher";
 
 /// Turns a finished meeting note into Google Tasks and follow-up Google
@@ -261,6 +262,25 @@ export abstract class GoogleSync {
     try { writeAtomic(GoogleSync.markerPath(notePath), JSON.stringify(payload)); } catch { /* best effort */ }
   }
 
+  // MARK: - Which account a meeting belongs to
+
+  /// The `account: <email>` line MeetingCoordinator.meetHeader wrote (bare, or after a "[Google Meet]" tag).
+  static meetingAccount(md: string): string | null {
+    return /^(?:\[[^\]]+\]\s*)?account:\s*(\S+@\S+)\s*$/m.exec(md)?.[1] ?? null;
+  }
+
+  /// The profile a note's follow-ups and shares go through: the one owning its account, else the active one.
+  /// The line lives in the transcript's header, so `transcript` (the .transcript.txt beside the note) is the fallback.
+  static profileForNote(md: string, transcript?: string): Profile | undefined {
+    const account = GoogleSync.meetingAccount(md) ?? (transcript ? GoogleSync.meetingAccount(transcript) : null);
+    return (account ? profileForSource("g:" + account) : undefined) ?? activeProfile();
+  }
+
+  static profileForNoteAt(mdPath: string): Profile | undefined {
+    const read = (p: string) => { try { return fs.readFileSync(p, "utf8"); } catch { return undefined; } };
+    return GoogleSync.profileForNote(read(mdPath) ?? "", read(mdPath.replace(/\.md$/i, ".transcript.txt")));
+  }
+
   // MARK: - Entry point
 
   /// Reads `notePath`, and if it contains anything actionable, asks the user
@@ -282,9 +302,11 @@ export abstract class GoogleSync {
 
     // Don't nag someone who has never connected Google -- there is nothing
     // they can usefully do with the dialog.
-    if (!GoogleAuth.active?.isAuthorized) return;
+    const profile = GoogleSync.profileForNoteAt(mdPath);
+    const google = profile?.google ? GoogleAuth.account(profile.google) : null;
+    if (!profile || !google?.isAuthorized) return;
 
-    const missing = [TASKS_SCOPE, EVENTS_SCOPE].filter(s => !GoogleAuth.active?.hasScope(s));
+    const missing = [TASKS_SCOPE, EVENTS_SCOPE].filter(s => !google.hasScope(s));
     if (missing.length > 0) {
       ui.ask({
         icon: "🔑", title: "Reconnect Google to send these to Tasks", lines: [
@@ -312,8 +334,9 @@ export abstract class GoogleSync {
       icon: "✅", title: "Send this meeting's tasks to Google?", lines: cardLines, bulleted: true,
       buttons: [
         {
-          title: events.length === 0 ? `Add ${plural(tasks.length, "task")}` : "Add to Google",
-          action: () => void GoogleSync.push(tasks, events, mdPath),
+          title: allProfiles().length > 1 ? `Add to ${profile.name}`
+            : events.length === 0 ? `Add ${plural(tasks.length, "task")}` : "Add to Google",
+          action: () => void GoogleSync.push(tasks, events, mdPath, google),
         },
         { title: "Not now", action: () => {} },
         { title: "Open note", action: () => void openFile(notePath) },   // the format they chose, not the .md
@@ -323,10 +346,10 @@ export abstract class GoogleSync {
 
   // MARK: - Writing to Google
 
-  private static async push(tasks: ActionItem[], events: FollowUp[], notePath: string): Promise<void> {
+  private static async push(tasks: ActionItem[], events: FollowUp[], notePath: string, google: GoogleAuth): Promise<void> {
     let token: string;
-    try { token = await GoogleAuth.activeToken(); } catch {
-      GoogleAuth.active?.showAlert("Couldn't refresh your Google login. Try Connect Google Account from the menu.");
+    try { token = await google.getAccessToken(); } catch {
+      google.showAlert("Couldn't refresh your Google login. Try Connect Google Account from the menu.");
       return;
     }
     const ownName = Settings.userName;
@@ -353,7 +376,7 @@ export abstract class GoogleSync {
     let msg = created > 0 ? `Added ${plural(created, "item")} to Google.` : "Nothing was added.";
     if (meetLinks.length > 0) msg += "\n\nMeet links:\n" + meetLinks.join("\n");
     if (failures.length > 0) msg += "\n\nFailed:\n" + failures.slice(0, 5).join("\n");
-    GoogleAuth.active?.showAlert(msg);
+    google.showAlert(msg);
   }
 
   // MARK: - Tasks out of WhatsApp chats

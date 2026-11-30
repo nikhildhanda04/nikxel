@@ -6,6 +6,7 @@ import { CaptureMode, CODING_AGENTS, CodingAgent, Settings } from "../core/setti
 import { diag } from "../core/diag";
 import { UsageLog } from "./usageLog";
 import { NoteExporter } from "./noteExporter";
+import { selfDir, documentsDir as selfDocumentsDir } from "../system/selfKnowledge";
 import { SummaryTemplates } from "./summaryTemplates";
 import { clientSummarySpec, meetingPrompt, notesPrompt } from "./momPrompts";
 
@@ -53,10 +54,7 @@ function backendFor(agent: CodingAgent): AgentBackend {
         // them. No session persistence, or these runs show up in
         // ~/.claude/projects as if the user had typed them. JSON output
         // carries the token count and cost (UsageLog).
-        buildArgs: () => ["-p", "--allowed-tools", "",
-          "--setting-sources", "", "--strict-mcp-config",
-          "--disable-slash-commands", "--no-session-persistence",
-          "--output-format", "json"],
+        buildArgs: () => claudeArgs(false, "", ""),
         parseOutput: out => {
           let obj: any;
           try { obj = JSON.parse(out); } catch { return out; }
@@ -307,8 +305,9 @@ export class MOMGenerator {
   // summaries and by LLMResponder for chat replies.
   /// `kind` labels the run in UsageLog. `claudeModel` overrides the model
   /// when the agent is Claude Code; other agents ignore it.
-  async runPrompt(prompt: string, kind: string, claudeModel?: string, timeoutSec?: number): Promise<string> {
-    return this.withFallback((bin, agent) => this.executeAgent(bin, agent, prompt, { kind, claudeModel, timeoutSec }));
+  /// `lookup` lets Claude Code read Nikxel's self folder and the user's Nikxel documents (the chat only).
+  async runPrompt(prompt: string, kind: string, claudeModel?: string, timeoutSec?: number, lookup = false): Promise<string> {
+    return this.withFallback((bin, agent) => this.executeAgent(bin, agent, prompt, { kind, claudeModel, timeoutSec, lookup }));
   }
 
   /// Runs `body` on the connected agent, then on each other installed one
@@ -327,7 +326,7 @@ export class MOMGenerator {
   }
 
   private async executeAgent(binary: string, agent: CodingAgent, prompt: string,
-    opts: { runDir?: string; kind: string; claudeModel?: string; timeoutSec?: number }): Promise<string> {
+    opts: { runDir?: string; kind: string; claudeModel?: string; timeoutSec?: number; lookup?: boolean }): Promise<string> {
     const timeout = opts.timeoutSec ?? MOMGenerator.timeoutSec;
     // Each run gets its own directory. These used to be fixed names in one
     // shared folder, so two overlapping runs -- easy to trigger by starting
@@ -340,7 +339,11 @@ export class MOMGenerator {
     const stderrDump = path.join(workspace, "last_stderr.log");
     await fs.promises.writeFile(promptDump, prompt, "utf8").catch(() => {});
 
-    const args = [...backend.buildArgs(), ...(agent === "claude" && opts.claudeModel ? ["--model", opts.claudeModel] : [])];
+    // The other CLIs get the description inlined instead (chatContext.prompt).
+    const lookup = !!opts.lookup && agent === "claude";
+    if (lookup) { ensureDir(selfDir()); ensureDir(selfDocumentsDir()); }
+    const args = [...(lookup ? claudeArgs(true, selfDir(), selfDocumentsDir()) : backend.buildArgs()),
+      ...(agent === "claude" && opts.claudeModel ? ["--model", opts.claudeModel] : [])];
 
     // Without a timeout the pet sits in writingMOM forever whenever the agent
     // hangs (opencode used to retry a failing stream with backoff and never
@@ -355,7 +358,7 @@ export class MOMGenerator {
     let hard: NodeJS.Timeout | undefined;
     const r: RunResult = await Promise.race([
       run(binary, args, {
-        cwd: workspace,
+        cwd: lookup ? selfDir() : workspace,
         input: backend.stdin ? backend.stdin(prompt) : prompt,
         timeoutMs: timeout * 1000,
         onStdout: d => { outSoFar += d; },
@@ -517,4 +520,14 @@ export class MOMGenerator {
   private defaultPrompt(mode: CaptureMode): string {
     return mode === "notes" ? notesPrompt(MOMGenerator.promptVersionTag) : meetingPrompt(MOMGenerator.promptVersionTag);
   }
+}
+
+/// Claude Code's flags. Without `lookup` it gets no tools at all. With it, only Read, Grep and Glob exist (no
+/// shell), and with no allow rule they work only inside the working folder and the --add-dirs: a read anywhere
+/// else (~/.nikxel's sign-ins, say) needs a permission prompt, which -p refuses. Port of MOMGenerator.claudeArgs.
+export function claudeArgs(lookup: boolean, selfDir: string, documentsDir: string): string[] {
+  return ["-p", ...(lookup ? ["--tools", "Read,Grep,Glob"] : []), "--allowed-tools", "",
+    "--setting-sources", "", "--strict-mcp-config",
+    "--disable-slash-commands", "--no-session-persistence",
+    "--output-format", "json", ...(lookup ? ["--add-dir", selfDir, "--add-dir", documentsDir] : [])];
 }

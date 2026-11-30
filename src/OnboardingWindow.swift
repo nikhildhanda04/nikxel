@@ -254,7 +254,7 @@ final class OnboardingWindowController: NSWindowController, WKScriptMessageHandl
                 "missing": ChromeBot.missingBrowserMessage, "port": ChromeBot.debugPort,
             ],
             "google": [
-                "connected": GoogleAuth.shared.isAuthorized,
+                "connected": (GoogleAuth.active?.isAuthorized ?? false),
                 "waiting": googlePoll != nil,
             ],
             "agents": agents,
@@ -329,7 +329,7 @@ final class OnboardingWindowController: NSWindowController, WKScriptMessageHandl
         googlePoll?.invalidate()
         googlePoll = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] t in
             guard let self = self else { t.invalidate(); return }
-            if GoogleAuth.shared.isAuthorized || Date().timeIntervalSince(started) > 300 {
+            if (GoogleAuth.active?.isAuthorized ?? false) || Date().timeIntervalSince(started) > 300 {
                 t.invalidate(); self.googlePoll = nil
                 self.push()
             }

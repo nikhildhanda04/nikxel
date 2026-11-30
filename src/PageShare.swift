@@ -66,7 +66,7 @@ enum PageShare {
               let re = try? NSRegularExpression(pattern: "<!--nikxel-share-->[\\s\\S]*?<!--/nikxel-share-->") else { return }
         for case let url as URL in en where url.pathExtension == "html" {
             guard let html = try? String(contentsOf: url, encoding: .utf8),
-                  html.contains("<!--nikxel-share-->"), !html.contains("<!--nxw:2-->") else { continue }
+                  html.contains("<!--nikxel-share-->"), !html.contains("<!--nxw:3-->") else { continue }
             let block = widget(editable: html.contains("nx-edit") || html.contains("nx-chat"))
             let out = re.stringByReplacingMatches(in: html, range: NSRange(html.startIndex..., in: html),
                                                   withTemplate: NSRegularExpression.escapedTemplate(for: block))
@@ -103,7 +103,7 @@ enum PageShare {
     }
 
     /// Nil when the answer comes later through `later` (/dashboard, off this queue).
-    private static func handle(_ req: String, later: @escaping ([String: Any]) -> Void) -> [String: Any]? {
+    static func handle(_ req: String, later: @escaping ([String: Any]) -> Void) -> [String: Any]? {
         let q = { (k: String) in GoogleAuth.queryParam(request: req, key: k) }
         guard q("t") == token else { return ["error": "This page can only be shared from the Mac that made it."] }
         let route = req.split(separator: " ").dropFirst().first?.split(separator: "?").first ?? ""
@@ -229,40 +229,60 @@ enum PageShare {
             guard file.deletingLastPathComponent().lastPathComponent == "daily" else { return ["error": "Only a daily summary can be sent to the dashboard."] }
             let stem = file.deletingPathExtension().lastPathComponent
             let sentURL = file.deletingLastPathComponent().appendingPathComponent("\(stem).sent.json")
-            if route == "/dashboard-state" {
-                let sent = (try? Data(contentsOf: sentURL)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
-                return ["paired": CloudSync.token != nil, "skip": sent["skip"] as? [String] ?? [], "sentAt": sent["sentAt"] as? Double ?? NSNull()]
-            }
-            guard CloudSync.token != nil else { return ["error": "Connect Nikxel to the dashboard first (menu → Connect to Dashboard…)"] }
-            guard let md = try? String(contentsOf: file.deletingPathExtension().appendingPathExtension("md"), encoding: .utf8) else {
-                return ["error": "Couldn't read this day's summary."]
-            }
-            let skip = (q("skip") ?? "").split(separator: ",").map(String.init)
-            let resend = FileManager.default.fileExists(atPath: sentURL.path)
-            if !resend, CloudSync.dayItems(fromDailySummary: md).items.allSatisfy({ skip.contains($0.id) }) { return ["error": "Nothing left to send."] }
-            // Measured tiles so the dashboard shows the same numbers as this page:
-            // the day's stats, with any owner <!--stat--> marker overriding them.
-            var stats = CloudSync.statsFromMarkers(md)
-            if let d = Self.ymd.date(from: stem), let s = DayLogger.current?.dayStats(for: d) {
-                if stats["computer"] == nil, s.activeSeconds >= 60 { stats["computer"] = Int((s.activeSeconds / 60).rounded()) }
-                if stats["coding"] == nil, s.codingSeconds >= 60 { stats["coding"] = Int((s.codingSeconds / 60).rounded()) }
-                if stats["meetings"] == nil, s.meetings > 0 { stats["meetings"] = s.meetings }
-                if stats["messages"] == nil, s.messages > 0 { stats["messages"] = s.messages }
-            }
-            // pushDay blocks for up to 20s; keep the listener free meanwhile.
-            DispatchQueue.global().async {
-                guard CloudSync.pushDay(summary: md, day: stem, skip: Set(skip), stats: stats.isEmpty ? nil : stats, allowEmpty: resend) else { return later(["error": "Couldn't reach the dashboard. Try again."]) }
-                if let data = try? JSONSerialization.data(withJSONObject: ["skip": skip, "sentAt": Date().timeIntervalSince1970] as [String: Any]) {
-                    try? data.write(to: sentURL, options: .atomic)
+            // Sent state is per org: the active profile's. orgKey blocks (it may fetch the org), so all of it runs off the listener queue.
+            let active = Profiles.active
+            // Taken now, with the org key below, so a switch while it sends can't send the day to another org.
+            let tok = active.flatMap { CloudSync.token(for: $0.id) }
+            if route == "/dashboard" {
+                guard (q("profile") ?? "") == (active?.id ?? "") else {
+                    return ["error": "You switched profile. Reopen this page to send to \(active?.orgName ?? "your organization")."]
                 }
+                guard tok != nil else { return ["error": "Connect Nikxel to the dashboard first (menu → Connect to Dashboard…)"] }
+            }
+            let md = try? String(contentsOf: file.deletingPathExtension().appendingPathExtension("md"), encoding: .utf8)
+            if route == "/dashboard-state" {
+                DispatchQueue.global().async {
+                    let org = ProjectShare.orgKey(active), legacy = ProjectShare.legacyOrgKey()
+                    let sent = OrgRecord.read(sentURL, org: org, legacyOrg: legacy) ?? [:]
+                    let orgName = Profiles.all().first { $0.id == active?.id }?.orgName
+                    later(["paired": CloudSync.token != nil, "skip": sent["skip"] as? [String] ?? [], "sentAt": sent["sentAt"] as? Double ?? NSNull(),
+                           "defaultSkip": CloudSync.defaultSkip(md.map { CloudSync.dayItems(fromDailySummary: $0).items } ?? [], meetingSources: md.map(CloudSync.meetingSources) ?? []),
+                           "profile": active?.id ?? "", "org": orgName ?? NSNull()])
+                }
+                return nil
+            }
+            guard let md = md else { return ["error": "Couldn't read this day's summary."] }
+            let skip = (q("skip") ?? "").split(separator: ",").map(String.init)
+            let items = CloudSync.dayItems(fromDailySummary: md).items
+            // Measured tiles so the dashboard shows the same numbers as this page: the day's stats,
+            // with any owner <!--stat--> marker overriding them (meetings come from what's ticked).
+            var today: [String: Int] = [:]
+            if let d = Self.ymd.date(from: stem), let s = DayLogger.current?.dayStats(for: d) {
+                if s.activeSeconds >= 60 { today["computer"] = Int((s.activeSeconds / 60).rounded()) }
+                if s.codingSeconds >= 60 { today["coding"] = Int((s.codingSeconds / 60).rounded()) }
+                if s.messages > 0 { today["messages"] = s.messages }
+            }
+            let stats = CloudSync.sentStats(markers: CloudSync.statsFromMarkers(md), items: items, skip: Set(skip), today: today)
+            // orgKey and pushDay block for up to 20s each.
+            DispatchQueue.global().async {
+                let org = ProjectShare.orgKey(active), legacy = ProjectShare.legacyOrgKey()
+                let resend = OrgRecord.read(sentURL, org: org, legacyOrg: legacy) != nil
+                if !resend, items.allSatisfy({ skip.contains($0.id) }) { return later(["error": "Nothing left to send."]) }
+                guard CloudSync.pushDay(token: tok, summary: md, day: stem, skip: Set(skip), stats: stats.isEmpty ? nil : stats, allowEmpty: resend) else { return later(["error": "Couldn't reach the dashboard. Try again."]) }
+                OrgRecord.write(sentURL, org: org, legacyOrg: legacy, record: ["skip": skip, "sentAt": Date().timeIntervalSince1970])
                 later(["ok": true])
             }
             return nil
         case "/erp":
             // Just whether Assign buttons should show. Matching + create happen
             // server-side on /assign, so the page needs no roster.
-            return ["connected": ERP.isConnected]
+            return ["connected": ERP.isConnected, "label": Profiles.all().count > 1 ? "Assign in \(Profiles.active?.name ?? "") ERP" : "Assign in ERP",
+                    "profile": Profiles.active?.id ?? ""]
         case "/assign":
+            // The button names the profile it was drawn for; after a switch it would land in another ERP.
+            guard (q("profile") ?? "") == (Profiles.active?.id ?? "") else {
+                return ["error": "You switched profile. Reopen this page to assign in \(Profiles.active?.name ?? "this profile’s") ERP."]
+            }
             guard ERP.isConnected else { return ["error": "Connect your ERP under Connections in Nikxel first."] }
             guard ERP.hasLiveSession() else {
                 return ["error": "Your ERP session has ended. Reconnect it under Connections in Nikxel, then try again."]
@@ -330,7 +350,7 @@ enum PageShare {
 
     /// Same markup in windows/src/main/system/pageShare.ts.
     private static let widgetTemplate = #"""
-<!--nikxel-share--><!--nxw:2--><div id="nx-share"><button class="nx-btn nx-sharebtn" type="button">Share</button><div class="nx-pop" hidden>
+<!--nikxel-share--><!--nxw:3--><div id="nx-share"><button class="nx-btn nx-sharebtn" type="button">Share</button><div class="nx-pop" hidden>
 <button class="nx-copy" type="button">Copy file</button><div class="nx-or">or send on WhatsApp to</div>
 <input class="nx-q" placeholder="Search a chat or contact"><div class="nx-list"></div><div class="nx-msg"></div></div></div>
 __NIKXEL_CHAT__
@@ -682,26 +702,34 @@ li.task .nx-assign.done{background:#34c759;opacity:1}
   // org dashboard. What was crossed out comes back from <day>.sent.json.
   var bar = document.querySelector(".nx-send");
   if (bar) {
-    var sendBtn = bar.querySelector("button"), sentMsg = bar.querySelector(".nx-sent");
+    var sendBtn = bar.querySelector("button"), sentMsg = bar.querySelector(".nx-sent"), profileId = "";
+    var statsRow = bar.querySelector(".nx-stats"), statsBox = statsRow.querySelector("input");
     var hhmm = function (s) { var d = new Date(s * 1000); return ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2); };
     call("dashboard-state").then(function (r) {
       if (!r || r.error) return;
       bar.hidden = false;
+      profileId = r.profile || "";
+      if (r.org) sendBtn.textContent = "Send to " + r.org;
+      // Other companies' items start unticked the first time this day is opened for this org; after a send, what was saved wins.
+      var skipped = (r.sentAt ? r.skip : r.defaultSkip) || [];
       document.querySelectorAll("[data-id]").forEach(function (el) {
-        if ((r.skip || []).indexOf(el.getAttribute("data-id")) >= 0) el.classList.add("x");
+        if (skipped.indexOf(el.getAttribute("data-id")) < 0) return;
+        el.classList.add("x");
+        if (el === statsRow) statsBox.checked = false;
       });
       if (r.sentAt) sentMsg.textContent = "Sent " + hhmm(r.sentAt);
     });
+    statsBox.onchange = function () { statsRow.classList.toggle("x", !statsBox.checked); };
     document.addEventListener("click", function (e) {
       if (bar.hidden || e.target.closest("a, input, button")) return;
-      var item = e.target.closest("[data-id]"); if (!item) return;
+      var item = e.target.closest("[data-id]"); if (!item || item === statsRow) return;
       e.preventDefault();   // a click on a task's text crosses it out rather than ticking it
       item.classList.toggle("x");
     });
     sendBtn.onclick = function () {
       var skip = [].map.call(document.querySelectorAll("[data-id].x"), function (el) { return el.getAttribute("data-id"); });
       sendBtn.disabled = true; sentMsg.textContent = "Sending…";
-      call("dashboard", { skip: skip.join(",") }).then(function (r) {
+      call("dashboard", { skip: skip.join(","), profile: profileId }).then(function (r) {
         sendBtn.disabled = false;
         sentMsg.textContent = (r && r.error) || "Sent ✓ " + hhmm(Date.now() / 1000);
       });
@@ -728,16 +756,16 @@ li.task .nx-assign.done{background:#34c759;opacity:1}
       var whoEl=li.querySelector(".chip.who"), who="";
       if(whoEl){ var c=whoEl.cloneNode(true), av=c.querySelector(".av"); if(av)av.remove(); who=c.textContent.trim(); }
       var dueEl=li.querySelector(".chip.due"), dueText=dueEl?dueEl.textContent.replace(/^Due\s*/,"").trim():"";
-      var btn=document.createElement("button"); btn.type="button"; btn.className="nx-assign"; btn.textContent="Assign in ERP";
+      var btn=document.createElement("button"); btn.type="button"; btn.className="nx-assign"; var lbl=r.label||"Assign in ERP"; btn.textContent=lbl;
       btn.onclick=function(e){
         e.preventDefault(); e.stopPropagation();
         if(btn.classList.contains("done")){ if(btn._url) window.open(btn._url,"_blank"); return; }
         if(btn.disabled) return;
         btn.textContent="Creating…"; btn.disabled=true;
-        call("assign",{ title:title, who:who, due:parseDue(dueText) }).then(function(r){
+        call("assign",{ title:title, who:who, due:parseDue(dueText), profile:r.profile||"" }).then(function(r){
           btn.disabled=false;
           if(r && r.url){ btn._url=r.url; btn.classList.add("done"); btn.textContent="Open in ERP ✓"; window.open(r.url,"_blank"); }
-          else { btn.textContent="Assign in ERP"; alert((r&&r.error)||"Couldn't create the task in ERP."); }
+          else { btn.textContent=lbl; alert((r&&r.error)||"Couldn't create the task in ERP."); }
         });
       };
       (li.querySelector("label")||li).appendChild(btn);

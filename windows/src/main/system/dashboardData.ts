@@ -190,3 +190,15 @@ export function tasksAndPeople(library: LibraryEntry[], me: string[] = []): { ta
   });
   return { tasks, people: list };
 }
+
+export interface ProfileRow { id: string; name: string; google?: string | null; erp?: string | null; orgName?: string | null }
+
+/// What the page's profile switcher and Connections list draw: the profiles, which is active,
+/// every Google account on this computer (not the half-added `_pending` one) and every ERP.
+export function profiles(active: string | null | undefined, rows: ProfileRow[], accounts: string[], erps: string[]) {
+  return {
+    active: active ?? null,
+    profiles: rows.map(r => ({ id: r.id, name: r.name, google: r.google ?? null, erp: r.erp ?? null, orgName: r.orgName ?? null })),
+    accounts: accounts.filter(a => a !== "_pending"), erps,
+  };
+}

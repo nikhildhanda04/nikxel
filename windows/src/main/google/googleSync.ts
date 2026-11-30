@@ -7,6 +7,7 @@ import { cblog } from "../core/diag";
 import { ui } from "../core/ui";
 import { openFile } from "../core/open";
 import { GoogleAuth } from "./googleAuth";
+import { activeProfile, allProfiles, profileForSource, Profile } from "../system/profiles";
 import { rememberOwnTask } from "./reminderWatcher";
 
 /// Turns a finished meeting note into Google Tasks and follow-up Google
@@ -261,6 +262,37 @@ export abstract class GoogleSync {
     try { writeAtomic(GoogleSync.markerPath(notePath), JSON.stringify(payload)); } catch { /* best effort */ }
   }
 
+  // MARK: - Which account a meeting belongs to
+
+  /// The `account: <email>` line MeetingCoordinator.meetHeader wrote (bare, or after a "[Google Meet]" tag).
+  static meetingAccount(md: string): string | null {
+    return /^(?:\[[^\]]+\]\s*)?account:\s*(\S+@\S+)\s*$/m.exec(md)?.[1] ?? null;
+  }
+
+  /// The profile a note's follow-ups and shares go through: the one owning its account, else the active one.
+  /// The line lives in the transcript's header, so `transcript` (the .transcript.txt beside the note) is the fallback.
+  static profileForNote(md: string, transcript?: string): Profile | undefined {
+    const account = GoogleSync.meetingAccount(md) ?? (transcript ? GoogleSync.transcriptAccount(transcript) : null);
+    return (account ? profileForSource("g:" + account) : undefined) ?? activeProfile();
+  }
+
+  /// The transcript's `account:` line, read only from its header (up to the first blank line), never from what was said.
+  static transcriptAccount(t: string): string | null {
+    return GoogleSync.meetingAccount(t.split("\n\n")[0]);
+  }
+
+  /// The Google account a saved note was recorded under (note, else its transcript), null when unknown.
+  static accountForNoteAt(mdPath: string): string | null {
+    const read = (f: string) => { try { return fs.readFileSync(f, "utf8"); } catch { return null; } };
+    const note = read(mdPath), tr = read(mdPath.replace(/\.md$/i, ".transcript.txt"));
+    return (note ? GoogleSync.meetingAccount(note) : null) ?? (tr ? GoogleSync.transcriptAccount(tr) : null);
+  }
+
+  static profileForNoteAt(mdPath: string): Profile | undefined {
+    const read = (p: string) => { try { return fs.readFileSync(p, "utf8"); } catch { return undefined; } };
+    return GoogleSync.profileForNote(read(mdPath) ?? "", read(mdPath.replace(/\.md$/i, ".transcript.txt")));
+  }
+
   // MARK: - Entry point
 
   /// Reads `notePath`, and if it contains anything actionable, asks the user
@@ -282,16 +314,18 @@ export abstract class GoogleSync {
 
     // Don't nag someone who has never connected Google -- there is nothing
     // they can usefully do with the dialog.
-    if (!GoogleAuth.shared.isAuthorized) return;
+    const profile = GoogleSync.profileForNoteAt(mdPath);
+    const google = profile?.google ? GoogleAuth.account(profile.google) : null;
+    if (!profile || !google?.isAuthorized) return;
 
-    const missing = [TASKS_SCOPE, EVENTS_SCOPE].filter(s => !GoogleAuth.shared.hasScope(s));
+    const missing = [TASKS_SCOPE, EVENTS_SCOPE].filter(s => !google.hasScope(s));
     if (missing.length > 0) {
       ui.ask({
         icon: "🔑", title: "Reconnect Google to send these to Tasks", lines: [
           `This summary has ${plural(tasks.length, "task")}${events.length === 0 ? "" : ` and ${plural(events.length, "follow-up meeting")}`}.`,
           "Google was connected before Nikxel could write to it. One click re-grants.",
         ], buttons: [
-          { title: "Reconnect", action: () => GoogleAuth.shared.reauthenticate() },
+          { title: "Reconnect", action: () => GoogleAuth.connect() },
           { title: "Not now", action: () => {} },
         ],
       });
@@ -312,8 +346,9 @@ export abstract class GoogleSync {
       icon: "✅", title: "Send this meeting's tasks to Google?", lines: cardLines, bulleted: true,
       buttons: [
         {
-          title: events.length === 0 ? `Add ${plural(tasks.length, "task")}` : "Add to Google",
-          action: () => void GoogleSync.push(tasks, events, mdPath),
+          title: allProfiles().length > 1 ? `Add to ${profile.name}`
+            : events.length === 0 ? `Add ${plural(tasks.length, "task")}` : "Add to Google",
+          action: () => void GoogleSync.push(tasks, events, mdPath, google),
         },
         { title: "Not now", action: () => {} },
         { title: "Open note", action: () => void openFile(notePath) },   // the format they chose, not the .md
@@ -323,10 +358,10 @@ export abstract class GoogleSync {
 
   // MARK: - Writing to Google
 
-  private static async push(tasks: ActionItem[], events: FollowUp[], notePath: string): Promise<void> {
+  private static async push(tasks: ActionItem[], events: FollowUp[], notePath: string, google: GoogleAuth): Promise<void> {
     let token: string;
-    try { token = await GoogleAuth.shared.getAccessToken(); } catch {
-      GoogleAuth.shared.showAlert("Couldn't refresh your Google login. Try Connect Google Account from the menu.");
+    try { token = await google.getAccessToken(); } catch {
+      google.showAlert("Couldn't refresh your Google login. Try Connect Google Account from the menu.");
       return;
     }
     const ownName = Settings.userName;
@@ -353,7 +388,7 @@ export abstract class GoogleSync {
     let msg = created > 0 ? `Added ${plural(created, "item")} to Google.` : "Nothing was added.";
     if (meetLinks.length > 0) msg += "\n\nMeet links:\n" + meetLinks.join("\n");
     if (failures.length > 0) msg += "\n\nFailed:\n" + failures.slice(0, 5).join("\n");
-    GoogleAuth.shared.showAlert(msg);
+    google.showAlert(msg);
   }
 
   // MARK: - Tasks out of WhatsApp chats
@@ -403,17 +438,17 @@ export abstract class GoogleSync {
     if (!Settings.waChatTasks) return "chat tasks off";
     const clean = title.trim();
     if (!clean) return "empty title";
-    if (!GoogleAuth.shared.isAuthorized) {
+    if (!GoogleAuth.active?.isAuthorized) {
       cblog(`GoogleSync: chat task '${clean}' not filed — no Google account connected`);
       return "not connected";
     }
-    if (!GoogleAuth.shared.hasScope(TASKS_SCOPE)) {
+    if (!GoogleAuth.active?.hasScope(TASKS_SCOPE)) {
       cblog(`GoogleSync: chat task '${clean}' not filed — reconnect Google to grant Tasks access`);
       GoogleSync.reportBlocked({ kind: "needsReconnect" });
       return "missing scope";
     }
     let token: string;
-    try { token = await GoogleAuth.shared.getAccessToken(); } catch {
+    try { token = await GoogleAuth.activeToken(); } catch {
       cblog(`GoogleSync: chat task '${clean}' not filed — couldn't refresh the Google login`);
       return "no token";
     }
@@ -478,7 +513,7 @@ export abstract class GoogleSync {
   // MARK: - Calls agreed in WhatsApp
 
   static get canScheduleMeets(): boolean {
-    return GoogleAuth.shared.isAuthorized && GoogleAuth.shared.hasScope(EVENTS_SCOPE);
+    return !!GoogleAuth.active?.isAuthorized && !!GoogleAuth.active.hasScope(EVENTS_SCOPE);
   }
 
   /// No Google account: a Jitsi room needs no account or API to create --
@@ -498,7 +533,7 @@ export abstract class GoogleSync {
   static async createChatMeet(contact: string, start: Date): Promise<{ link: string | null; eventId: string | null }> {
     if (!GoogleSync.canScheduleMeets) return { link: GoogleSync.jitsiLink(), eventId: null };
     let token: string;
-    try { token = await GoogleAuth.shared.getAccessToken(); } catch {
+    try { token = await GoogleAuth.activeToken(); } catch {
       return { link: GoogleSync.jitsiLink(), eventId: null };
     }
     const { obj, err } = await GoogleSync.post(`${EVENTS_URL}?conferenceDataVersion=1`, "POST", {
@@ -521,7 +556,7 @@ export abstract class GoogleSync {
   /// Same event, same link, new time. Never rejects.
   static async moveChatMeet(eventId: string, start: Date): Promise<void> {
     let token: string;
-    try { token = await GoogleAuth.shared.getAccessToken(); } catch { return; }
+    try { token = await GoogleAuth.activeToken(); } catch { return; }
     const { err } = await GoogleSync.post(`${EVENTS_URL}/${encodeURIComponent(eventId)}`, "PATCH",
       { start: GoogleSync.eventTime(start), end: GoogleSync.eventTime(new Date(start.getTime() + 30 * 60_000)) },
       token);
@@ -531,7 +566,7 @@ export abstract class GoogleSync {
   /// Never rejects.
   static async deleteChatMeet(eventId: string): Promise<void> {
     let token: string;
-    try { token = await GoogleAuth.shared.getAccessToken(); } catch { return; }
+    try { token = await GoogleAuth.activeToken(); } catch { return; }
     const { err } = await GoogleSync.post(`${EVENTS_URL}/${encodeURIComponent(eventId)}`, "DELETE", null, token);
     if (err) cblog(`GoogleSync: deleting Meet ${eventId} failed — ${err}`);
   }
@@ -558,7 +593,7 @@ export abstract class GoogleSync {
     let obj: any = null;
     try { obj = text ? JSON.parse(text) : null; } catch { obj = null; }
     if (obj !== null && typeof obj !== "object") obj = null;
-    if (res.status === 401) GoogleAuth.shared.invalidateAccessToken();
+    if (res.status === 401) GoogleAuth.active?.invalidateAccessToken();
     if (res.status < 200 || res.status >= 300) {
       const inner = obj?.error?.message;
       return { obj, err: typeof inner === "string" ? inner : `HTTP ${res.status}` };

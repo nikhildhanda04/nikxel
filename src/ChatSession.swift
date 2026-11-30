@@ -17,8 +17,8 @@ final class ChatSession {
     private var feed: (feed: [[String: Any]], offline: Bool) = ([], true)
     private var waSnapshot = ""   // the latest read of WhatsApp (unread, recent chats, open thread)
     private var mailSnapshot = "" // the inbox at open time, when Gmail is connected
-    private var knownMailIds: Set<String> = []  // ids the chat has shown the model; labels only touch these
-    private var lastDraftId: String?            // what "send it" sends
+    private var knownMailIds: [String: String] = [:]  // id -> account, for what the chat has shown the model; labels only touch these
+    private var lastDraft: (id: String, account: String)?  // what "send it" sends
     private var files: [String] = []            // what the user attached in this chat (Attachments ids); in every answer's context
     private let feedReady = DispatchGroup()
     private var recorder: AVAudioRecorder?
@@ -33,8 +33,8 @@ final class ChatSession {
             self.waSnapshot = ChatSession.waContextBlock() ?? ""
             if Gmail.isReady {
                 let (unread, recent) = Gmail.inbox()
-                self.mailSnapshot = MailIntent.contextBlock(unread: unread, recent: recent)
-                self.knownMailIds = Set((unread + recent).map(\.id))
+                self.mailSnapshot = MailIntent.contextBlock(unread: unread, recent: recent, tagAccounts: Gmail.accounts.count > 1)
+                for m in unread + recent { self.knownMailIds[m.id] = m.account }
             }
             self.feedReady.leave()
         }
@@ -59,7 +59,7 @@ final class ChatSession {
             ["name": "Notes", "detail": count("note", "note"), "on": local.contains { $0.kind == "note" }],
             ["name": "Projects", "detail": feed.offline ? "Team dashboard not reachable." : "\(Set(projects.map(\.name)).count) projects on your team dashboard.", "on": !feed.offline && !projects.isEmpty],
             ["name": "WhatsApp", "detail": waSnapshot.isEmpty ? "Not open or not logged in." : "Unread, recent chats and the open thread.", "on": !waSnapshot.isEmpty],
-            ["name": "Gmail", "detail": mailSnapshot.isEmpty ? (GoogleAuth.shared.isAuthorized ? "Reconnect Google to give me your mail." : "Connect Google to search, draft and tidy mail.") : "Your inbox: search, draft, label, send.", "on": !mailSnapshot.isEmpty],
+            ["name": "Gmail", "detail": mailSnapshot.isEmpty ? ((GoogleAuth.active?.isAuthorized ?? false) ? "Reconnect Google to give me your mail." : "Connect Google to search, draft and tidy mail.") : "Your inbox: search, draft, label, send.", "on": !mailSnapshot.isEmpty],
             ["name": "ERP", "detail": ERP.isConnected ? "I read its open tasks live; say “make a task to …” to create one." : "Not connected.", "on": ERP.isConnected],
         ]
     }
@@ -103,17 +103,18 @@ final class ChatSession {
             // then the WhatsApp read, then the written summaries/notes/projects.
             let live = (DayLogger.current?.liveContext(inMeeting: MeetingDetector.shared.isInMeeting)).map { "### right now\n\($0)" } ?? ""
             // Live connection state, so "is my Gmail connected?" isn't answered from old notes.
-            let g = GoogleAuth.shared, yn = { (b: Bool) in b ? "connected" : "not connected" }
+            let g = GoogleAuth.active, yn = { (b: Bool) in b ? "connected" : "not connected" }
             let status = """
                 ### connected right now (live; trust this over anything in older notes)
-                Google: \(yn(g.isAuthorized)); Gmail: \(yn(g.isAuthorized && g.hasScope("https://www.googleapis.com/auth/gmail.modify"))); \
-                Calendar: \(yn(g.isAuthorized && g.hasScope("https://www.googleapis.com/auth/calendar.readonly"))); \
+                Google: \(yn(g?.isAuthorized ?? false)); Gmail: \(yn(g?.isAuthorized == true && g?.hasScope("https://www.googleapis.com/auth/gmail.modify") == true)); \
+                Calendar: \(yn(g?.isAuthorized == true && g?.hasScope("https://www.googleapis.com/auth/calendar.readonly") == true)); \
                 WhatsApp: \(yn(NikxelSettings.whatsappConnected)); WhatsApp auto-reply: \(ChatbotEngine.shared.isEnabled ? "on" : "off"); \
                 Slack: \(yn(Slack.isConnected)); ERP: \(yn(ERP.isConnected)); Organization: \(yn(CloudSync.token != nil))
+                Profiles: \(Profiles.all().map { $0.name + ($0.id == Profiles.active?.id ? " (active)" : "") }.joined(separator: ", "))
                 \(ERP.isConnected ? "With ERP connected, I read its open tasks live (below, when the question is about tasks) and I create a task when asked to make or draft one. Never say I can't reach the ERP." : "")
                 """
             // ERP tasks as they are now, when the question (or automation) is about them.
-            let erp = ERP.asksAboutTasks(text) ? ERP.openTasksBlock() : ""
+            let erp = ERP.asksAboutTasks(text) ? ERP.openTasksBlockAll() : ""
             // What they attached comes first after who they are: it's what the question is usually about.
             let fileBlocks = attached.compactMap { Attachments.block($0) }.joined(separator: "\n\n")
             var context = [NikxelSettings.userContextBlock, fileBlocks, attach, live, status, erp, named, self.waSnapshot, self.mailSnapshot,
@@ -135,10 +136,16 @@ final class ChatSession {
                 return finish(ChatSession.makeERPTask(request: text, context: context, today: today, agent: agent), answered: true)
             }
             do {
-                let a = try agent.runPrompt(ChatContext.prompt(context: context, history: history, question: text, today: today),
-                                            // An automation writes more (an SOP, a follow-up email) and nobody's waiting on it.
-                                            kind: "chat", claudeModel: automation ? "sonnet" : "haiku", timeout: automation ? 180 : 30)
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                // The chat looks Nikxel and the user's files up itself (Claude Code); other AI tools get the description inlined.
+                let lookup = !automation && NikxelSettings.connectedAgent == .claude
+                let ask = { (look: Bool) in
+                    try agent.runPrompt(ChatContext.prompt(context: context, history: history, question: text, today: today,
+                                                           selfInline: look || automation ? "" : SelfKnowledge.inlineFallback()),
+                                        // An automation writes more (an SOP, a follow-up email) and nobody's waiting on it.
+                                        kind: "chat", claudeModel: automation ? "sonnet" : "haiku", timeout: automation ? 180 : 60, lookup: look)
+                }
+                // A Claude Code too old for the lookup flags fails the run; answer the old way instead.
+                let a = try (lookup ? ((try? ask(true)) ?? ask(false)) : ask(false)).trimmingCharacters(in: .whitespacesAndNewlines)
                 cblog("ChatSession: \(context.count) chars of context, answered")
                 finish(a, answered: true)
             } catch MOMGenerator.MOMError.agentNotFound {
@@ -198,7 +205,8 @@ final class ChatSession {
         let r = ERP.createTask(draft: draft)
         guard let url = r.url else { return r.error ?? "ERP didn't create the task." }
         if let u = URL(string: url) { DispatchQueue.main.async { NSWorkspace.shared.open(u) } }
-        var line = "Created “\(draft.title)” in ERP"
+        // Names where it went: the profile (when there are several) and the ERP's host.
+        var line = "Created “\(draft.title)” in \(Profiles.all().count > 1 ? (Profiles.active?.name ?? "") + " " : "")ERP (\(ERP.host))"
         if let a = draft.assignee { line += " · for \(a)" }
         if let r = draft.reviewer { line += " · reviewer \(r)" }
         if let p = draft.project { line += " · \(p)" }
@@ -212,12 +220,12 @@ final class ChatSession {
     /// for the draft this chat made. Everything else mail-like goes through the router.
     private func handleMail(text: String, context: String, history: [(q: String, a: String)], today: Date) -> MailOutcome {
         if MailIntent.isSendCommand(text) {
-            guard let d = lastDraftId else { return .reply("There's no draft from this chat to send.") }
-            guard Gmail.sendDraft(d) else { return .reply("Gmail didn't send it. The draft is still in your Drafts.") }
-            lastDraftId = nil
+            guard let d = lastDraft else { return .reply("There's no draft from this chat to send.") }
+            guard Gmail.sendDraft(d.id, account: d.account) else { return .reply("Gmail didn't send it. The draft is still in your Drafts.") }
+            lastDraft = nil
             return .reply("Sent.")
         }
-        guard MailIntent.looksLikeMail(text), GoogleAuth.shared.isAuthorized else { return .none }
+        guard MailIntent.looksLikeMail(text), GoogleAuth.all.contains(where: \.isAuthorized) else { return .none }
         guard Gmail.isReady else { return .reply("Reconnect Google from the Nikxel menu to give me your mail.") }
         let routed: String
         do {
@@ -229,26 +237,30 @@ final class ChatSession {
             return .none
         case .search(let q):
             let found = Gmail.search(q)
-            knownMailIds.formUnion(found.map(\.id))
-            return .context(MailIntent.searchBlock(query: q, found))
+            for m in found { knownMailIds[m.id] = m.account }
+            return .context(MailIntent.searchBlock(query: q, found, tagAccounts: Gmail.accounts.count > 1))
         case .draft(let d):
-            let original = d.replyTo.flatMap { knownMailIds.contains($0) ? Gmail.message($0) : nil }
+            let original = d.replyTo.flatMap { id in knownMailIds[id].flatMap { Gmail.message(id, account: $0) } }
             var draft = d
             if let o = original {
                 if draft.to.isEmpty { draft.to = o.from }
                 if draft.subject.isEmpty { draft.subject = o.subject.lowercased().hasPrefix("re:") ? o.subject : "Re: \(o.subject)" }
             }
             guard !draft.to.isEmpty else { return .reply("Who should it go to? Give me a name from your mail or an address.") }
-            guard let made = Gmail.createDraft(draft, replyTo: original) else { return .reply("Gmail didn't save the draft.") }
-            lastDraftId = made.draftId
-            if let u = URL(string: "https://mail.google.com/mail/u/0/#drafts?compose=\(made.messageId)") {
+            guard let account = MailIntent.draftAccount(replyFrom: original?.account, active: GoogleAuth.active?.email) else {
+                return .reply("\(Profiles.active?.name ?? "This profile") has no Google account yet. Connect one under Connections to draft new mail from it.")
+            }
+            guard let made = Gmail.createDraft(draft, replyTo: original, account: account) else { return .reply("Gmail didn't save the draft.") }
+            lastDraft = (made.draftId, account)
+            if let u = MailIntent.draftLink(account: account, messageId: made.messageId) {
                 DispatchQueue.main.async { NSWorkspace.shared.open(u) }
             }
-            return .reply("Draft to \(draft.to) — “\(draft.subject)”. Opened in Gmail; say “send it” to send.")
+            return .reply("Draft from \(account) to \(draft.to) — “\(draft.subject)”. Opened in Gmail; say “send it” to send.")
         case .label(let ids, let op):
-            let known = ids.filter(knownMailIds.contains)
+            let known = ids.filter { knownMailIds[$0] != nil }
             guard !known.isEmpty else { return .reply("I couldn't tell which emails you meant.") }
-            guard Gmail.modify(known, op) else { return .reply("Gmail didn't make that change.") }
+            let byAccount = Dictionary(grouping: known) { knownMailIds[$0]! }
+            guard byAccount.allSatisfy({ Gmail.modify($0.value, op, account: $0.key) }) else { return .reply("Gmail didn't make that change.") }
             let verb = switch op { case .archive: "Archived"; case .read: "Marked read:"; case .unread: "Marked unread:"; case .star: "Starred" }
             return .reply("\(verb) \(known.count) email\(known.count == 1 ? "" : "s").")
         }

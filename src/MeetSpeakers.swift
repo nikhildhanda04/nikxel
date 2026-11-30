@@ -143,12 +143,51 @@ final class MeetSpeakers {
 
     // MARK: - Emails
 
-    /// Name → email from the calendar event whose Meet link has `code`.
-    /// Blocks up to ~10s; call off main. Empty without a Google connection.
-    static func emails(code: String, around date: Date) -> [String: String] {
+    /// Name → email from the calendar event whose Meet link has `code`, and the account
+    /// that had it: every connected account is tried, the first hit wins.
+    /// Blocks up to ~10s per account; call off main. Empty without a Google connection.
+    static func emails(code: String, around date: Date) -> (account: String?, emails: [String: String]) {
+        for g in GoogleAuth.all.filter(\.isAuthorized).sorted(by: { $0.email < $1.email }) {
+            guard let attendees = attendees(code: code, around: date, account: g) else { continue }
+            var out: [String: String] = [:]
+            for a in attendees {
+                guard let email = a["email"] as? String else { continue }
+                out[(a["displayName"] as? String) ?? email] = email
+            }
+            return (g.email, out)
+        }
+        return (nil, [:])
+    }
+
+    /// The attendees of the event with Meet `code` in `account`'s calendar; nil when it has no such event.
+    private static func attendees(code: String, around date: Date, account: GoogleAuth) -> [[String: Any]]? {
+        let event = events(around: date, account: account).first { ($0["hangoutLink"] as? String)?.hasSuffix(code) == true }
+        return event.map { $0["attendees"] as? [[String: Any]] ?? [] }
+    }
+
+    /// The account whose calendar has an event running at `date`, for calls with no Meet code (Zoom, Teams).
+    /// Authorized accounts only, sorted, first hit wins; nil when none. Blocks up to ~10s per account.
+    static func account(at date: Date) -> String? {
+        for g in GoogleAuth.all.filter(\.isAuthorized).sorted(by: { $0.email < $1.email })
+        where events(around: date, account: g).contains(where: { overlaps($0, date) }) { return g.email }
+        return nil
+    }
+
+    /// True when `date` falls inside the event (ten minutes of slack before it starts: people join early).
+    static func overlaps(_ event: [String: Any], _ date: Date) -> Bool {
+        func t(_ k: String) -> Date? {
+            guard let o = event[k] as? [String: Any], let s = o["dateTime"] as? String else { return nil }
+            return ISO8601DateFormatter().date(from: s)
+        }
+        guard let s = t("start"), let e = t("end") else { return false }
+        return date >= s.addingTimeInterval(-600) && date <= e
+    }
+
+    /// `account`'s primary-calendar events within 12h of `date` (recurring ones expanded). [] when it can't be read.
+    private static func events(around date: Date, account: GoogleAuth) -> [[String: Any]] {
         let done = DispatchSemaphore(value: 0)
-        var attendees: [[String: Any]] = []
-        GoogleAuth.shared.withAccessToken { token in
+        var items: [[String: Any]] = []
+        account.withAccessToken { token in
             guard let token = token else { done.signal(); return }
             let iso = ISO8601DateFormatter()
             var c = URLComponents(string: "https://www.googleapis.com/calendar/v3/calendars/primary/events")!
@@ -161,19 +200,12 @@ final class MeetSpeakers {
             var req = URLRequest(url: c.url!)
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             URLSession.shared.dataTask(with: req) { data, _, _ in
-                let items = (data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any])?["items"] as? [[String: Any]] ?? []
-                let event = items.first { ($0["hangoutLink"] as? String)?.hasSuffix(code) == true }
-                attendees = event?["attendees"] as? [[String: Any]] ?? []
+                items = (data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any])?["items"] as? [[String: Any]] ?? []
                 done.signal()
             }.resume()
         }
         _ = done.wait(timeout: .now() + 10)
-        var out: [String: String] = [:]
-        for a in attendees {
-            guard let email = a["email"] as? String else { continue }
-            out[(a["displayName"] as? String) ?? email] = email
-        }
-        return out
+        return items
     }
 
     /// The email for a name Meet showed: the invite's display name, or an

@@ -485,8 +485,8 @@ main.orgwide .inner{max-width:1120px}
 /* Organizations, Slack-style: a square initial per org, a dropdown of them, and + to add one. */
 .nav .av{flex:none;width:24px;height:24px;border-radius:7px;display:grid;place-items:center;background:var(--color-ink-2);color:var(--color-paper);font:700 12px/1 var(--font-body)}
 .nav .chev{margin-left:auto;display:flex;transition:transform .3s var(--ease)}.nav [aria-expanded="true"] .chev{transform:rotate(180deg)}
-.nav .orgpick{padding:8px 12px 8px 18px}.nav .orgpick .lbl{min-width:0}.nav .orgpick small{display:block;margin-top:2px;color:var(--color-faint);font-size:12px;font-weight:500}
-.nav .orgpick .on{margin-left:auto;flex:none;width:8px;height:8px;border-radius:50%;background:var(--color-accent)}
+.nav .orgpick{padding:8px 12px 8px 18px}.nav .orgpick .lbl{min-width:0;overflow:hidden}.nav .orgpick small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px;color:var(--color-faint);font-size:12px;font-weight:500}
+.nav .orgpick .on{margin-left:auto;margin-right:2px;flex:none;width:8px;height:8px;border-radius:50%;background:var(--color-accent)}
 .nav .ws{display:flex;gap:6px;align-items:center}.nav .ws .ws-cur{flex:1;min-width:0;font-weight:600;color:var(--color-ink)}
 .nav .ws .ws-cur{gap:10px;padding-right:8px}.nav .ws .ws-cur .lbl{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.nav .ws .ws-add{flex:none;width:40px;justify-content:center;padding:10px 0;border:1px solid var(--color-line-2)}
 .nav .orgmenu{margin:2px 0 6px;padding:4px;border-radius:14px;background:var(--color-card);box-shadow:inset 0 0 0 1px var(--color-line)}
@@ -1037,6 +1037,7 @@ var VIEWS = {
         conn(mac('Apple Reminders', 'Google Tasks reminders'), mac('New reminders bubble up when you open your Mac.', 'New Google Tasks bubble up on your PC.'), st.reminders, 'connectReminders') +
         conn('Team dashboard', 'Send your day and your meeting minutes to your team.', st.dashboard, 'connectDashboard')) +
       group('ERP', erpRows(s.erp || {})) +
+      profileGroups(s.profiles) +
       group('WhatsApp', row('WhatsApp', 'Replies, call links and tasks from chats.', chip(st.whatsapp) + go('Settings', 'whatsapp')));
   },
 
@@ -1053,6 +1054,102 @@ var VIEWS = {
         row('Show me around', 'Arrows at the avatar, the ' + mac('menu bar icon', 'tray icon') + ' and this window again.', link('Show me around again', 'replayTour'))) +
       group('Nikxel', row('Quit Nikxel', 'Stops recording, replies and reminders until you open it again.', btn('Quit', 'quit')));
   }
+};
+
+// --- profiles ----------------------------------------------------------------------
+// A profile groups one Google account, one ERP and one organization; switching changes all three at once.
+var profMenu = false, P = { id: null, busy: false, note: '' };
+function profile(id) { return ((S && S.profiles && S.profiles.profiles) || []).filter(function (x) { return x.id === id; })[0]; }
+function profUse(kind, value) {
+  return ((S.profiles && S.profiles.profiles) || []).filter(function (x) { return x[kind] === value; }).map(function (x) { return esc(x.name); }).join(', ');
+}
+function profSub(p) { return esc([p.google, p.erp, p.orgName].filter(Boolean).join(' · ') || 'Nothing connected yet'); }
+function profileMenuHTML(pr) {
+  var orgs = orgList().filter(function (o) { return !o.active; });
+  return '<div class="orgmenu">' + pr.profiles.map(function (p) {
+      return '<button type="button" class="orgpick" data-profpick="' + esc(p.id) + '" title="' + esc(p.name) + '"' + (p.id === pr.active ? ' aria-current="true"' : '') + '>' + avatar(p) +
+        '<span class="lbl">' + esc(p.name) + '<small>' + profSub(p) + '</small></span>' + (p.id === pr.active ? '<span class="on" aria-label="Active profile"></span>' : '') + '</button>';
+    }).join('') +
+    '<button type="button" class="orgpick" data-prof="new" title="Add a profile">' + icon('plus') + '<span class="lbl">Add profile…</span></button>' +
+    orgs.map(function (o) {
+      return '<button type="button" class="orgpick" data-orgpick="' + esc(o.id) + '" title="' + esc(o.name) + '">' + avatar(o) + '<span class="lbl">' + esc(o.name) + '<small>' + esc(o.role_name) + '</small></span></button>';
+    }).join('') + '</div>';
+}
+function profileSwitcher() {
+  var pr = S && S.profiles, cur = pr && profile(pr.active);
+  if (!cur) return '';
+  return '<div class="label">Profile</div><div class="ws"><button type="button" class="ws-cur" data-profmenu aria-expanded="' + profMenu + '" title="Switch profile">' + avatar(cur) + '<span class="lbl">' + esc(cur.name) + '</span><span class="chev">' + icon('chev') + '</span></button></div>' +
+    (profMenu ? profileMenuHTML(pr) : '');
+}
+// The active profile changed (here or from the menu bar): the Organization side is read again for the new one.
+function profileChanged() {
+  profMenu = false; erpDraft = null; erpChange = false;
+  O.loaded = false; O.loading = false; O.org = null; O.me = null; O.orgs = null; O.orgsAsked = false; O.open = null; O.sel = null; O.invite = null; O.erp = null; O.note = '';
+  navMode = null; markNav();
+  if (inOrg()) show(current, false);
+}
+function profileGroups(pr) {
+  if (!pr) return '';
+  var many = pr.profiles.length > 1;
+  return group('Profiles', pr.profiles.map(function (p) {
+      var on = p.id === pr.active;
+      return row(esc(p.name), profSub(p), (on ? chip(true, 'Active') : '<button type="button" class="btn" data-profpick="' + esc(p.id) + '">Switch</button>') +
+        (many ? '<button type="button" class="link" data-prof="remove" data-id="' + esc(p.id) + '">Remove</button>' : ''));
+    }).join('') + row('Add a profile', 'Another Google account, ERP and organization, kept apart from these.', '<button type="button" class="btn" data-prof="new">Add profile…</button>')) +
+    group('Google accounts', (pr.accounts.length ? pr.accounts.map(function (a) {
+      return row(esc(a), profUse('google', a) ? 'Used by ' + profUse('google', a) + '.' : 'Not used by any profile.', chip(true) + '<button type="button" class="link" data-prof="gdel" data-email="' + esc(a) + '">Disconnect</button>');
+    }).join('') : row('No Google account yet', 'Calendar heads-ups, meeting tasks and Gmail come from one.', chip(false))) +
+      row('Another Google account', 'Sign in with a different one; a profile can then use it.', '<button type="button" class="btn" data-prof="gadd">Add account…</button>')) +
+    (pr.erps.length ? group('ERP logins', pr.erps.map(function (h) {
+      return row(esc(h), profUse('erp', h) ? 'Used by ' + profUse('erp', h) + '.' : 'Not used by any profile.', chip(true) + '<button type="button" class="link" data-prof="edel" data-host="' + esc(h) + '">Disconnect</button>');
+    }).join('')) : '');
+}
+function profClick(t) {
+  var op = t.dataset.prof;
+  if (op === 'new') { P = { id: null, busy: false, note: '' }; profMenu = false; navMode = null; return goTo('profile-new'); }
+  if (op === 'done') { P = { id: null, busy: false, note: '' }; return goTo('home'); }
+  if (op === 'remove') {
+    var p = profile(t.dataset.id);
+    if (!p || !confirm('Remove ' + p.name + '? Its Google account, ERP login and organization sign-in are forgotten here unless another profile uses them.')) return;
+    return post({ type: 'profile', op: 'remove', id: t.dataset.id });
+  }
+  if (op === 'link') return post({ type: 'profile', op: 'link', id: P.id, email: t.dataset.email });
+  if (op === 'gdel') {
+    if (!confirm('Disconnect ' + t.dataset.email + '? Nikxel stops reading its calendar and mail. Profiles that used it have no Google account until you connect one.')) return;
+    return post({ type: 'profile', op: 'googleRemove', email: t.dataset.email });
+  }
+  if (op === 'edel') {
+    if (!confirm('Disconnect ' + t.dataset.host + '? You’ll sign in again to use it.')) return;
+    return post({ type: 'profile', op: 'erpRemove', host: t.dataset.host });
+  }
+  if (op === 'gadd') {
+    P.busy = true; P.note = 'Pick the account in the browser window that opened.'; show(current, false);
+    return chatAsk('profile', '', { op: 'googleAdd', pid: P.id }).then(function (r) {
+      P.busy = false; P.note = r && r.email ? '' : 'Google sign-in didn’t finish. Try again.'; show(current, false);
+    });
+  }
+}
+function profSubmit(form) {
+  if (form.id !== 'profnew') return false;
+  var v = form.querySelector('input').value.trim();
+  if (!v || P.busy) return true;
+  P.busy = true; show(current, false);
+  chatAsk('profile', '', { op: 'add', name: v }).then(function (r) { P.busy = false; P.id = r && r.id; show(current, false); });
+  return true;
+}
+VIEWS['profile-new'] = function (s) {
+  var pr = s.profiles || { profiles: [], accounts: [], erps: [] }, cur = P.id && profile(P.id);
+  var head = '<div data-in><h1 class="display">Add a profile</h1><p class="lead">A profile is one Google account, one ERP and one organization, switched together. Everything else, like your meetings and days, stays the same.</p></div>';
+  if (!cur) return head + group('Name it', row('Profile name', 'Like Work or Side project.',
+    '<form class="newproj" id="profnew"><input placeholder="Profile name" maxlength="40" autocomplete="off" aria-label="Profile name" autofocus><button class="btn primary"' + (P.busy ? ' disabled' : '') + '>Create</button></form>'));
+  return head +
+    group('Google account', pr.accounts.map(function (a) {
+      return row(esc(a), 'Calendar, Gmail and meeting tasks for ' + esc(cur.name) + '.', cur.google === a ? chip(true, 'Using this') : '<button type="button" class="btn" data-prof="link" data-email="' + esc(a) + '">Use this</button>');
+    }).join('') + row('Another account', P.note ? esc(P.note) : 'Sign in with a different Google account.', '<button type="button" class="btn"' + (P.busy ? ' disabled' : '') + ' data-prof="gadd">' + (P.busy ? 'Finish in your browser…' : 'Add another account') + '</button>')) +
+    group('ERP (optional)', erpRows(s.erp || {})) +
+    group('Organization (optional)', row(cur.orgName ? esc(cur.orgName) : 'Start or join one', 'Signs in with ' + esc(cur.google || 'this profile’s Google account') + '. You can also do this later from Organization.',
+      cur.orgName ? chip(true) : '<button type="button" class="btn" data-section="org-home">Set up…</button>')) +
+    '<div data-in style="margin-top:18px"><button type="button" class="btn primary" data-prof="done">Done</button></div>';
 };
 
 // --- first-run tour -------------------------------------------------------------------
@@ -1623,7 +1720,7 @@ function orgClick(t) {
     if (!confirm('Leave ' + O.org.name + (all ? ' and delete everything you shared to it?' : '? What you shared stays for the team.'))) return;
     return orgCall('POST', '/api/org/leave', { delete_shared: all }).then(function (r) {
       if (!ok(r)) { O.note = orgErr(r); return orgRedraw(); }
-      if (r.data && r.data.moved) return orgSwitched({}); // still in another org: this computer moved there
+      if (r.data && r.data.moved) { post({ type: 'orgMoved' }); return orgSwitched({}); } // still in another org: this computer moved there
       O.loaded = false; post({ type: 'orgDisconnect' });
     });
   }
@@ -1708,19 +1805,15 @@ var navMode = null, orgMenu = null; // orgMenu: the org dropdown is open (null: 
 function drawNav() {
   var org = inOrg(), orgs = orgList();
   var open = orgMenu == null ? !org : orgMenu;
-  var key = [org, open, JSON.stringify(orgs)].join('|');
+  var key = [org, open, JSON.stringify(orgs), profMenu, JSON.stringify(S && S.profiles)].join('|');
   if (navMode === key) return;
   navMode = key;
   document.body.classList.toggle('org', org);
-  var here = orgs.filter(function (o) { return o.active; })[0];
   nav.innerHTML = org
     ? '<button type="button" class="back" data-section="home" title="Back to my Nikxel">' + icon('back') + '<span class="lbl">Back to my Nikxel</span></button>' +
-      (here ? '<div class="ws"><button type="button" class="ws-cur" data-orgmenu aria-expanded="' + open + '" title="Switch organization">' + avatar(here) + '<span class="lbl">' + esc(here.name) + '</span>' + '<span class="chev">' + icon('chev') + '</span>' + '</button>' +
-          '<button type="button" class="ws-add" data-section="org-new" title="Add an organization" aria-label="Add an organization">' + icon('plus') + '</button></div>' +
-          (open ? orgMenuHTML(orgs) : '')
-        : '<div class="label">Organization</div>') +
+      (profileSwitcher() || '<div class="label">Organization</div>') +
       ORG_SECTIONS.map(function (x) { return '<button type="button" data-section="' + x[0] + '" title="' + x[1] + '">' + icon(x[2]) + '<span class="lbl">' + x[1] + '</span></button>'; }).join('')
-    : SECTIONS.map(function (x) {
+    : profileSwitcher() + SECTIONS.map(function (x) {
         return x ? '<button type="button" data-section="' + x[0] + '" title="' + x[1] + '">' + icon(x[0]) + '<span class="lbl">' + x[1] + '</span></button>' : '<div class="label">Settings</div>';
       }).join('') + '<div class="label">Shared</div>' + (orgs.length // data-section is for the tour's pointer; data-orgmenu wins on click
         ? '<button type="button" class="org-entry" data-orgmenu data-section="org-home" aria-expanded="' + open + '" title="Organizations">' + icon('org') + '<span class="lbl">Organizations</span>' + '<span class="chev">' + icon('chev') + '</span>' + '</button>' + (open ? orgMenuHTML(orgs) : '')
@@ -2060,27 +2153,124 @@ document.addEventListener('input', function (e) {
   else if (e.target.id === 'tplraw') T.draft = e.target.value;
 });
 
+// --- the window describing itself (nx.selfMap) -------------------------------------
+// Every screen as Markdown, for the chat's self folder (SelfKnowledge). Drawn by the same VIEWS
+// as the window, from the live state with a little filled in, so rows that only show in some
+// situations (a second profile, a connected ERP, an organization) are described too.
+var SELF_ORG = { loaded: true, loading: false, error: '', org: { id: 'self-o', name: 'Example organization' },
+  me: { user_id: 'self-me', name: 'You', email: 'you@example.com', role: 'owner', perms: [] },
+  members: [{ user_id: 'self-me', name: 'You', role: 'owner' }, { user_id: 'self-t', name: 'Example teammate', role: 'member' }],
+  projects: [{ id: 'self-p', name: 'Example project', description: '', members: [{ user_id: 'self-me', name: 'You' }], last_activity: null }],
+  shared: { meetings: [], days: [] }, roles: [{ key: 'owner', name: 'Owner', perms: [], fixed: true, people: 1 }, { key: 'member', name: 'Member', perms: [], people: 1 }],
+  orgs: [{ id: 'self-o', name: 'Example organization', role_name: 'Owner', active: true }], sel: null, open: null, invite: null, note: '', newProj: '', erp: null };
+// Tours wait until the window is on screen: describeSelf loads this page hidden at launch.
+function whenShown(f) {
+  if (!document.hidden) return f();
+  document.addEventListener('visibilitychange', function once() { if (document.hidden) return; document.removeEventListener('visibilitychange', once); f(); });
+}
+function selfState(s) {
+  var x = JSON.parse(JSON.stringify(s || {}));
+  x.active = null; x.editor = null; x.templateEditor = null; x.tour = false;
+  // The screens, not the user's data: their meetings, tasks, people and replies stay out of the map.
+  x.library = []; x.tabs = []; x.tasks = []; x.people = []; x.automations = []; x.automationRuns = {}; x.nikxelSuggested = [];
+  x.botReplies = []; x.neverReply = []; x.usageDays = []; x.today = {}; x.name = ''; x.waOwnName = ''; x.userContext = '';
+  x.status = Object.assign({}, x.status, { google: true, dashboard: true, whatsapp: true });
+  x.erp = Object.assign({}, x.erp, { connected: true, waiting: false, problem: '', url: (x.erp && x.erp.url) || 'https://example-erp.example.com' });
+  var pr = x.profiles = x.profiles || {};
+  pr.profiles = (pr.profiles || []).concat([{ id: 'self-a', name: 'Example profile' }, { id: 'self-b', name: 'Example profile 2' }]).slice(0, Math.max(2, (pr.profiles || []).length));
+  if (!pr.active) pr.active = pr.profiles[0].id;
+  if (!(pr.accounts || []).length) pr.accounts = ['example@example.com'];
+  if (!(pr.erps || []).length) pr.erps = ['example-erp.example.com'];
+  return x;
+}
+// Text with a space between pieces, so "WhatsApp" + "Connected" doesn't read "WhatsAppConnected"; avatars' letters skipped.
+function selfText(el) {
+  var parts = [], w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  while (w.nextNode()) if (!(w.currentNode.parentElement && w.currentNode.parentElement.closest('.av, .avatar, [aria-hidden="true"]'))) parts.push(w.currentNode.nodeValue);
+  return parts.join(' ').replace(/\s+/g, ' ').trim();
+}
+// What a row's controls offer, in words: button labels, the choices, "on/off switch", "text box".
+function selfControls(root) {
+  var out = [];
+  root.querySelectorAll('button, a, select, input, textarea').forEach(function (c) {
+    if (c.classList.contains('switch')) out.push('on/off switch');
+    else if (c.tagName === 'SELECT') out.push([].slice.call(c.options, 0, 8).map(function (o) { return selfText(o); }).filter(function (t) { return t && t !== 'undefined'; }).join(' / '));
+    else if (c.tagName === 'INPUT' || c.tagName === 'TEXTAREA') { if (c.type !== 'checkbox' && c.type !== 'hidden') out.push('text box' + (c.placeholder ? ' “' + c.placeholder + '”' : '')); }
+    else { var t = selfText(c) || c.getAttribute('aria-label') || c.title; if (t && t.length < 60) out.push(t); }
+  });
+  return out.filter(function (v, i) { return v && out.indexOf(v) === i; });
+}
+function selfWalk(root) {
+  var lines = [];
+  root.querySelectorAll('h2, h3, p.lead, .row, p.empty, ul.rules li').forEach(function (el) {
+    var r = el.parentElement && el.parentElement.closest('.row');
+    if (r) return;   // inside a row: described with it
+    if (el.tagName === 'H2') return lines.push('', '### ' + selfText(el));
+    if (el.tagName === 'H3') return lines.push('#### ' + selfText(el));
+    if (!el.classList.contains('row')) return selfText(el) && lines.push(selfText(el));
+    var b = el.querySelector('b'), sm = el.querySelector('small'), ctl = el.querySelector('.ctl');
+    var t = b ? selfText(b) : '', h = sm ? selfText(sm) : '', c = ctl ? selfControls(ctl) : [];
+    if (!t && !c.length) return;
+    lines.push('- **' + (t || 'Untitled') + '**' + (h ? ' — ' + h : '') + (c.length ? ' (' + c.join(' / ') + ')' : ''));
+  });
+  // Buttons that aren't on a settings row: tabs, filters, Add, New…
+  var loose = selfControls(root).filter(function (l) { return lines.join('\n').indexOf(l) < 0; });
+  if (loose.length) lines.push('', 'Also on this screen: ' + loose.join(' · '));
+  return lines;
+}
+function selfMap() {
+  var keep = { S: S, O: O, P: P, current: current, profMenu: profMenu }, x = selfState(S), errs = [];
+  var out = ['# The Nikxel window', '', 'Open it from the menu bar (Mac) or tray (Windows) icon → Open Nikxel…. A sidebar on the left lists the screens below. Settings read as **name** — what it does (its controls).',
+    '', 'Anything named “Example …” or “example.com” is a stand-in so every row shows here; it is not the user’s. This map shows what the screens offer, not the user’s current profiles, accounts or organization: rows like Remove appear only when they apply (Remove needs two or more profiles).'];
+  function one(key, title) {
+    var html = '';
+    try { S = x; current = key; html = VIEWS[key](x) || ''; } catch (e) { errs.push(key + ': ' + e.message); }
+    out.push('', '## ' + title);
+    if (!html) return out.push('(Open this screen in the Nikxel window to see it.)');
+    var d = document.createElement('div'); d.innerHTML = html;
+    out = out.concat(selfWalk(d));
+  }
+  try {
+    O = Object.assign({}, O, SELF_ORG);
+    S = x;
+    var side = document.createElement('div');
+    try { side.innerHTML = profileSwitcher() + profileMenuHTML(x.profiles); } catch (e) { errs.push('sidebar: ' + e.message); }
+    out.push('', '## Sidebar', '- **Profile** (top of the sidebar) — the active profile; click it to switch profiles or add one (' + selfControls(side).join(' / ') + ')',
+      '- **Organization** — opens your team space (the screens under “Organization” below); “Back to my Nikxel” returns.',
+      '- **Update** — appears at the bottom when a new version is out; press it to install.');
+    SECTIONS.forEach(function (s) { if (s) one(s[0], s[1]); });
+    one('profile-new', 'Add a profile (from Profile → Add profile…)');
+    out.push('', '# Organization', '', 'Your team space, opened from Organization in the sidebar. What you send here leaves your computer.');
+    ORG_SECTIONS.forEach(function (s) { one(s[0], s[1]); });
+    one('org-new', 'Add an organization (from Organizations → Add…)');
+  } finally { S = keep.S; O = keep.O; P = keep.P; current = keep.current; profMenu = keep.profMenu; }
+  window.nxSelfMapErrors = errs;
+  return out.join('\n').replace(/\n{3,}/g, '\n\n') + '\n';
+}
+
 window.nx = {
+  selfMap: selfMap,
   state: function (s) {
     var was = S;
     S = s;
     drawFoot(s);
+    if (was && was.profiles && s.profiles && was.profiles.active !== s.profiles.active) profileChanged();
     if (!was) {
       document.body.classList.toggle('folded', !!s.sideCollapsed);
-      if (s.tour) setTimeout(function () { if (!S.active && !S.editor && !T) startTour(); }, reduce ? 200 : 1400);
-      maybeFeatureTour();
+      if (s.tour) whenShown(function () { setTimeout(function () { if (!S.active && !S.editor && !T) startTour(); }, reduce ? 200 : 1400); });
+      whenShown(maybeFeatureTour);
       show(s.section || 'home', !reduce);
       return syncDialogs();
     }
-    if (s.tour && !was.tour) startTour();   // replayed from Advanced
-    if (!s.tour && was.tour) maybeFeatureTour();
+    if (s.tour && !was.tour) whenShown(startTour);   // replayed from Advanced
+    if (!s.tour && was.tour) whenShown(maybeFeatureTour);
     document.body.classList.toggle('folded', !!s.sideCollapsed);
     syncDialogs();
     if (was.active !== s.active) return show(current, !s.active);
     patch();
   },
   frames: function (r) { rows = r || []; paintSprites(); },
-  go: function (section) { if (S) goTo(section); },
+  go: function (section) { if (S) { if (section === 'profile-new') P = { id: null, busy: false, note: '' }; goTo(section); } },
   tourResume: function (skip) { if (!tourEls) return; if (skip || tourAt >= tourSteps.length - 1) return endTour(); tourAt++; showTourStep(); },
   found: function (q, list) {
     found = { q: q, list: list };
@@ -2125,7 +2315,10 @@ document.addEventListener('click', function (e) {
     var menu = nav.querySelector('.orgmenu'); if (menu) menu.scrollIntoView({ block: 'nearest', behavior: reduce ? 'auto' : 'smooth' }); // it opens at the bottom of a short window
     return;
   }
-  if (t.dataset.orgpick) { orgPick(t.dataset.orgpick); return; }
+  if (t.dataset.prof) { profClick(t); return; }
+  if (t.hasAttribute('data-profmenu')) { profMenu = !profMenu; markNav(); return; }
+  if (t.dataset.profpick) { profMenu = false; markNav(); if (t.dataset.profpick !== (S.profiles || {}).active) post({ type: 'profile', op: 'switch', id: t.dataset.profpick }); return; }
+  if (t.dataset.orgpick) { profMenu = false; orgPick(t.dataset.orgpick); return; }
   if (t.dataset.wn) { var steps = featureSteps([t.dataset.wn]); if (steps.length) startTour(steps, seenWhatsNew); return; }
   if (t.id === 'fold') {
     var folded = !document.body.classList.contains('folded');
@@ -2217,7 +2410,7 @@ document.addEventListener('click', function (e) {
   }
 });
 document.addEventListener('submit', function (e) {
-  if (orgSubmit(e.target)) { e.preventDefault(); return; }
+  if (orgSubmit(e.target) || profSubmit(e.target)) { e.preventDefault(); return; }
   if (e.target.id === 'makef') {
     e.preventDefault();
     var text = document.getElementById('mk').value.trim();

@@ -170,4 +170,14 @@ enum DashboardData {
         }
         return (tasks, list)
     }
+
+    typealias ProfileRow = (id: String, name: String, google: String?, erp: String?, orgName: String?)
+
+    /// What the page's profile switcher and Connections list draw: the profiles, which is active,
+    /// every Google account on this computer (not the half-added `_pending` one) and every ERP.
+    static func profiles(active: String?, profiles: [ProfileRow], accounts: [String], erps: [String]) -> [String: Any] {
+        ["active": active ?? NSNull(),
+         "profiles": profiles.map { ["id": $0.id, "name": $0.name, "google": $0.google ?? NSNull(), "erp": $0.erp ?? NSNull(), "orgName": $0.orgName ?? NSNull()] as [String: Any] },
+         "accounts": accounts.filter { $0 != "_pending" }, "erps": erps]
+    }
 }

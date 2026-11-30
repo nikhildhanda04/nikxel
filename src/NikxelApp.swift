@@ -33,6 +33,7 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private var waChatTasksItem: NSMenuItem?
     private var waConnectItem: NSMenuItem?
     private var erpConnectItem: NSMenuItem?
+    private var profileMenu: NSMenu?
     private var updateMenuItem: NSMenuItem?
     private var checkingForUpdates = false
     /// What the background check last found, while there's something to install: the sidebar's
@@ -44,6 +45,9 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private var templateMenu: NSMenu?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Profiles.migrate()
+        // A migrated or code-paired profile learns its org id and name (and drops "Personal") once online.
+        DispatchQueue.global(qos: .utility).async { for p in Profiles.all() { CloudSync.fillOrg(p.id) } }
         // Auto-replies became off by default; someone already set up had them on, so pin that.
         if UserDefaults.standard.object(forKey: "nikxel.botEnabled") == nil, NikxelSettings.onboardingCompleted {
             UserDefaults.standard.set(true, forKey: "nikxel.botEnabled")
@@ -233,6 +237,7 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     @objc func connectDashboard() {
         let alert = NSAlert()
+        let pid = Profiles.active?.id   // the code pairs the profile that was active when it was asked for
         alert.messageText = "Connect to dashboard"
         alert.informativeText = "Enter the 6-digit pairing code from your org dashboard. Only your work summary (what you worked on and for how long) is shared — never your logs, messages or email."
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 160, height: 24))
@@ -244,7 +249,7 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         guard alert.runOnTop() == .alertFirstButtonReturn else { return }
         let code = field.stringValue
         DispatchQueue.global(qos: .utility).async {
-            let ok = CloudSync.pair(code)
+            let ok = CloudSync.pair(code, for: pid)
             DispatchQueue.main.async {
                 NikxelView.tell(icon: ok ? "✅" : "⚠️", title: ok ? "Connected to dashboard" : "Couldn't connect",
                                 lines: [ok ? "Your daily work summary will be shared with your org." : "Check the code and that the dashboard is reachable, then try again."],
@@ -262,9 +267,9 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     /// Opens the sign-in window on the ERP's address and waits for the login.
     /// `done` runs on the main thread; on false, ERP.signInProblem says why.
-    func signInERP(_ done: @escaping (Bool) -> Void) {
+    func signInERP(host: String, _ done: @escaping (Bool) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
-            ERP.signIn { ok in
+            ERP.with(host: host) { ERP.signIn { ok in
                 DispatchQueue.main.async {
                     self.refreshERPMenu()
                     if ok {
@@ -278,7 +283,7 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                     }
                     done(ok)
                 }
-            }
+            } }
         }
     }
 
@@ -345,6 +350,11 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         // Only what's needed in a hurry; every setting lives in the Nikxel window.
         let dashboard = NSMenuItem(title: "Open Nikxel…", action: #selector(openDashboard), keyEquivalent: ",")
         dashboard.target = self; menu.addItem(dashboard)
+        let profile = NSMenuItem(title: "Profile", action: nil, keyEquivalent: ""), profileMenu = NSMenu()
+        profile.submenu = profileMenu; menu.addItem(profile)
+        self.profileMenu = profileMenu
+        rebuildProfileMenu()
+        NotificationCenter.default.addObserver(forName: Notification.Name("NikxelProfileChanged"), object: nil, queue: .main) { [weak self] _ in self?.rebuildProfileMenu() }
         menu.addItem(NSMenuItem.separator())
 
         let record = NSMenuItem(title: "Start/Stop Recording", action: #selector(toggleRecording), keyEquivalent: "r")
@@ -374,7 +384,26 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let quit = NSMenuItem(title: "Quit Nikxel", action: #selector(quitApp), keyEquivalent: "q")
         quit.target = self; menu.addItem(quit)
         statusItem.menu = menu
+        // Nikxel's description of itself for the chat, a little after launch so it never slows it.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { SelfKnowledge.refresh(menu: menu) }
     }
+
+    /// Profile ▸ the profiles with a tick on the active one, then Add profile…
+    private func rebuildProfileMenu() {
+        guard let m = profileMenu else { return }
+        m.removeAllItems()
+        let active = Profiles.active?.id
+        for p in Profiles.all() {
+            let i = NSMenuItem(title: p.name, action: #selector(pickProfile(_:)), keyEquivalent: "")
+            i.target = self; i.representedObject = p.id; i.state = p.id == active ? .on : .off
+            m.addItem(i)
+        }
+        m.addItem(NSMenuItem.separator())
+        let add = NSMenuItem(title: "Add profile…", action: #selector(addProfile), keyEquivalent: "")
+        add.target = self; m.addItem(add)
+    }
+    @objc private func pickProfile(_ item: NSMenuItem) { if let id = item.representedObject as? String { Profiles.setActive(id) } }
+    @objc private func addProfile() { DashboardWindowController.show(section: "profile-new") }
 
     @objc func toggleVisibility() {
         if window.isVisible {

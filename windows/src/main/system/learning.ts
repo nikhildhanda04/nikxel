@@ -219,7 +219,7 @@ export async function weekly(dayLogger: DayLogger, agent: MOMGenerator, weekKey:
     const state = load(), order = state.answeredOrder ?? [], keys = Object.keys(state.answered ?? {});
     const answered = [...keys.filter(k => !order.includes(k)).sort(), ...order.filter(k => keys.includes(k))];  // older answers first, latest last
     const settings = settingsNow(), erp: Suggestions.Input["erp"] = [];
-    for (const day of [...days].reverse()) for (const t of await ERP.tasksTouched(day)) erp.push({ day: dayStamp(day), name: t.name, project: t.project });
+    for (const day of [...days].reverse()) for (const { task: t } of await ERP.tasksTouchedAll(day)) erp.push({ day: dayStamp(day), name: t.name, project: t.project });
     const input: Suggestions.Input = {
       samples: dayLogger.weekSamples(end), meetings: meetings(new Set(days.map(day => dayStamp(day)))),
       chats: days.flatMap(day => WhatsAppActivityLogger.readLog("chats", day)),

@@ -24,7 +24,11 @@ import { TourCoach } from "./tourCoach";
 import { Automations } from "./automations";
 import { ChatSession } from "./chatSession";
 import * as WhatsNew from "./whatsNew";
+import { EXTRACT_JS, pageMarkdown } from "./selfKnowledge";
+import { NotePage } from "../recording/notePage";
 import { CloudSync } from "./cloudSync";
+import { activeProfile, allProfiles, createProfile, removeProfile, setActive, setGoogle, unlinkGoogle } from "./profiles";
+import { bus } from "../core/bus";
 import * as DashboardData from "./dashboardData";
 import * as DayPage from "./dayPage";
 import * as ERP from "./erp";
@@ -103,6 +107,8 @@ export function init(h: DashboardHost): void {
     return true;
   };
   Automations.onChange = push;
+  // A profile switch (here or from the tray): the page reads the Organization side again.
+  bus.on("profile-changed", push);
   Automations.onOpen = () => show("automations");
   ipcMain.on("dashboard:msg", (e, m) => { if (win && e.sender === win.webContents) handle(m); });
   ipcMain.on("dashboard:reply", (e, id: number, v: unknown) => { if (win && e.sender === win.webContents) reply(id, v); });
@@ -140,6 +146,7 @@ TourCoach.resume = (skip) => { void win?.webContents.executeJavaScript(`nx.tourR
 export function show(to?: string): void {
   if (to) { section = to; showSection(); }
   if (!win) create();
+  else if (!win.isVisible()) { win.show(); win.focus(); }   // loaded hidden by describeSelf
   else { if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
   if (to && pageLoaded) void win?.webContents.executeJavaScript(`nx.go(${JSON.stringify(to)})`).catch(() => {});
 }
@@ -151,7 +158,7 @@ export function openSummary(file: string): void {
   else win?.webContents.once("did-finish-load", () => read(file));
 }
 
-function create(): void {
+function create(hidden = false): void {
   pageLoaded = false;
   win = new BrowserWindow({
     width: 1120, height: 780, minWidth: 900, minHeight: 620, title: "Nikxel",
@@ -160,7 +167,7 @@ function create(): void {
     icon: nativeImage.createFromPath(path.join(__dirname, "..", "..", "..", "resources", "icon.png")),
     webPreferences: { preload: preloadPath("dashboard"), contextIsolation: true, nodeIntegration: false },
   });
-  win.once("ready-to-show", () => win?.show());
+  win.once("ready-to-show", () => { if (!hidden) win?.show(); });
   win.on("focus", push);   // back from the browser or another app: connections may have changed
   win.on("resize", layout);
   win.on("closed", () => {
@@ -183,6 +190,36 @@ function create(): void {
 
 /// Sends the open window fresh state (an update was found, say). No-op while it's closed.
 export function refresh(): void { push(); }
+
+/// Every screen as Markdown (nx.selfMap), for the chat's self folder (selfKnowledge.ts). Loads the page hidden
+/// when the window isn't open. null after 20 s or on a page error. Port of describeSelf in DashboardWindow.swift.
+export async function describeSelf(): Promise<string | null> {
+  if (!win) create(true);
+  const start = Date.now();
+  while (!pageLoaded) {
+    if (Date.now() - start > 20_000 || !win) return null;
+    await new Promise(r => setTimeout(r, 500));
+  }
+  try { const r = await win!.webContents.executeJavaScript("nx.selfMap()"); return typeof r === "string" ? r : null; }
+  catch { return null; }
+}
+
+/// A sample meeting page and day page, loaded in a hidden window, their buttons and notes read off.
+export async function samplePages(): Promise<string> {
+  const pages: [string, string][] = [
+    ["An open meeting summary (Library → Meetings → a meeting)", NotePage.html("# Weekly sync — 2026-11-30 10:00\n\n## Summary\nThe team agreed the plan.\n\n## Action Items\n- [ ] Send the deck (You)\n")],
+    ["An open day summary (Library → Days → a day)", DayPage.DayPage.html("# Day — 2026-11-30\n\n## What you worked on\n- Coded the login page\n\n## ERP tasks\n- [[Web]] Fix login — Doing\n", null, false, true)],
+  ];
+  const w = new BrowserWindow({ show: false, width: 900, height: 700, webPreferences: { contextIsolation: true, nodeIntegration: false } });
+  let out = "# Meeting and day pages\n\nWhat an open summary offers.\n\n";
+  try {
+    for (const [title, html] of pages) {
+      await w.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(html)).catch(() => {});
+      out += pageMarkdown(title, String(await w.webContents.executeJavaScript(EXTRACT_JS).catch(() => ""))) + "\n";
+    }
+  } finally { w.destroy(); }
+  return out;
+}
 
 function push(): void {
   if (!win || !pageLoaded) return;
@@ -302,24 +339,28 @@ function handle(m: Record<string, any>): void {   // eslint-disable-line @typesc
       void CloudSync.orgRequest(String(m.method ?? "GET"), String(m.path ?? ""), m.body ?? null).then(r => reply(id, r));
       break;
     }
-    case "orgSignIn": {
-      // One Google sign-in: Gmail and Calendar for this computer, and who you are for your organization.
-      const id = m.id;
-      void GoogleAuth.shared.identityToken().then(async t => {
-        const extra = Object.fromEntries(([["org_name", m.orgName], ["invite", m.invite]] as const).filter(([, v]) => typeof v === "string" && v)) as Record<string, string>;
-        const error = t ? await CloudSync.signIn(t, extra) : "Google sign-in didn’t finish. Try again.";
-        cblog(`Dashboard: organization sign-in with Google ${error ? "failed" : "connected"}`);
-        reply(id, { error }); push();
-      });
-      break;
-    }
+    case "orgSignIn":
     case "orgSwitch": {
-      // Another of the user's organizations ({org}), or a new ({org_name}) or joined ({invite}) one; no new sign-in.
+      // Sign in to an organization with Google: another of the user's orgs ({org}), a new ({org_name}) or joined
+      // ({invite}) one, or (none of those) the one the account is in. A profile that already has an org gets a
+      // new profile for it, never /me/switch; a profile without one signs in itself. Both target the profile
+      // active now, whatever is active when Google or the server answers.
       const id = m.id;
       const req = Object.fromEntries(([["org", m.org], ["org_name", m.orgName], ["invite", m.invite]] as const).filter(([, v]) => typeof v === "string" && v)) as Record<string, string>;
-      void CloudSync.switchOrg(req).then(error => { cblog(`Dashboard: organization switch ${error ? "failed" : "done"}`); reply(id, { error }); push(); });
+      const pid = activeProfile()?.id;
+      if (!pid) { reply(id, { error: "Add a profile first." }); break; }
+      const finish = (error: string | null) => { cblog(`Dashboard: organization sign-in ${error ? "failed" : "done"}`); reply(id, { error }); push(); };
+      if (Object.keys(req).length && CloudSync.tokenFor(pid)) { void CloudSync.addOrgProfile(req, GoogleAuth.identityFor).then(finish); break; }
+      void GoogleAuth.identityFor(pid).then(async t => finish(t ? await CloudSync.signIn(t, req, pid) : "Google sign-in didn’t finish. Try again."));
       break;
     }
+    case "orgMoved": {
+      // Left an org while in others: the server moved this profile's token, so its org is read again.
+      const pid = activeProfile()?.id;
+      if (pid) void CloudSync.orgMoved(pid).then(() => push());
+      break;
+    }
+    case "profile": profileOp(m); break;
     case "tourMeeting": {
       // A tour step that lives inside a meeting summary: the newest one opens, and its page shows the step.
       const mt = SummaryLibrary.scan().find(e => e.kind === "meetings" && /\.html$/i.test(e.file));
@@ -432,6 +473,28 @@ function run(name: string): void {
   }
 }
 
+/// The profile switcher, Add profile and Connections: switch, add, remove, give a profile a Google
+/// account, add or disconnect a Google account, disconnect an ERP. Changes that move the active
+/// profile emit profile-changed, which pushes fresh state.
+function profileOp(m: Record<string, any>): void {   // eslint-disable-line @typescript-eslint/no-explicit-any
+  const id = m.id, pid = String(m.id ?? "");
+  switch (m.op) {
+    case "switch": setActive(pid); break;
+    case "add": {
+      const name = String(m.name ?? "").trim();
+      if (!name) return reply(id, { error: "Give the profile a name." });
+      reply(id, { id: createProfile(name).id });
+      break;
+    }
+    case "remove": if (allProfiles().length > 1) { const g = removeProfile(pid); if (g) GoogleAuth.evict(g); push(); } break;
+    case "link": if (typeof m.email === "string") { setGoogle(m.email, pid); push(); } break;
+    // Add profile's "Add another account" names the profile being set up; Connections' doesn't (the active one).
+    case "googleAdd": void GoogleAuth.add(typeof m.pid === "string" ? m.pid : activeProfile()?.id ?? null).then(email => { reply(id, { email }); push(); }); break;
+    case "googleRemove": if (typeof m.email === "string") { unlinkGoogle(m.email); GoogleAuth.evict(m.email); push(); } break;
+    case "erpRemove": if (typeof m.host === "string") { ERP.disconnect(m.host); push(); } break;
+  }
+}
+
 /// Connections → ERP: the address is typed in the page, the sign-in window opens
 /// on it, and the page shows waiting, connected, or what went wrong.
 function erpOp(op: string, url: string): void {
@@ -440,11 +503,10 @@ function erpOp(op: string, url: string): void {
       if (erpWaiting) return;
       const address = ERP.address(url);
       if (!address) { erpProblem = "That doesn’t look like a web address. Try something like erp.yourcompany.com."; return; }
-      if (ERP.isConnected()) ERP.disconnect();   // a new address is a different ERP
       Settings.erpURL = address.href;
       erpProblem = "";
       erpWaiting = true;
-      void ERP.signIn().then(ok => {
+      void ERP.signIn(address.hostname.toLowerCase()).then(ok => {
         erpWaiting = false;
         erpProblem = ok ? "" : (ERP.signInProblem || "Sign-in didn’t finish. Try again.");
         push();
@@ -530,7 +592,7 @@ function tickItem(md: string, n: number, done: boolean): void {
 
 /// Today: the calendar (refetched now and then), the latest day page's open tasks.
 function today(library: SummaryLibrary.LibraryEntry[]): Record<string, unknown> {
-  const google = GoogleAuth.shared.isAuthorized;
+  const google = GoogleAuth.active?.isAuthorized;
   if (google && Date.now() - eventsFetched > 300_000) { eventsFetched = Date.now(); void fetchEvents(); }
   const out: Record<string, unknown> = { events, google };
   const day = library.find(e => e.kind === "daily" && e.file.endsWith(".html"));
@@ -545,7 +607,7 @@ function today(library: SummaryLibrary.LibraryEntry[]): Record<string, unknown> 
 
 async function fetchEvents(): Promise<void> {
   try {
-    const token = await GoogleAuth.shared.getAccessToken();
+    const token = await GoogleAuth.activeToken();
     const now = new Date(), end = new Date(now); end.setHours(23, 59, 59, 999);
     const q = new URLSearchParams({ timeMin: new Date(now.getTime() - 1_800_000).toISOString(), timeMax: end.toISOString(),
       singleEvents: "true", orderBy: "startTime", maxResults: "12" });
@@ -655,7 +717,7 @@ function state(): Record<string, unknown> {
   for (const t of Object.values(today0)) { all.calls += t.calls; all.tokens += t.tokens; all.cost += t.cost; }
   const { avg, days } = UsageLog.dailyAverage();
   const waLogs = path.join(process.env.APPDATA ?? path.join(HOME, "AppData", "Roaming"), "Nikxel", "whatsapp");
-  const google = GoogleAuth.shared.isAuthorized;
+  const google = GoogleAuth.active?.isAuthorized;
   return {
     platform: "win",
     section,
@@ -718,7 +780,9 @@ function state(): Record<string, unknown> {
     whatsNew: WhatsNew.forPage(),
     whatsNewUnseen: WhatsNew.pending(),
     update: host?.availableUpdate() ?? null,
-    erp: { connected: ERP.isConnected(), waiting: erpWaiting, problem: erpProblem, url: Settings.erpURL || (ERP.isConnected() ? ERP.base() : "") },
+    erp: { connected: !!activeProfile()?.erp && ERP.isConnected(), waiting: erpWaiting, problem: erpProblem,
+           url: !activeProfile()?.erp ? "" : ERP.isConnected() ? ERP.base() : Settings.erpURL },
+    profiles: DashboardData.profiles(activeProfile()?.id, allProfiles(), GoogleAuth.all.map(a => a.email).sort(), ERP.hosts()),
     templateEditor: template ? {
       slug: template, name: SummaryTemplates.displayName(template), shipped: SummaryTemplates.isShipped(template),
       text: readText(SummaryTemplates.url(template)) ?? "", rev: templateRev, creating: templateNew, error: templateError,

@@ -7,14 +7,45 @@ import CryptoKit
 /// calendar watcher that reads upcoming events, and GoogleSync, which writes
 /// tasks and follow-up meetings out of a finished MOM.
 ///
-/// One shared instance because there is exactly one ~/.nikxel/google_token.json.
-/// Two independent copies would each refresh the access token and clobber the
-/// other's, and a second OAuth flow would silently drop the first one's scopes.
+/// One instance per Google account (`account(email)`), cached, because two copies of the
+/// same account would each refresh the access token and clobber the other's. Its tokens
+/// live in ~/.nikxel/google/<email>.json; `active` is the active profile's account.
 ///
 /// Lifted wholesale out of GoogleCalendarWatcher, which owned all of this when
 /// reading the calendar was the only thing Nikxel did with a Google account.
 final class GoogleAuth {
-    static let shared = GoogleAuth()
+    private static var cache: [String: GoogleAuth] = [:]
+    private static let lock = NSLock()
+    /// The account `add` is connecting; held here since nothing else owns it until it has an email.
+    private static var adding: GoogleAuth?
+
+    private static var googleDir: String { Profiles.home + "/.nikxel/google" }
+
+    static func account(_ email: String) -> GoogleAuth {
+        lock.lock(); defer { lock.unlock() }
+        if let a = cache[email] { return a }
+        let a = GoogleAuth(email: email); cache[email] = a; return a
+    }
+
+    /// Disconnecting an account (or removing the last profile that used it): its instance leaves the cache and
+    /// never writes its file again, so a refresh token still in memory can't bring the account back.
+    static func evict(_ email: String) {
+        lock.lock(); let a = cache.removeValue(forKey: email); lock.unlock()
+        a?.gone = true; a?.refreshToken = nil; a?.accessToken = nil
+    }
+
+    /// One per google/*.json, `_pending` included.
+    static var all: [GoogleAuth] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: googleDir)) ?? []
+        return names.filter { $0.hasSuffix(".json") }.map { account(String($0.dropLast(5))) }
+    }
+
+    static var active: GoogleAuth? { Profiles.active?.google.map { account($0) } }
+
+    /// `body` with the active account's token, or nil when there is no active account.
+    static func withActiveToken(_ body: @escaping (String?) -> Void) {
+        if let a = active { a.withAccessToken(body) } else { body(nil) }
+    }
 
     /// Everything Nikxel ever asks for, requested together on one consent
     /// screen. Asking per-feature would mean a second browser round-trip the
@@ -36,11 +67,13 @@ final class GoogleAuth {
     /// so nothing secret ships in the public repo or the app.
     static let clientId = "565089263477-94ghbjslgfp64b7pvgh69vcascqob8os.apps.googleusercontent.com"
 
-    private let tokenPath: URL
+    private(set) var email: String
+    private var tokenPath: URL { URL(fileURLWithPath: Self.googleDir + "/\(email).json") }
     private var listener: NWListener?
 
     private var accessToken: String?
     private var refreshToken: String?
+    private var gone = false
     private var accessTokenExpiry: Date?
     /// The latest ID token from Google, in memory only; identityToken hands it to the org server.
     private var idToken: String?
@@ -54,21 +87,12 @@ final class GoogleAuth {
     /// Fired after a successful authorization, so the calendar watcher can
     /// start polling without GoogleAuth knowing it exists.
     var onAuthorized: (() -> Void)?
+    /// Fires with every instance's `onAuthorized`, including accounts added later, so the
+    /// calendar watcher hears all of them without hooking each one.
+    static var onAnyAuthorized: (() -> Void)?
+    private func fireAuthorized() { onAuthorized?(); Self.onAnyAuthorized?() }
 
-    private init() {
-        let dir = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".nikxel", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        self.tokenPath = dir.appendingPathComponent("google_token.json")
-        // Before the published client, people pasted their own Cloud project's client into
-        // google_creds.json. Its tokens only refresh with that client, so they're dropped
-        // and the next Connect Google is one click on ours.
-        let oldCreds = dir.appendingPathComponent("google_creds.json")
-        if let data = try? Data(contentsOf: oldCreds) {
-            if !String(decoding: data, as: UTF8.self).contains(Self.clientId) { try? FileManager.default.removeItem(at: tokenPath) }
-            try? FileManager.default.removeItem(at: oldCreds)
-        }
-    }
+    init(email: String) { self.email = email }
 
     // MARK: - State
 
@@ -88,8 +112,9 @@ final class GoogleAuth {
 
     /// Runs `body` with a valid access token, refreshing first if the current
     /// one has expired. Hands back nil when there is nothing to refresh from.
+    /// A `_pending` account always refreshes, so it learns its email on first use (launch's calendar poll).
     func withAccessToken(_ body: @escaping (String?) -> Void) {
-        if let at = accessToken, !at.isEmpty, let exp = accessTokenExpiry, exp > Date() {
+        if email != "_pending", let at = accessToken, !at.isEmpty, let exp = accessTokenExpiry, exp > Date() {
             body(at); return
         }
         guard loadTokens(), let rt = refreshToken else { body(nil); return }
@@ -103,6 +128,7 @@ final class GoogleAuth {
             }
             self.accessToken = at
             self.idToken = obj["id_token"] as? String ?? self.idToken
+            self.rekeyIfPending()
             if let expIn = obj["expires_in"] as? Double {
                 self.accessTokenExpiry = Date().addingTimeInterval(expIn - 60)
             }
@@ -112,6 +138,7 @@ final class GoogleAuth {
                 self.grantedScopes = Set(s.split(separator: " ").map(String.init))
             }
             self.saveTokens()
+            self.resolvePendingEmail(accessToken: at)
             body(at)
         }.resume()
     }
@@ -151,13 +178,118 @@ final class GoogleAuth {
     /// Google Account…" (`reauthenticate`).
     func start() {
         guard loadTokens() else { return }
-        DispatchQueue.main.async { [weak self] in self?.onAuthorized?() }
+        DispatchQueue.main.async { [weak self] in self?.fireAuthorized() }
     }
 
     /// Re-run consent from scratch -- the menu's "Connect Google Account", and
     /// the recovery path when a stored grant is missing a scope.
     func reauthenticate() {
-        startOAuthFlow()
+        startOAuthFlow(selectAccount: false)
+    }
+
+    /// Connect another Google account: the sign-in asks which one, and the token lands in
+    /// google/<email>.json (overwriting that account's old one, a reconnect). `done` gets the
+    /// email on the main thread, or nil if it didn't finish. The account goes to profile `profileId` (the one
+    /// that asked, captured now) when that profile has none.
+    static func add(for profileId: String? = Profiles.active?.id, done: @escaping (String?) -> Void) {
+        let a = GoogleAuth(email: "_pending")
+        a.addDone = done
+        a.addFor = profileId
+        lock.lock(); adding = a; lock.unlock()
+        a.startOAuthFlow(selectAccount: true)
+        // ponytail: an add abandoned in the browser never answers; give up after 5 minutes.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 300) { [weak a] in a?.failAdd() }
+    }
+    /// Connect, wherever the button is: re-consent the active account, or add one when there is none.
+    static func connect() {
+        if let a = active { a.reauthenticate() } else { add { _ in } }
+    }
+
+    /// Who profile `profileId` is, for signing it in to an organization: its own account's ID token, or,
+    /// when it has no real account yet, one picked in the browser (and given to it). Never `_pending`,
+    /// which may be another profile's old account. `done` runs on the main thread.
+    static func identity(for profileId: String, done: @escaping (String?) -> Void) {
+        if let g = Profiles.all().first(where: { $0.id == profileId })?.google, g != "_pending" {
+            return account(g).identityToken(done)
+        }
+        add(for: profileId) { email in
+            guard let email, email != "_pending" else { return done(nil) }
+            account(email).identityToken(done)
+        }
+    }
+
+    /// Files an added account under `email`. An instance already cached for that email (held by
+    /// the watchers) keeps its identity and takes the new tokens; otherwise `a` becomes it.
+    static func completeAdd(_ a: GoogleAuth, email: String) -> GoogleAuth {
+        lock.lock()
+        let target = cache[email] ?? a
+        if target === a { a.email = email; cache[email] = a } else { target.adopt(a) }
+        if adding === a { adding = nil }
+        lock.unlock()
+        target.saveTokens()
+        return target
+    }
+    private func adopt(_ o: GoogleAuth) {
+        _ = o.loadTokens()
+        accessToken = o.accessToken; refreshToken = o.refreshToken ?? refreshToken; accessTokenExpiry = o.accessTokenExpiry
+        idToken = o.idToken; grantedScopes = o.grantedScopes
+    }
+    private var addDone: ((String?) -> Void)?
+    private var addFor: String?
+    private func failAdd() {
+        guard let done = addDone else { return }
+        addDone = nil
+        Self.lock.lock(); if Self.adding === self { Self.adding = nil }; Self.lock.unlock()
+        stop()
+        DispatchQueue.main.async { done(nil) }
+    }
+
+    /// The account's email from a Google ID token (a JWT; the payload is read, not verified,
+    /// since it only names a file and came straight from Google over TLS). Lowercased.
+    static func emailFromIDToken(_ jwt: String) -> String? {
+        let parts = jwt.split(separator: ".")
+        guard parts.count >= 2 else { return nil }
+        var b = String(parts[1]).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while b.count % 4 != 0 { b += "=" }
+        guard let d = Data(base64Encoded: b),
+              let e = ((try? JSONSerialization.jsonObject(with: d)) as? [String: Any])?["email"] as? String,
+              !e.isEmpty else { return nil }
+        return e.lowercased()
+    }
+
+    /// A `_pending` account learns its email from the first ID token.
+    private func rekeyIfPending() {
+        guard email == "_pending", let e = idToken.flatMap(Self.emailFromIDToken) else { return }
+        rekey(to: e)
+    }
+
+    /// GET calendars/primary with an access token; its `id` is the account's email. Swapped out by the check.
+    static var primaryCalendar: (_ accessToken: String, _ done: @escaping (Data?) -> Void) -> Void = { at, done in
+        var req = URLRequest(url: URL(string: "https://www.googleapis.com/calendar/v3/calendars/primary")!, timeoutInterval: 20)
+        req.setValue("Bearer \(at)", forHTTPHeaderField: "Authorization")
+        URLSession.shared.dataTask(with: req) { d, r, _ in done((r as? HTTPURLResponse)?.statusCode == 200 ? d : nil) }.resume()
+    }
+
+    /// A `_pending` account still without an email after a refresh (its grant predates openid, so no ID
+    /// token ever comes) takes it from the primary calendar: calendar.readonly is the oldest scope it has.
+    func resolvePendingEmail(accessToken at: String) {
+        guard email == "_pending" else { return }
+        Self.primaryCalendar(at) { [weak self] data in
+            guard let self, self.email == "_pending",
+                  let id = (data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any])?["id"] as? String,
+                  id.contains("@") else { return }
+            self.rekey(to: id.lowercased())
+            self.saveTokens()
+        }
+    }
+
+    /// The profiles and the file move to the account's email, and this instance moves in the cache.
+    private func rekey(to e: String) {
+        Profiles.fillGoogleEmail(e)
+        let old = tokenPath
+        Self.lock.lock(); Self.cache["_pending"] = nil; Self.cache[e] = self; Self.lock.unlock()
+        email = e
+        if old != tokenPath { try? FileManager.default.removeItem(at: old) }
     }
 
     func stop() {
@@ -168,6 +300,7 @@ final class GoogleAuth {
 
     @discardableResult
     private func loadTokens() -> Bool {
+        if gone { return false }
         if refreshToken != nil { return true }
         guard let data = try? Data(contentsOf: tokenPath),
               let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
@@ -184,12 +317,14 @@ final class GoogleAuth {
     }
 
     private func saveTokens() {
+        if gone { return }
         var obj: [String: Any] = [:]
         if let rt = refreshToken { obj["refresh_token"] = rt }
         if let at = accessToken { obj["access_token"] = at }
         if let exp = accessTokenExpiry { obj["expires_at"] = exp.timeIntervalSince1970 }
         if !grantedScopes.isEmpty { obj["scope"] = grantedScopes.sorted().joined(separator: " ") }
         if let data = try? JSONSerialization.data(withJSONObject: obj, options: .prettyPrinted) {
+            try? FileManager.default.createDirectory(at: tokenPath.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? data.write(to: tokenPath)
             try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tokenPath.path)
         }
@@ -197,7 +332,7 @@ final class GoogleAuth {
 
     // MARK: - OAuth (Installed App / loopback redirect)
 
-    private func startOAuthFlow() {
+    private func startOAuthFlow(selectAccount: Bool) {
         let clientId = Self.clientId
         // Tear down any listener left over from a prior (aborted) attempt --
         // its newConnectionHandler keeps the OLD `state` UUID and any new auth
@@ -208,14 +343,15 @@ final class GoogleAuth {
         bindLoopbackListenerAsync { [weak self] result in
             guard let self = self else { return }
             guard let (listener, port) = result else {
+                self.failAdd()
                 DispatchQueue.main.async { self.showAlert("Could not bind a local port for the OAuth callback.") }
                 return
             }
-            self.continueOAuthFlow(listener: listener, port: port, clientId: clientId)
+            self.continueOAuthFlow(listener: listener, port: port, clientId: clientId, selectAccount: selectAccount)
         }
     }
 
-    private func continueOAuthFlow(listener: NWListener, port: Int, clientId: String) {
+    private func continueOAuthFlow(listener: NWListener, port: Int, clientId: String, selectAccount: Bool) {
         self.listener = listener
         let redirectURI = "http://127.0.0.1:\(port)/callback"
         let state = UUID().uuidString
@@ -247,19 +383,27 @@ final class GoogleAuth {
             }
         }
 
+        let hint = email == "_pending" ? nil : email
+        let url = Self.authURL(clientId: clientId, redirect: redirectURI, challenge: Self.challenge(for: verifier), selectAccount: selectAccount, state: state, loginHint: hint)
+        NSWorkspace.shared.open(url)
+    }
+
+    /// The consent URL. `selectAccount` makes Google ask which account (adding another);
+    /// otherwise `loginHint` pre-selects the one being reconnected.
+    static func authURL(clientId: String, redirect: String, challenge: String, selectAccount: Bool, state: String = "", loginHint: String? = nil) -> URL {
         var components = URLComponents(string: "https://accounts.google.com/o/oauth2/v2/auth")!
         components.queryItems = [
             URLQueryItem(name: "client_id", value: clientId),
-            URLQueryItem(name: "redirect_uri", value: redirectURI),
+            URLQueryItem(name: "redirect_uri", value: redirect),
             URLQueryItem(name: "response_type", value: "code"),
-            URLQueryItem(name: "scope", value: (Self.identity + Self.scopes).joined(separator: " ")),
+            URLQueryItem(name: "scope", value: (identity + scopes).joined(separator: " ")),
             URLQueryItem(name: "access_type", value: "offline"),
-            URLQueryItem(name: "prompt", value: "consent"),
+            URLQueryItem(name: "prompt", value: selectAccount ? "select_account consent" : "consent"),
             URLQueryItem(name: "state", value: state),
-            URLQueryItem(name: "code_challenge", value: Self.challenge(for: verifier)),
+            URLQueryItem(name: "code_challenge", value: challenge),
             URLQueryItem(name: "code_challenge_method", value: "S256")
-        ]
-        if let url = components.url { NSWorkspace.shared.open(url) }
+        ] + (loginHint.map { [URLQueryItem(name: "login_hint", value: $0)] } ?? [])
+        return components.url!
     }
 
     private func bindLoopbackListenerAsync(completion: @escaping ((NWListener, Int)?) -> Void) {
@@ -338,6 +482,7 @@ final class GoogleAuth {
             guard let data = data,
                   let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
                 self.pendingIdentity?(nil); self.pendingIdentity = nil
+                self.failAdd()
                 DispatchQueue.main.async { self.showAlert("Token exchange failed: \(err?.localizedDescription ?? "no response")") }
                 return
             }
@@ -351,12 +496,22 @@ final class GoogleAuth {
                 if let s = obj["scope"] as? String {
                     self.grantedScopes = Set(s.split(separator: " ").map(String.init))
                 }
-                self.saveTokens()
+                if let done = self.addDone {
+                    // add: the account is whoever signed in; no openid means it waits as _pending.
+                    let email = self.idToken.flatMap(Self.emailFromIDToken) ?? "_pending"
+                    self.addDone = nil
+                    let target = Self.completeAdd(self, email: email)
+                    Profiles.linkGoogle(email, to: self.addFor)
+                    DispatchQueue.main.async { target.fireAuthorized(); done(email) }
+                } else {
+                    self.rekeyIfPending()
+                    self.saveTokens()
+                }
                 let missing = Self.scopes.filter { !self.grantedScopes.contains($0) }
                 let pending = self.pendingIdentity
                 self.pendingIdentity = nil
                 DispatchQueue.main.async {
-                    self.onAuthorized?()
+                    self.fireAuthorized()
                     // Signing in to the organization: its page says how that went.
                     if let pending { pending(self.idToken); if missing.isEmpty { return } }
                     if missing.isEmpty {
@@ -370,6 +525,7 @@ final class GoogleAuth {
                 }
             } else {
                 self.pendingIdentity?(nil); self.pendingIdentity = nil
+                self.failAdd()
                 let desc = (obj["error_description"] as? String) ?? (obj["error"] as? String) ?? "unknown error"
                 DispatchQueue.main.async { self.showAlert("Token exchange failed: \(desc)") }
             }

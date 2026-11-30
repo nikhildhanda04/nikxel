@@ -656,7 +656,8 @@ DAILY SUMMARIES:
                 let projects = CloudSync.projects().map(\.name)
                 let prompt = self.summaryPrompt(report: report, date: date, projects: projects)
                 let output = TwinProfile.correct(try self.momGenerator.runPrompt(prompt, kind: "daily-summary"))
-                    + Self.erpTasksSection(ERP.tasksTouched(on: date))
+                    + Self.erpTasksSection(ERP.tasksTouchedAll(on: date))
+                    + CloudSync.meetingSourcesMarker(self.meetingSources(for: date))
                 let fileURL = self.summaryFileURL(for: date)
                 try output.write(to: fileURL, atomically: true, encoding: .utf8)
                 // The .md stays: it's what the WhatsApp bot's memory reads back.
@@ -780,13 +781,23 @@ DAILY SUMMARIES:
             if let content = try? String(contentsOf: f, encoding: .utf8) {
                 blurb = extractSection(content, heading: "Summary") ?? ""
             }
+            let tag = GoogleSync.account(forNoteAt: f).map { " {@g:\($0)}" } ?? ""   // which company's meeting this was
             if blurb.isEmpty {
-                lines.append("- \(time) — \(f.lastPathComponent)")
+                lines.append("- \(time) — \(f.lastPathComponent)\(tag)")
             } else {
-                lines.append("- \(time) — \(f.lastPathComponent)\n  \(blurb.replacingOccurrences(of: "\n", with: "\n  "))")
+                lines.append("- \(time) — \(f.lastPathComponent)\(tag)\n  \(blurb.replacingOccurrences(of: "\n", with: "\n  "))")
             }
         }
         return lines.joined(separator: "\n")
+    }
+
+    /// "g:<email>" for each of the day's meetings with a known Google account, for the Send preview's
+    /// fail-closed check (CloudSync.defaultSkip): written by the app, so it can't be lost by the model.
+    private func meetingSources(for date: Date) -> [String] {
+        let prefix = Self.dayKey(date)
+        let files = (try? FileManager.default.contentsOfDirectory(at: meetingsDir, includingPropertiesForKeys: nil)) ?? []
+        return files.filter { $0.pathExtension == "md" && NoteName.stamp($0.deletingPathExtension().lastPathComponent).hasPrefix(prefix) }
+            .compactMap { GoogleSync.account(forNoteAt: $0).map { "g:" + $0 } }
     }
 
     private func extractSection(_ markdown: String, heading: String) -> String? {
@@ -1200,11 +1211,11 @@ DAILY SUMMARIES:
 
     /// The "## ERP tasks" section appended after the model's output: one bullet per task
     /// the user touched today, project-tagged like the work bullets. "" when there are none.
-    static func erpTasksSection(_ tasks: [ERP.TouchedTask]) -> String {
+    static func erpTasksSection(_ tasks: [(host: String, task: ERP.TouchedTask)]) -> String {
         if tasks.isEmpty { return "" }
-        return "\n## ERP tasks\n" + tasks.map { t in
+        return "\n## ERP tasks\n" + tasks.map { (host, t) in
             "- " + (t.project.isEmpty ? "" : "[[\(t.project)]] ") + t.name + (t.stage.isEmpty ? "" : " — \(t.stage)")
-                + (t.deadline.isEmpty ? "" : " (due \(t.deadline))") + "\n"
+                + (t.deadline.isEmpty ? "" : " (due \(t.deadline))") + " {@erp:\(host)}\n"
         }.joined()
     }
 
@@ -1282,6 +1293,7 @@ Rules:
 - Never invent activity not in the data. Inferring is OK ("session prompts mention 'typing lag' and you committed to StateMachine.swift, so you were fixing the typing bug") — flag uncertain inferences.
 - When session prompts and git activity disagree, prefer what the session prompts say the user was trying to do.
 - Start every top-level bullet in What you worked on, Meetings, Browsing & Reading and Other with one tag from [coding] [shipped] [meeting] [research] [learning] [writing] [review] [planning] [comms] [other], e.g. `- [research] Compared three OCR libraries…`. Pick [shipped] for a push, release or deploy.\(projects.isEmpty ? "" : "\n- After the type tag, add the project the bullet belongs to as `[[<exact name from the Projects list>]] `, only when it clearly belongs to one; otherwise add nothing.")
+- Keep any {@…} tag at the end of a meeting bullet exactly as given.
 - Output ONLY the Markdown — no preamble, no closing remarks.
 
 ---

@@ -121,7 +121,8 @@ const previewJS = String.raw`
 /// `daily` (the 10pm page only): each sent item gets its CloudSync id as data-id, plus the Send bar.
 function html(markdown: string, stats: DayStats | null = null, morning = false, daily = false): string {
   const preview = daily ? previewBlock(markdown) : "";
-  markdown = markdown.replace(/^(\s*[-*] )\[[a-z]+\] /gm, "$1").replace(/^(\s*[-*] )\[\[[^\]\n]+?\]\][ \t]*/gm, "$1"); // the type and project tags are for the dashboard
+  markdown = markdown.replace(/^(\s*[-*] )\[[a-z]+\] /gm, "$1").replace(/^(\s*[-*] )\[\[[^\]\n]+?\]\][ \t]*/gm, "$1").replace(/[ \t]*\{@[^}\n]*\}/g, "") // the source tag (e.g. {@erp:host}, wherever it is), the type and project tags are for the dashboard
+    .replace(/^<!--meeting-sources [^\n]*-->[ \t]*\n?/gm, "");
   const { title, sections } = parse(markdown);
   const find = (k: string) => sections.find(s => s.key === k);
 
@@ -156,7 +157,7 @@ function html(markdown: string, stats: DayStats | null = null, morning = false, 
 <main>
 ${hero(title, find("summary"), morning, daily)}
 ${stats ? tiles(stats) : ""}
-${daily ? `<div class="nx-send" hidden><p>Cross out anything you don't want to share, then send.</p><button>Send to dashboard</button><button class="nx-prev">Preview what's shared</button><span class="nx-sent"></span></div>` : ""}
+${daily ? `<div class="nx-send" hidden><p>Cross out anything you don't want to share, then send.</p><label class="nx-stats" data-id="stats"><input type="checkbox" checked> Coding and computer time</label><button>Send to dashboard</button><button class="nx-prev">Preview what's shared</button><span class="nx-sent"></span></div>` : ""}
 ${body}
 ${preview}
 <footer>Written by Nikxel from ${morning ? "this week's daily summaries" : "today's activity"} on this computer. Nothing here left it.</footer>
@@ -423,6 +424,7 @@ pre code { background: none; padding: 0; }
 .nx-send[hidden] { display: none; }
 .nx-send p { flex: 1 1 240px; color: var(--muted); font-size: 14.5px; }
 .nx-send button { font: 600 14px/1 var(--sans); color: var(--bg); background: var(--accent); border: 0; border-radius: 999px; padding: 10px 16px; cursor: pointer; }
+.nx-stats { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 14px; cursor: pointer; }
 .nx-send button:disabled { opacity: .6; cursor: default; }
 .nx-send .nx-prev { color: var(--accent); background: var(--indigo-soft); }
 .nx-pv { width: min(680px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 0; border: 1px solid var(--line); border-radius: 20px; background: var(--bg); color: var(--ink); }

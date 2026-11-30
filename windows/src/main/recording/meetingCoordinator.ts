@@ -248,17 +248,21 @@ export class MeetingCoordinator implements AudioRecorderDelegate {
     });
   }
 
-  /// "[Google Meet]" lines listing who joined, with emails from the invite.
-  /// The summary prompt treats them as fact. Empty when no Meet was read.
+  /// "[Google Meet]" lines listing who joined, with emails from the invite. The summary prompt treats
+  /// them as fact. Starts with `account: <email>` when a calendar event matched: the Meet code's
+  /// event, or for Zoom/Teams (no code) the event running at `date`. Empty when neither applies.
   static async meetHeader(meet: MeetResult, date: Date): Promise<string> {
-    if (meet.code === null || meet.names.length === 0) return "";
-    const emails = await MeetSpeakers.emails(meet.code, date);
+    let account: string | null = null, emails: Record<string, string> = {};
+    if (meet.code !== null) ({ account, emails } = await MeetSpeakers.emails(meet.code, date));
+    else account = await MeetSpeakers.account(date);
+    const acct = account ? `account: ${account}\n` : "";
+    if (meet.code === null || meet.names.length === 0) return acct ? acct + "\n" : "";
     const people = meet.names.map(name => {
       if (MeetingCoordinator.isMe(name)) return `${name} (Me)`;
       const email = MeetSpeakers.email(name, emails);
       return email ? `${name} <${email}>` : name;
     });
-    return `[Google Meet] Joined: ${people.join(", ")}\n`
+    return acct + `[Google Meet] Joined: ${people.join(", ")}\n`
       + `[Google Meet] "Others" lines are labelled with whoever Meet showed talking at that moment.\n\n`;
   }
 

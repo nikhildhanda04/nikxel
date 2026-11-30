@@ -28,6 +28,22 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
     /// Sends the open window fresh state (an update was found, say). No-op while it's closed.
     static func refresh() { shared?.push() }
 
+    /// Every screen as Markdown (nx.selfMap), for the chat's self folder (SelfKnowledge). Loads the page hidden
+    /// when the window isn't open (it then opens fast later). nil after 20 s or on a page error.
+    static func describeSelf(_ done: @escaping (String?) -> Void) {
+        if shared == nil { shared = DashboardWindowController() }
+        guard let c = shared else { return done(nil) }
+        let start = Date()
+        func attempt() {
+            guard c.pageLoaded else {
+                if Date().timeIntervalSince(start) > 20 { return done(nil) }
+                return DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { attempt() }
+            }
+            c.web.evaluateJavaScript("nx.selfMap()") { r, _ in done(r as? String) }
+        }
+        attempt()
+    }
+
     /// Opens the template dialog on Recording & notes: the menu bar's Edit and New.
     static func editTemplate(creating: Bool = false) {
         show(section: "meetings")
@@ -119,6 +135,10 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
         super.init(window: window)
         window.delegate = self
         Automations.shared.onChange = { [weak self] in self?.push() }
+        // A profile switch (here or from the menu bar): the page reads the Organization side again.
+        NotificationCenter.default.addObserver(forName: Notification.Name("NikxelProfileChanged"), object: nil, queue: .main) { [weak self] _ in
+            self?.app?.refreshERPMenu(); self?.push()
+        }
         config.userContentController.add(self, name: "nx")
         web.navigationDelegate = self
         web.uiDelegate = self
@@ -288,27 +308,36 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
                 let r = CloudSync.orgRequest(method: method, path: path, body: payload)
                 DispatchQueue.main.async { self.reply(id, ["status": r.status, "data": r.data ?? NSNull()]) }
             }
-        case "orgSignIn":
-            // One Google sign-in: Gmail and Calendar for this computer, and who you are for your organization.
-            let id = body["id"] as? Int ?? 0
-            GoogleAuth.shared.identityToken { [weak self] idToken in
-                guard let idToken else { self?.reply(id, ["error": "Google sign-in didn’t finish. Try again."]); return }
-                DispatchQueue.global(qos: .userInitiated).async {
-                    let extra = ["org_name": body["orgName"], "invite": body["invite"]].compactMapValues { ($0 as? String).flatMap { $0.isEmpty ? nil : $0 } }
-                    let error = CloudSync.signIn(idToken: idToken, extra: extra)
-                    cblog("Dashboard: organization sign-in with Google \(error == nil ? "connected" : "failed")")
-                    DispatchQueue.main.async { self?.reply(id, ["error": (error as Any?) ?? NSNull()]); self?.push() }
-                }
-            }
-        case "orgSwitch":
-            // Another of the user's organizations ({org}), or a new ({org_name}) or joined ({invite}) one; no new sign-in.
+        case "orgSignIn", "orgSwitch":
+            // Sign in to an organization with Google: another of the user's orgs ({org}), a new ({org_name}) or joined
+            // ({invite}) one, or (none of those) the one the account is in. A profile that already has an org gets a
+            // new profile for it, never /me/switch; a profile without one signs in itself. Both target the profile
+            // active now, whatever is active when Google or the server answers.
             let id = body["id"] as? Int ?? 0
             let req = ["org": body["org"], "org_name": body["orgName"], "invite": body["invite"]].compactMapValues { ($0 as? String).flatMap { $0.isEmpty ? nil : $0 } }
-            DispatchQueue.global(qos: .userInitiated).async {
-                let error = CloudSync.switchOrg(req)
-                cblog("Dashboard: organization switch \(error == nil ? "done" : "failed")")
-                DispatchQueue.main.async { self.reply(id, ["error": (error as Any?) ?? NSNull()]); self.push() }
+            guard let pid = Profiles.active?.id else { return reply(id, ["error": "Add a profile first."]) }
+            let finish: (String?) -> Void = { error in
+                cblog("Dashboard: organization sign-in \(error == nil ? "done" : "failed")")
+                self.reply(id, ["error": (error as Any?) ?? NSNull()]); self.push()
             }
+            if !req.isEmpty, CloudSync.token(for: pid) != nil {
+                CloudSync.addOrgProfile(extra: req, identity: GoogleAuth.identity, done: finish)
+                return
+            }
+            GoogleAuth.identity(for: pid) { idToken in
+                guard let idToken else { return finish("Google sign-in didn’t finish. Try again.") }
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let error = CloudSync.signIn(idToken: idToken, extra: req, for: pid)
+                    DispatchQueue.main.async { finish(error) }
+                }
+            }
+        case "orgMoved":
+            // Left an org while in others: the server moved this profile's token, so its org is read again.
+            if let pid = Profiles.active?.id {
+                DispatchQueue.global(qos: .userInitiated).async { CloudSync.orgMoved(pid); DispatchQueue.main.async { self.push() } }
+            }
+        case "profile":
+            profileOp(body)
         case "tourMeeting":
             // A tour step that lives inside a meeting summary: the newest one opens, and its page shows the step.
             guard let m = SummaryLibrary.scan().first(where: { $0.kind == "meetings" && $0.file.pathExtension == "html" }) else { return Self.tourResume(skip: false) }
@@ -404,11 +433,11 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
 
     /// Today: the calendar (refetched now and then), the latest day page's open tasks.
     private func today(_ library: [SummaryLibrary.Entry]) -> [String: Any] {
-        if GoogleAuth.shared.isAuthorized, eventsFetched.map({ Date().timeIntervalSince($0) > 300 }) ?? true {
+        if (GoogleAuth.active?.isAuthorized ?? false), eventsFetched.map({ Date().timeIntervalSince($0) > 300 }) ?? true {
             eventsFetched = Date()
             fetchEvents()
         }
-        var out: [String: Any] = ["events": events, "google": GoogleAuth.shared.isAuthorized]
+        var out: [String: Any] = ["events": events, "google": (GoogleAuth.active?.isAuthorized ?? false)]
         if let day = library.first(where: { $0.kind == "daily" && $0.file.pathExtension == "html" }),
            let md = try? String(contentsOf: day.file.deletingPathExtension().appendingPathExtension("md"), encoding: .utf8) {
             out["dayId"] = day.file.path
@@ -419,7 +448,7 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
     }
 
     private func fetchEvents() {
-        GoogleAuth.shared.withAccessToken { [weak self] token in
+        GoogleAuth.withActiveToken { [weak self] token in
             guard let token else { return }
             let iso = ISO8601DateFormatter(), now = Date()
             let end = Calendar.current.date(bySettingHour: 23, minute: 59, second: 59, of: now) ?? now
@@ -591,8 +620,11 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
             "editor": editing.map { e -> [String: Any] in
                 ["title": e.title, "help": e.help, "text": (try? String(contentsOf: e.url, encoding: .utf8)) ?? ""]
             } ?? NSNull(),
-            "erp": ["connected": ERP.isConnected, "waiting": erpWaiting, "problem": erpProblem,
-                    "url": NikxelSettings.erpURL ?? (ERP.isConnected ? ERP.base : "")],
+            "erp": ["connected": ERP.activeHost != nil && ERP.isConnected, "waiting": erpWaiting, "problem": erpProblem,
+                    "url": ERP.activeHost == nil ? "" : ERP.isConnected ? ERP.base : (NikxelSettings.erpURL ?? "")],
+            "profiles": DashboardData.profiles(active: Profiles.active?.id,
+                profiles: Profiles.all().map { ($0.id, $0.name, $0.google, $0.erp, $0.orgName) },
+                accounts: GoogleAuth.all.map(\.email).sorted(), erps: ERP.hosts),
             "templateEditor": template.map { slug -> [String: Any] in
                 ["slug": slug, "name": SummaryTemplates.displayName(for: slug), "shipped": SummaryTemplates.isShipped(slug),
                  "text": (try? String(contentsOf: SummaryTemplates.url(for: slug), encoding: .utf8)) ?? "",
@@ -631,11 +663,11 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
             "projectsRoot": (NikxelSettings.projectsRoot as NSString).abbreviatingWithTildeInPath,
             "status": [
                 "whatsapp": NikxelSettings.whatsappConnected,
-                "google": GoogleAuth.shared.isAuthorized,
+                "google": (GoogleAuth.active?.isAuthorized ?? false),
                 "slack": Slack.isConnected,
                 "reminders": reminders == .fullAccess,
                 "dashboard": CloudSync.token != nil,
-                "erp": NikxelSettings.erpConnected,
+                "erp": ERP.isConnected,
             ],
             "usageToday": UsageLog.line(all),
             "usageAverage": days == 0 ? "" : UsageLog.line(avg),
@@ -735,6 +767,35 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
         }
     }
 
+    /// The profile switcher, Add profile and Connections: switch, add, remove, give a profile a Google
+    /// account, add or disconnect a Google account, disconnect an ERP. Changes that move the active
+    /// profile post NikxelProfileChanged, which pushes fresh state.
+    private func profileOp(_ body: [String: Any]) {
+        let id = body["id"] as? Int ?? 0, pid = body["id"] as? String ?? ""
+        switch body["op"] as? String ?? "" {
+        case "switch": Profiles.setActive(pid)
+        case "add":
+            let name = (body["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty else { return reply(id, ["error": "Give the profile a name."]) }
+            reply(id, ["id": Profiles.create(name).id])
+        case "remove":
+            if Profiles.all().count > 1 { if let g = Profiles.remove(pid) { GoogleAuth.evict(g) }; push() }
+        case "link":
+            if let email = body["email"] as? String { Profiles.setGoogle(email, for: pid); push() }
+        case "googleAdd":
+            // Add profile's "Add another account" names the profile being set up; Connections' doesn't (the active one).
+            GoogleAuth.add(for: (body["pid"] as? String) ?? Profiles.active?.id) { [weak self] email in
+                self?.reply(id, ["email": (email as Any?) ?? NSNull()])
+                self?.push()
+            }
+        case "googleRemove":
+            if let email = body["email"] as? String { Profiles.unlinkGoogle(email); GoogleAuth.evict(email); push() }
+        case "erpRemove":
+            if let host = body["host"] as? String { ERP.with(host: host) { ERP.disconnect() }; app?.refreshERPMenu(); push() }
+        default: break
+        }
+    }
+
     /// Connections → ERP: the address is typed in the page, the sign-in window
     /// opens on it, and the page shows waiting, connected, or what went wrong.
     private func erpOp(_ op: String, url: String) {
@@ -745,18 +806,18 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
                 erpProblem = "That doesn’t look like a web address. Try something like erp.yourcompany.com."
                 return
             }
-            if ERP.isConnected { ERP.disconnect() }   // a new address is a different ERP
             NikxelSettings.erpURL = address.absoluteString
             erpProblem = ""
             erpWaiting = true
-            app?.signInERP { [weak self] ok in
+            app?.signInERP(host: address.host?.lowercased() ?? ERP.host) { [weak self] ok in
                 guard let self = self else { return }
                 self.erpWaiting = false
                 self.erpProblem = ok ? "" : ERP.signInProblem
                 self.push()
             }
         case "cancel":
-            DispatchQueue.global(qos: .userInitiated).async { ERP.quit() }   // the sign-in sees its window gone and reports
+            let h = ERP.address(url)?.host?.lowercased() ?? ERP.host
+            DispatchQueue.global(qos: .userInitiated).async { ERP.with(host: h) { ERP.quit() } }   // the sign-in sees its window gone and reports
         case "disconnect":
             ERP.disconnect()
             erpProblem = ""

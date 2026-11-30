@@ -43,10 +43,7 @@ private struct AgentBackend {
                 // them. No session persistence, or these runs show up in
                 // ~/.claude/projects as if the user had typed them. JSON output
                 // carries the token count and cost (UsageLog).
-                buildArgs: { _ in ["-p", "--allowed-tools", "",
-                                   "--setting-sources", "", "--strict-mcp-config",
-                                   "--disable-slash-commands", "--no-session-persistence",
-                                   "--output-format", "json"] },
+                buildArgs: { _ in MOMGenerator.claudeArgs(lookup: false, selfDir: "", documentsDir: "") },
                 usesStdin: true,
                 parseOutput: { data in
                     guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
@@ -359,11 +356,22 @@ class MOMGenerator {
     // summaries and by LLMResponder for chat replies.
     /// `kind` labels the run in UsageLog. `claudeModel` overrides the model
     /// when the agent is Claude Code; other agents ignore it.
+    /// `lookup` lets Claude Code read Nikxel's self folder and the user's Nikxel documents (the chat only).
     func runPrompt(_ prompt: String, kind: String, claudeModel: String? = nil,
-                   timeout: Double = MOMGenerator.timeoutSec) throws -> String {
+                   timeout: Double = MOMGenerator.timeoutSec, lookup: Bool = false) throws -> String {
         try withFallback { bin, agent in
-            try executeAgent(binary: bin, agent: agent, prompt: prompt, kind: kind, claudeModel: claudeModel, timeout: timeout)
+            try executeAgent(binary: bin, agent: agent, prompt: prompt, kind: kind, claudeModel: claudeModel, timeout: timeout, lookup: lookup)
         }
+    }
+
+    /// Claude Code's flags. Without `lookup` it gets no tools at all. With it, only Read, Grep and Glob exist
+    /// (no shell), and with no allow rule they work only inside the working folder and the `--add-dir`s:
+    /// a read anywhere else (~/.nikxel's sign-ins, say) needs a permission prompt, which -p refuses.
+    static func claudeArgs(lookup: Bool, selfDir: String, documentsDir: String) -> [String] {
+        ["-p"] + (lookup ? ["--tools", "Read,Grep,Glob"] : []) + ["--allowed-tools", "",
+         "--setting-sources", "", "--strict-mcp-config",
+         "--disable-slash-commands", "--no-session-persistence",
+         "--output-format", "json"] + (lookup ? ["--add-dir", selfDir, "--add-dir", documentsDir] : [])
     }
 
     /// Runs `body` on the connected agent, then on each other installed one
@@ -382,12 +390,13 @@ class MOMGenerator {
 
     private func executeAgent(binary: String, agent: CodingAgent, prompt: String, runDir: URL? = nil,
                               kind: String, claudeModel: String? = nil,
-                              timeout: Double = MOMGenerator.timeoutSec) throws -> String {
+                              timeout: Double = MOMGenerator.timeoutSec, lookup: Bool = false) throws -> String {
         // Each run gets its own directory. These used to be fixed names in one
         // shared folder, so two overlapping runs -- easy to trigger by starting
         // a second recording while the first was still summarizing -- wiped
         // each other's logs, leaving nothing to diagnose a failure with.
         let workspace = runDir ?? self.workspace
+        let lookup = lookup && agent == .claude   // the other CLIs get the description inlined instead (ChatContext.prompt)
         try? FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
         let backend = AgentBackend.backend(for: agent)
         let promptDump = workspace.appendingPathComponent("last_prompt.txt")
@@ -401,8 +410,9 @@ class MOMGenerator {
 
         let task = Process()
         task.executableURL = URL(fileURLWithPath: binary)
-        task.currentDirectoryURL = workspace
-        task.arguments = backend.buildArgs(prompt)
+        if lookup { for d in [SelfKnowledge.dir, SelfKnowledge.documents] { try? FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true) } }
+        task.currentDirectoryURL = lookup ? URL(fileURLWithPath: SelfKnowledge.dir) : workspace
+        task.arguments = (lookup ? MOMGenerator.claudeArgs(lookup: true, selfDir: SelfKnowledge.dir, documentsDir: SelfKnowledge.documents) : backend.buildArgs(prompt))
             + (agent == .claude && claudeModel != nil ? ["--model", claudeModel!] : [])
         var env = ProcessInfo.processInfo.environment
         let extraPaths = ["/opt/homebrew/bin", "\(NSHomeDirectory())/.claude/local", "\(NSHomeDirectory())/.opencode/bin", "\(NSHomeDirectory())/.local/bin", "/usr/local/bin", "/opt/local/bin"]

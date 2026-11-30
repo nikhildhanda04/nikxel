@@ -5,6 +5,8 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import { localBlocks, projectBlocks, build, prompt, clickDecision, openTarget, Block, CAP } from "../main/system/chatContext";
+import { selfDir } from "../main/system/selfKnowledge";
+import { claudeArgs } from "../main/recording/momGenerator";
 
 const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const today = new Date();
@@ -64,4 +66,21 @@ test("openTarget: which summary a chat question asks to open", () => {
   assert.equal(openTarget("open the Zebra meeting", lib), null);
   assert.equal(openTarget("what did Piyush say in the last meeting?", lib), null);
   assert.equal(openTarget("open whatsapp", lib), null);
+});
+
+test("ChatContext: the chat looks Nikxel up instead of a fixed guide", () => {
+  const p = prompt("N", [], "q", new Date());
+  assert.ok(!p.includes("HOW NIKXEL WORKS") && p.includes("README.md") && p.includes("git commits") && p.includes(selfDir()));
+  const fb = prompt("N", [], "q", new Date(), "## Connections");
+  assert.ok(fb.includes("## Connections") && !fb.includes("README.md"));
+
+  const off = claudeArgs(false, "/s", "/d");
+  assert.equal(off[off.indexOf("--allowed-tools") + 1], "");
+  assert.ok(!off.includes("--add-dir"));
+  const on = claudeArgs(true, "C:\\Users\\a b\\.nikxel\\self", "/d");
+  assert.equal(on[on.indexOf("--tools") + 1], "Read,Grep,Glob");
+  assert.ok(!off.includes("--tools"));
+  assert.equal(on[on.indexOf("--allowed-tools") + 1], "");   // no allow rule: reads outside the two folders are refused
+  assert.ok(on.includes("C:\\Users\\a b\\.nikxel\\self") && on.includes("/d") && on.filter(a => a === "--add-dir").length === 2);
+  for (const f of ["--setting-sources", "--strict-mcp-config", "--no-session-persistence", "--disable-slash-commands"]) assert.ok(on.includes(f), f);
 });

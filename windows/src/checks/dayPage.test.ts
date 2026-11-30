@@ -93,7 +93,7 @@ test("daily page: tags hidden, every sent item carries its dayItems id, send bar
   assert.equal(ids.length, 3); // "Other" is observations, not work: never sent
   for (const id of ids) assert.match(html, new RegExp(`data-id="${id}"`));
   assert.match(html, /<h1 data-id="headline">/);
-  assert.equal((html.match(/data-id="/g) ?? []).length, ids.length + 1, "none-ish bullets get no id; headline is crossable");
+  assert.equal((html.match(/data-id="/g) ?? []).length, ids.length + 2, "none-ish bullets get no id; headline is crossable; stats row has one");
   assert.match(html, /class="nx-send"/);
   assert.match(html, /class="nx-todo"/, "open-task checkbox still renders");
 });
@@ -133,7 +133,19 @@ test("project tags: hidden on the page, carried in the embedded day, pill in the
 });
 
 test("erpTasksSection", () => {
-  assert.equal(DayLogger.erpTasksSection([{ name: "Sign-out button", project: "Produce POS", stage: "In Progress", deadline: "2026-11-25" }, { name: "X", project: "", stage: "Done", deadline: "" }]),
-    "\n## ERP tasks\n- [[Produce POS]] Sign-out button — In Progress (due 2026-11-25)\n- X — Done\n");
+  assert.equal(DayLogger.erpTasksSection([{ host: "erp.x.com", task: { name: "Sign-out button", project: "Produce POS", stage: "In Progress", deadline: "2026-11-25" } }, { host: "erp.x.com", task: { name: "X", project: "", stage: "Done", deadline: "" } }]),
+    "\n## ERP tasks\n- [[Produce POS]] Sign-out button — In Progress (due 2026-11-25) {@erp:erp.x.com}\n- X — Done {@erp:erp.x.com}\n");
   assert.equal(DayLogger.erpTasksSection([]), "");
+});
+
+test("source tags are hidden; the send bar has the stats row", () => {
+  const md = "## ERP tasks\n- Fix bug — Done {@erp:a.com}\n## Meetings\n- Standup (30m) {@g:hi@nikxel.ai}\n";
+  const html = DayPage.html(md, null, false, true);
+  assert.doesNotMatch(html, /\{@/);
+  const mid = DayPage.html("## Meetings\n- Standup {@g:hi@nikxel.ai} with Ravi (30m)\n- Sync (15m)\n<!--meeting-sources g:hi@nikxel.ai-->\n", null, false, true);
+  assert.doesNotMatch(mid, /\{@|meeting-sources/, "a mid-line tag and the meeting-sources line never show");
+  assert.match(mid, /Standup with Ravi/);
+  assert.match(html, /class="nx-stats" data-id="stats"/);
+  assert.match(html, /Coding and computer time/);
+  assert.doesNotMatch(DayPage.html(md, null, false, false), /class="nx-stats"/);
 });

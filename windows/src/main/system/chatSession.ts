@@ -20,6 +20,8 @@ import { MeetingDetector } from "../whatsapp/meetingDetector";
 import { GoogleAuth } from "../google/googleAuth";
 import * as Gmail from "../google/gmail";
 import * as MailIntent from "../google/mailIntent";
+import { activeProfile, allProfiles } from "./profiles";
+import { inlineFallback } from "./selfKnowledge";
 
 /// One conversation with Nikxel: what the avatar's floating chat runs (and, on
 /// the Mac, the Nikxel window's Chat section). It reads the inbox and the project
@@ -38,8 +40,8 @@ export class ChatSession {
   history: { q: string; a: string }[] = [];
   private waSnapshot = "";   // the latest read of WhatsApp (unread, recent chats, open thread)
   private mailSnapshot = ""; // the inbox at open time, when Gmail is connected
-  private knownMailIds = new Set<string>(); // ids the chat has shown the model; labels only touch these
-  private lastDraftId: string | null = null; // what "send it" sends
+  private knownMailIds = new Map<string, string>(); // id -> account, for what the chat has shown the model; labels only touch these
+  private lastDraft: { id: string; account: string } | null = null; // what "send it" sends
   private files: string[] = [];              // what the user attached in this chat (attachments ids); in every answer's context
   private feed: { feed: any[]; offline: boolean } = { feed: [], offline: true };
   private readonly ready: Promise<void>;
@@ -72,7 +74,7 @@ export class ChatSession {
       { name: "Notes", detail: count("note", "note"), on: has("note") },
       { name: "Projects", detail: this.feed.offline ? "Team dashboard not reachable." : `${new Set(projects.map(p => p.name)).size} projects on your team dashboard.`, on: !this.feed.offline && projects.length > 0 },
       { name: "WhatsApp", detail: this.waSnapshot ? "Unread, recent chats and the open thread." : "Not open or not logged in.", on: !!this.waSnapshot },
-      { name: "Gmail", detail: this.mailSnapshot ? "Your inbox: search, draft, label, send." : (GoogleAuth.shared.isAuthorized ? "Reconnect Google to give me your mail." : "Connect Google to search, draft and tidy mail."), on: !!this.mailSnapshot },
+      { name: "Gmail", detail: this.mailSnapshot ? "Your inbox: search, draft, label, send." : (GoogleAuth.active?.isAuthorized ? "Reconnect Google to give me your mail." : "Connect Google to search, draft and tidy mail."), on: !!this.mailSnapshot },
       { name: "ERP", detail: ERP.isConnected() ? "I read its open tasks live; say “make a task to …” to create one." : "Not connected.", on: ERP.isConnected() },
     ];
   }
@@ -112,15 +114,16 @@ export class ChatSession {
     // then the WhatsApp read, then the written summaries/notes/projects.
     const live = DayLogger.current ? "### right now\n" + (await DayLogger.current.liveContextAsync(MeetingDetector.shared.isInMeeting)) : "";
     // Live connection state, so "is my Gmail connected?" isn't answered from old notes.
-    const g = GoogleAuth.shared, yn = (b: boolean) => b ? "connected" : "not connected";
+    const g = GoogleAuth.active, yn = (b: boolean) => b ? "connected" : "not connected";
     const status = "### connected right now (live; trust this over anything in older notes)\n" +
-      `Google: ${yn(g.isAuthorized)}; Gmail: ${yn(g.isAuthorized && g.hasScope("https://www.googleapis.com/auth/gmail.modify"))}; ` +
-      `Calendar: ${yn(g.isAuthorized && g.hasScope("https://www.googleapis.com/auth/calendar.readonly"))}; ` +
+      `Google: ${yn(!!g?.isAuthorized)}; Gmail: ${yn(!!g?.isAuthorized && g.hasScope("https://www.googleapis.com/auth/gmail.modify"))}; ` +
+      `Calendar: ${yn(!!g?.isAuthorized && g.hasScope("https://www.googleapis.com/auth/calendar.readonly"))}; ` +
       `WhatsApp: ${yn(Settings.whatsappConnected)}; WhatsApp auto-reply: ${Settings.botEnabled ? "on" : "off"}; ` +
       `Slack: ${yn(Slack.isConnected())}; ERP: ${yn(ERP.isConnected())}; Organization: ${yn(CloudSync.token() !== null)}` +
+      `\nProfiles: ${allProfiles().map(p => p.name + (p.id === activeProfile()?.id ? " (active)" : "")).join(", ")}` +
       (ERP.isConnected() ? "\nWith ERP connected, I read its open tasks live (below, when the question is about tasks) and I create a task when asked to make or draft one. Never say I can't reach the ERP." : "");
     // ERP tasks as they are now, when the question (or automation) is about them.
-    const erp = ERP.asksAboutTasks(text) ? await ERP.openTasksBlock() : "";
+    const erp = ERP.asksAboutTasks(text) ? await ERP.openTasksBlockAll() : "";
     // What they attached comes first after who they are: it's what the question is usually about.
     const fileBlocks = attached.map(f => Attachments.block(f)).filter((b): b is string => !!b).join("\n\n");
     let context = [Settings.userContextBlock, fileBlocks, attach, live, status, erp, named, this.waSnapshot, this.mailSnapshot,
@@ -136,7 +139,12 @@ export class ChatSession {
     if (ERP.looksLikeTaskRequest(text)) return finish(await ChatSession.makeERPTask(text, context, today, this.agent), true);
     try {
       // An automation writes more (an SOP, a follow-up email) and nobody's waiting on it.
-      const a = (await this.agent.runPrompt(prompt(context, history, text, today), "chat", automation ? "sonnet" : "haiku", automation ? 180 : 30)).trim();
+      // The chat looks Nikxel and the user's files up itself (Claude Code); other AI tools get the description inlined.
+      const lookup = !automation && Settings.connectedAgent === "claude";
+      const ask = (look: boolean) => this.agent.runPrompt(prompt(context, history, text, today, look || automation ? "" : inlineFallback()),
+        "chat", automation ? "sonnet" : "haiku", automation ? 180 : 60, look);
+      // A Claude Code too old for the lookup flags fails the run; answer the old way instead.
+      const a = (lookup ? await ask(true).catch(() => ask(false)) : await ask(false)).trim();
       cblog(`ChatSession: ${context.length} chars of context, answered`);
       return finish(a, true);
     } catch (e) {
@@ -162,7 +170,8 @@ export class ChatSession {
     const r = await ERP.createTaskFromDraft(draft);
     if (!r.url) return r.error ?? "ERP didn't create the task.";
     void shell.openExternal(r.url);
-    let line = `Created “${draft.title}” in ERP`;
+    // Names where it went: the profile (when there are several) and the ERP's host.
+    let line = `Created “${draft.title}” in ${allProfiles().length > 1 ? (activeProfile()?.name ?? "") + " " : ""}ERP (${ERP.hostOf()})`;
     if (draft.assignee) line += ` · for ${draft.assignee}`;
     if (draft.reviewer) line += ` · reviewer ${draft.reviewer}`;
     if (draft.project) line += ` · ${draft.project}`;
@@ -175,12 +184,12 @@ export class ChatSession {
   private async handleMail(text: string, context: string, history: { q: string; a: string }[], today: Date): Promise<MailOutcome> {
     const reply = (t: string): MailOutcome => ({ kind: "reply", text: t });
     if (MailIntent.isSendCommand(text)) {
-      if (!this.lastDraftId) return reply("There's no draft from this chat to send.");
-      if (!(await Gmail.sendDraft(this.lastDraftId))) return reply("Gmail didn't send it. The draft is still in your Drafts.");
-      this.lastDraftId = null;
+      if (!this.lastDraft) return reply("There's no draft from this chat to send.");
+      if (!(await Gmail.sendDraft(this.lastDraft.id, this.lastDraft.account))) return reply("Gmail didn't send it. The draft is still in your Drafts.");
+      this.lastDraft = null;
       return reply("Sent.");
     }
-    if (!MailIntent.looksLikeMail(text) || !GoogleAuth.shared.isAuthorized) return { kind: "none" };
+    if (!MailIntent.looksLikeMail(text) || !GoogleAuth.all.some(g => g.isAuthorized)) return { kind: "none" };
     if (!Gmail.isReady()) return reply("Reconnect Google from the Nikxel menu to give me your mail.");
     let routed: string;
     try {
@@ -192,27 +201,34 @@ export class ChatSession {
         return { kind: "none" };
       case "search": {
         const found = await Gmail.search(a.query);
-        for (const m of found) this.knownMailIds.add(m.id);
-        return { kind: "context", text: MailIntent.searchBlock(a.query, found) };
+        for (const m of found) this.knownMailIds.set(m.id, m.account);
+        return { kind: "context", text: MailIntent.searchBlock(a.query, found, Gmail.accounts().length > 1) };
       }
       case "draft": {
-        const original = a.draft.replyTo && this.knownMailIds.has(a.draft.replyTo) ? await Gmail.message(a.draft.replyTo) : null;
+        const replyAccount = a.draft.replyTo ? this.knownMailIds.get(a.draft.replyTo) : undefined;
+        const original = a.draft.replyTo && replyAccount ? await Gmail.message(a.draft.replyTo, replyAccount) : null;
         const draft = { ...a.draft };
         if (original) {
           if (!draft.to) draft.to = original.from;
           if (!draft.subject) draft.subject = /^re:/i.test(original.subject) ? original.subject : `Re: ${original.subject}`;
         }
         if (!draft.to) return reply("Who should it go to? Give me a name from your mail or an address.");
-        const made = await Gmail.createDraft(draft, original);
+        const account = MailIntent.draftAccount(original?.account, GoogleAuth.active?.email);
+        if (!account) return reply(`${activeProfile()?.name ?? "This profile"} has no Google account yet. Connect one under Connections to draft new mail from it.`);
+        const made = await Gmail.createDraft(draft, original, account);
         if (!made) return reply("Gmail didn't save the draft.");
-        this.lastDraftId = made.draftId;
-        void shell.openExternal(`https://mail.google.com/mail/u/0/#drafts?compose=${made.messageId}`);
-        return reply(`Draft to ${draft.to} — “${draft.subject}”. Opened in Gmail; say “send it” to send.`);
+        this.lastDraft = { id: made.draftId, account };
+        void shell.openExternal(MailIntent.draftLink(account, made.messageId));
+        return reply(`Draft from ${account} to ${draft.to} — “${draft.subject}”. Opened in Gmail; say “send it” to send.`);
       }
       case "label": {
         const known = a.ids.filter(id => this.knownMailIds.has(id));
         if (!known.length) return reply("I couldn't tell which emails you meant.");
-        if (!(await Gmail.modify(known, a.op))) return reply("Gmail didn't make that change.");
+        const byAccount = new Map<string, string[]>();
+        for (const id of known) { const acc = this.knownMailIds.get(id)!; byAccount.set(acc, [...(byAccount.get(acc) ?? []), id]); }
+        for (const [acc, list] of byAccount) {
+          if (!(await Gmail.modify(list, a.op, acc))) return reply("Gmail didn't make that change.");
+        }
         const verb = { archive: "Archived", read: "Marked read:", unread: "Marked unread:", star: "Starred" }[a.op];
         return reply(`${verb} ${known.length} email${known.length === 1 ? "" : "s"}.`);
       }
@@ -224,8 +240,8 @@ export class ChatSession {
     if (!Gmail.isReady()) return "";
     try {
       const { unread, recent } = await Gmail.inbox();
-      for (const m of [...unread, ...recent]) this.knownMailIds.add(m.id);
-      return MailIntent.contextBlock(unread, recent);
+      for (const m of [...unread, ...recent]) this.knownMailIds.set(m.id, m.account);
+      return MailIntent.contextBlock(unread, recent, Gmail.accounts().length > 1);
     } catch { return ""; }
   }
 

@@ -1,6 +1,8 @@
 import * as fs from "fs";
 import * as crypto from "crypto";
-import { nikxelPath, writeAtomic, readText } from "../core/paths";
+import * as path from "path";
+import { writeAtomic, readText } from "../core/paths";
+import { activeProfile, allProfiles, profileForSource, upsertProfile, removeProfile, setActive, profileHome } from "./profiles";
 
 /// Pairs this PC with the org dashboard and pushes the derived work summary.
 /// DATA BOUNDARY: the only things that ever leave are {kind, date, headline, items:[{id,section,what,type,minutes,details,project}]}, sent on the user's Send click
@@ -8,11 +10,13 @@ import { nikxelPath, writeAtomic, readText } from "../core/paths";
 /// (never the transcript or audio), plus the device token as bearer. Never logs, twin, erp.md, raw activity or email.
 /// Port of CloudSync.swift.
 
-export interface DayItem { id: string; section: string; what: string; type: string; minutes: number; details: string[]; project: string }
+export interface DayItem { id: string; section: string; what: string; type: string; minutes: number; details: string[]; project: string; source: string }
 /// Resolves the parsed JSON body on 2xx, null on any failure.
 export type Poster = (path: string, body: unknown, bearer: string | null) => Promise<any | null>;
 /// Resolves the parsed JSON body on 2xx, null on any failure.
 export type Getter = (path: string, bearer: string | null) => Promise<any | null>;
+/// The status and parsed body of a POST, null when the server can't be reached.
+export type StatusPoster = (path: string, body: unknown, bearer: string | null) => Promise<{ status: number; data: any } | null>;
 export interface Project { id: string; name: string }
 
 /// The sections that are sent (work and meetings; never chats or open tasks),
@@ -22,12 +26,19 @@ const SECTION_TYPES: Record<string, string> = { "what you worked on": "other", "
 export class CloudSync {
   /// Production dashboard API; set NIKXEL_BACKEND to point at a local dev server.
   static backendBase(): string { return process.env.NIKXEL_BACKEND || "https://nikxel-api.viziontools.com"; }
-  static tokenFile(): string { return nikxelPath("cloud-token"); }
+  static tokenFile(id: string): string { return path.join(profileHome.dir, "cloud", id); }
 
-  static token(): string | null {
-    const t = (readText(CloudSync.tokenFile()) ?? "").trim();
+  /// One device token per profile (cloud/<id>); null when that profile isn't connected to an org.
+  static tokenFor(profileId: string): string | null {
+    const t = (readText(CloudSync.tokenFile(profileId)) ?? "").trim();
     return t === "" ? null : t;
   }
+  static token(): string | null { const p = activeProfile(); return p ? CloudSync.tokenFor(p.id) : null; }
+
+  static httpSend: StatusPoster = async (p, body, bearer) => {
+    const res = await CloudSync.send(p, body, bearer);
+    return res ? { status: res.status, data: await res.json().catch(() => null) } : null;
+  };
 
   /// The raw response, null when the server can't be reached.
   static async send(p: string, body: unknown, bearer: string | null): Promise<Response | null> {
@@ -47,60 +58,92 @@ export class CloudSync {
     return await res.json().catch(() => ({}));
   };
 
-  static async pair(code: string, post: Poster = CloudSync.httpPost): Promise<boolean> {
+  /// Pairs profile `profileId` (the active one when the code was typed, captured then).
+  static async pair(code: string, post: Poster = CloudSync.httpPost, get: Getter = CloudSync.httpGet, profileId: string | null = activeProfile()?.id ?? null): Promise<boolean> {
     const c = code.trim();
-    if (!c) return false;
+    if (!c || !profileId) return false;
     const r = await post("/api/pair", { code: c }, null);
     if (!r || typeof r.deviceToken !== "string" || !r.deviceToken) return false;
-    return CloudSync.save(r.deviceToken);
+    if (!CloudSync.save(r.deviceToken, profileId)) return false;
+    await CloudSync.fillOrg(profileId, get);
+    return true;
   }
 
   /// "Sign in with Google" in the Organization side: Google's ID token (who the user is) for a
   /// device token, in place of a pairing code. The ID token is all that's sent; the Gmail and
   /// Calendar tokens it came with stay in ~/.nikxel. null when connected, else what to tell them.
   /// Port of CloudSync.signIn. `extra` starts an organization ({org_name}) or joins one ({invite}).
-  static async signIn(idToken: string, extra: Record<string, string> = {}): Promise<string | null> {
-    let status = 0, obj: Record<string, unknown> | null = null;
-    try {
-      const res = await fetch(CloudSync.backendBase() + "/api/auth/app", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...extra, id_token: idToken }), signal: AbortSignal.timeout(20_000),
-      });
-      status = res.status; obj = await res.json().catch(() => null) as Record<string, unknown> | null;
-    } catch { return "Couldn’t reach your organization’s server. Check your internet, then try again."; }
+  /// The token goes to profile `profileId`: the one that started the sign-in, not whichever is active when it answers.
+  static async signIn(idToken: string, extra: Record<string, string>, profileId: string, send: StatusPoster = CloudSync.httpSend, get: Getter = CloudSync.httpGet): Promise<string | null> {
+    const r = await send("/api/auth/app", { ...extra, id_token: idToken }, null);
+    if (!r) return "Couldn’t reach your organization’s server. Check your internet, then try again.";
+    const { status, data: obj } = r;
     if (status === 403) return "Your Google account isn’t in an organization yet. Start one below, or paste an invite link from your admin.";
     if (status === 404) return "That invite link doesn’t work any more. Ask your admin for a new one.";
     if (status === 503) return "Your organization’s server isn’t set up for Google sign-in yet. Use a pairing code for now.";
-    if (status >= 200 && status < 300 && typeof obj?.deviceToken === "string" && CloudSync.save(obj.deviceToken)) return null;
+    if (status >= 200 && status < 300 && typeof obj?.deviceToken === "string" && CloudSync.save(obj.deviceToken, profileId, typeof obj.org === "string" ? obj.org : undefined, extra.org)) { await CloudSync.fillOrg(profileId, get); return null; }
     return "Sign-in didn’t work" + (typeof obj?.error === "string" ? ` (${obj.error})` : "") + ". Try again.";
   }
 
-  /// Switches this computer to another of the user's organizations ({org}: its id), or starts ({org_name})
-  /// or joins ({invite}) one, without signing in again: the server swaps this device's token for one there.
-  /// null when done, else what to tell them.
-  static async switchOrg(body: Record<string, string>): Promise<string | null> {
-    const tok = CloudSync.token();
-    if (!tok) return "Connect this computer to your organization first.";
-    let status = 0, obj: Record<string, unknown> | null = null;
+  /// Stores the token for profile `profileId` and records which org it is for. orgId is null when unknown
+  /// (a pairing code, or a new or joined org: the server returns only the name).
+  private static save(token: string, profileId: string, org?: string, orgId?: string): boolean {
+    const p = allProfiles().find(x => x.id === profileId);
+    if (!token || !p) return false;
     try {
-      const res = await fetch(CloudSync.backendBase() + "/api/me/switch", {
-        method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${tok}` }, body: JSON.stringify(body), signal: AbortSignal.timeout(20_000),
-      });
-      status = res.status; obj = await res.json().catch(() => null) as Record<string, unknown> | null;
-    } catch { return "Couldn’t reach your organization’s server. Check your internet, then try again."; }
-    if (status === 404) return body.invite ? "That invite link doesn’t work any more. Ask your admin for a new one." : "You’re not in that organization any more.";
-    if (status >= 200 && status < 300 && typeof obj?.deviceToken === "string" && CloudSync.save(obj.deviceToken)) return null;
-    return "That didn’t work" + (typeof obj?.error === "string" ? ` (${obj.error})` : "") + ". Try again.";
+      writeAtomic(CloudSync.tokenFile(p.id), token);
+      fs.chmodSync(CloudSync.tokenFile(p.id), 0o600); // best-effort on Windows
+    } catch { /* chmod unsupported */ }
+    for (const f of [CloudSync.projectsFile(p.id), CloudSync.projectFeedFile(p.id)]) try { fs.rmSync(f, { force: true }); } catch { /* best-effort */ } // this profile's last org's project names; others keep theirs
+    if (CloudSync.tokenFor(p.id) !== token) return false;
+    upsertProfile({ ...p, orgId: orgId ?? null, orgName: org ?? p.orgName });
+    return true;
   }
 
-  private static save(token: string): boolean {
-    if (!token) return false;
-    try {
-      writeAtomic(CloudSync.tokenFile(), token);
-      fs.chmodSync(CloudSync.tokenFile(), 0o600); // best-effort on Windows
-    } catch { /* chmod unsupported */ }
-    try { fs.rmSync(CloudSync.projectsFile(), { force: true }); } catch { /* best-effort */ } // the last user's project names
-    try { fs.rmSync(CloudSync.projectFeedFile(), { force: true }); } catch { /* best-effort */ }
-    return CloudSync.token() === token;
+  /// Fills orgId/orgName from GET /api/org with this profile's device token when it has a token but no orgId
+  /// (paired by code, org_name, invite, or migrated).
+  static async fillOrg(profileId: string, get: Getter = CloudSync.httpGet): Promise<void> {
+    const p = allProfiles().find(x => x.id === profileId), tok = CloudSync.tokenFor(profileId);
+    if (!p || p.orgId || !tok) return;
+    const o = (await get("/api/org", tok))?.org;
+    if (typeof o?.id !== "string") return;
+    const orgName = typeof o.name === "string" ? o.name : p.orgName;
+    upsertProfile({ ...p, orgId: o.id, orgName, name: p.name === "Personal" && orgName ? orgName : p.name }); // the migrated profile takes its org's name
+  }
+
+  /// The server moved this profile's device token to another org (Leave while in others): the old org id,
+  /// and that org's cached project names, go; the new org is read.
+  static async orgMoved(profileId: string, get: Getter = CloudSync.httpGet): Promise<void> {
+    const p = allProfiles().find(x => x.id === profileId);
+    if (!p) return;
+    for (const f of [CloudSync.projectsFile(p.id), CloudSync.projectFeedFile(p.id)]) try { fs.rmSync(f, { force: true }); } catch { /* best-effort */ }
+    upsertProfile({ ...p, orgId: null });
+    await CloudSync.fillOrg(profileId, get);
+  }
+
+  /// Another organization for the same Google account gets its own profile, signed in with its own device token
+  /// (never /me/switch, which would revoke this profile's token): picking one of the user's orgs (`extra` {org}),
+  /// or starting ({org_name}) or joining ({invite}) one from a profile that already has an org. An org that
+  /// already has a profile just becomes active. `identity` hands over the new profile's Google ID token
+  /// (GoogleAuth.identityFor); on any failure the new profile goes and the previous one is active again.
+  /// null when done, else what to tell them.
+  static async addOrgProfile(extra: Record<string, string>, identity: (profileId: string) => Promise<string | null>, send: StatusPoster = CloudSync.httpSend, get: Getter = CloudSync.httpGet): Promise<string | null> {
+    for (const x of allProfiles()) await CloudSync.fillOrg(x.id, get); // so an org entered by code, invite or migration is recognised
+    const have = extra.org ? allProfiles().find(x => x.orgId === extra.org) : undefined;
+    if (have) { if (have.id !== activeProfile()?.id) setActive(have.id); return null; }
+    const prev = activeProfile();
+    if (!prev) return "Connect this computer to your organization first.";
+    const id = crypto.randomUUID().replace(/-/g, "").slice(0, 8);
+    upsertProfile({ id, name: "Organization", google: prev.google === "_pending" ? null : prev.google, erp: null, orgId: null, orgName: null });
+    setActive(id);
+    const fail = (msg: string) => { removeProfile(id); setActive(prev.id); return msg; };
+    const t = await identity(id);
+    if (!t) return fail("Google sign-in didn’t finish. Try again.");
+    const err = await CloudSync.signIn(t, extra, id, send, get);
+    if (err) return fail(err);
+    const p = allProfiles().find(x => x.id === id);
+    if (p?.orgName) upsertProfile({ ...p, name: p.orgName });
+    return null;
   }
 
   static readonly types = new Set(["coding", "shipped", "meeting", "research", "learning", "writing", "review", "planning", "comms", "other"]);
@@ -112,12 +155,12 @@ export class CloudSync {
     return crypto.createHash("sha256").update(section + "\n" + what.toLowerCase()).digest("hex").slice(0, 12);
   }
 
-  /// Sends the day (minus `skip` ids; "headline" drops the headline) as kind "day". False on no token, no items (unless allowEmpty: retracts a sent day) or failed POST.
-  static async pushDay(summary: string, day: string, skip: Set<string>, stats: Record<string, number> | null = null, post: Poster = CloudSync.httpPost, allowEmpty = false): Promise<boolean> {
-    const tok = CloudSync.token();
+  /// Sends the day (minus `skip` ids; "headline" drops the headline) as kind "day" with `tok`: the device token of the
+  /// org it was opened for, taken when the request started. False on no token, no items (unless allowEmpty: retracts a sent day) or failed POST.
+  static async pushDay(tok: string | null, summary: string, day: string, skip: Set<string>, stats: Record<string, number> | null = null, post: Poster = CloudSync.httpPost, allowEmpty = false): Promise<boolean> {
     if (!tok) return false;
     const { headline, items: all } = CloudSync.dayItems(summary);
-    const items = all.filter((i) => !skip.has(i.id));
+    const items = all.filter((i) => !skip.has(i.id)).map(({ source: _s, ...rest }) => rest); // source is local, never sent
     if (items.length === 0 && !allowEmpty) return false;
     const body: Record<string, unknown> = { kind: "day", date: day, headline: skip.has("headline") ? "" : headline, items };
     if (stats && Object.keys(stats).length) body.stats = stats; // measured tiles, so the dashboard matches the day page
@@ -172,32 +215,37 @@ export class CloudSync {
     } catch { return { status: 0, data: null }; }
   }
 
-  /// Forgets this computer's pairing and the team's names cached for tags.
+  /// Forgets the active profile's pairing and the team's names cached for tags; other profiles keep theirs.
   static unpair(): void {
-    for (const f of [CloudSync.tokenFile(), CloudSync.projectsFile(), CloudSync.projectFeedFile()]) try { fs.rmSync(f, { force: true }); } catch { /* already gone */ }
+    const p = activeProfile();
+    if (!p) return;
+    for (const f of [CloudSync.tokenFile(p.id), CloudSync.projectsFile(p.id), CloudSync.projectFeedFile(p.id)]) try { fs.rmSync(f, { force: true }); } catch { /* already gone */ }
+    upsertProfile({ ...p, orgId: null, orgName: null });
   }
 
-  static projectsFile(): string { return nikxelPath("projects.json"); }
+  static projectsFile(id = activeProfile()?.id ?? ""): string { return path.join(profileHome.dir, `projects-${id}.json`); }
 
   /// The user's dashboard projects (for [[Project]] tags and Share to project). The last good list
-  /// (projects.json) when the dashboard can't be reached; [] when unpaired or never fetched.
-  static async projects(get: Getter = CloudSync.httpGet): Promise<Project[]> {
-    const tok = CloudSync.token();
+  /// (projects-<profileId>.json) when the dashboard can't be reached; [] when unpaired or never fetched.
+  /// `profileId` picks another profile's org than the active one.
+  static async projects(get: Getter = CloudSync.httpGet, profileId?: string): Promise<Project[]> {
+    const pid = profileId ?? activeProfile()?.id ?? "";
+    const tok = CloudSync.tokenFor(pid);
     if (!tok) return [];
     const parse = (v: unknown): Project[] | null => Array.isArray(v)
       ? v.filter((r) => r && typeof r.id === "string" && typeof r.name === "string").map((r) => ({ id: r.id, name: r.name }))
       : null;
     const fresh = parse(await get("/api/device/projects", tok));
     if (fresh) {
-      try { writeAtomic(CloudSync.projectsFile(), JSON.stringify(fresh)); } catch { /* cache is best-effort */ }
+      try { writeAtomic(CloudSync.projectsFile(pid), JSON.stringify(fresh)); } catch { /* cache is best-effort */ }
       return fresh;
     }
-    try { return parse(JSON.parse(readText(CloudSync.projectsFile()) ?? "null")) ?? []; } catch { return []; }
+    try { return parse(JSON.parse(readText(CloudSync.projectsFile(pid)) ?? "null")) ?? []; } catch { return []; }
   }
 
-  static projectFeedFile(): string { return nikxelPath("project-feed.json"); }
+  static projectFeedFile(id = activeProfile()?.id ?? ""): string { return path.join(profileHome.dir, `project-feed-${id}.json`); }
 
-  /// The last 14 days of the user's project work (chat context). Cached to project-feed.json; the cache when the
+  /// The last 14 days of the user's project work (chat context). Cached to project-feed-<profileId>.json; the cache when the
   /// dashboard can't be reached. offline is true only when neither is available; { feed: [], offline: false } when unpaired.
   static async projectFeed(get: Getter = CloudSync.httpGet): Promise<{ feed: any[]; offline: boolean }> {
     const tok = CloudSync.token();
@@ -223,8 +271,9 @@ export class CloudSync {
 
   /// Sends a meeting's minutes to one of the user's projects; re-sharing the same meeting replaces it.
   /// False on no token or failed POST (404 when the user isn't on that project).
-  static async shareMeeting(projectID: string, meetingID: string, title: string, date: string, body: string, post: Poster = CloudSync.httpPost): Promise<boolean> {
-    const tok = CloudSync.token();
+  /// `profileId` sends it to that profile's org instead of the active one.
+  static async shareMeeting(projectID: string, meetingID: string, title: string, date: string, body: string, post: Poster = CloudSync.httpPost, profileId?: string): Promise<boolean> {
+    const tok = profileId ? CloudSync.tokenFor(profileId) : CloudSync.token();
     if (!tok) return false;
     return (await post(`/api/projects/${encodeURIComponent(projectID)}/meetings`, { meeting_id: meetingID, title, date, body }, tok)) !== null;
   }
@@ -250,6 +299,9 @@ export class CloudSync {
       if (line.startsWith("- ") || line.startsWith("* ")) {
         open = false;
         let text = line.slice(2).replace(/\*\*/g, "");
+        const tg = /\{@([^}]*)\}/.exec(text); // a {@…} tag, wherever the model left it, is kept as `source`, not part of what
+        const source = tg ? tg[1] : "";
+        text = text.replace(/[ \t]*\{@[^}]*\}/g, "");
         let type = base;
         // Any [word] tag is hidden on the daily page, so strip it here; unknown ones keep the default type.
         const tag = /^\[([a-z]+)\]\s*/.exec(text);
@@ -268,13 +320,52 @@ export class CloudSync {
           .replace(/^[ —\-–:,;]+|[ —\-–:,;]+$/g, "");
         const low = what.toLowerCase();
         if (what.length < 3 || CloudSync.isNone(low) || ["none today", "nothing", "no calls", "no tasks"].some((p) => low.startsWith(p))) continue;
-        out.push({ id: CloudSync.itemID(section, what), section, what, type, minutes, details: [], project });
+        out.push({ id: CloudSync.itemID(section, what), section, what, type, minutes, details: [], project, source });
         open = true;
       } else if (open && /^\s+[-*] /.test(line)) {
         out[out.length - 1].details.push(line.trim().slice(2).replace(/\*\*/g, ""));
       }
     }
     return { headline, items: out };
+  }
+
+  /// Items whose source the active profile doesn't own but another profile does: unticked the first time a day is sent to
+  /// this org. `meetingSources` (the day's `<!--meeting-sources-->` marker) fails closed: when any of the day's meetings
+  /// was another profile's, untagged meeting items start unticked too (the model may have dropped their tag).
+  /// Other untagged items, and sources no profile owns, stay ticked.
+  static defaultSkip(items: DayItem[], meetingSources: string[] = []): string[] {
+    const me = activeProfile()?.id;
+    const other = (s: string) => { const o = s ? profileForSource(s) : undefined; return !!o && o.id !== me; };
+    const unsure = meetingSources.some(other);
+    return items.filter(i => other(i.source) || (unsure && i.section === "meetings" && !i.source)).map(i => i.id);
+  }
+
+  /// The hidden line DayLogger adds to a day's .md: every Google account the day's meetings came from
+  /// ("g:<email>"), written by the app, not the model. Empty when no meeting had one.
+  static meetingSourcesMarker(sources: string[]): string {
+    const u = [...new Set(sources)];
+    return u.length ? `\n<!--meeting-sources ${u.join(",")}-->\n` : "";
+  }
+
+  /// An edited day keeps the meeting-sources line the model may have dropped.
+  static keepMeetingSources(old: string, edited: string): string {
+    return CloudSync.meetingSources(edited).length ? edited : edited + CloudSync.meetingSourcesMarker(CloudSync.meetingSources(old));
+  }
+
+  static meetingSources(md: string): string[] {
+    const m = /<!--meeting-sources ([^>]*)-->/.exec(md);
+    return m ? m[1].split(",").map(s => s.trim()).filter(Boolean) : [];
+  }
+
+  /// The tiles sent with a day: meetings and their minutes from the ticked meeting items (an owner <!--stat--> marker
+  /// still wins for the count); coding/computer/messages (`today`) only while the "stats" row is ticked.
+  static sentStats(markers: Record<string, number>, items: DayItem[], skip: Set<string>, today: Record<string, number>): Record<string, number> {
+    const s = { ...markers };
+    const meets = items.filter(i => i.section === "meetings" && !skip.has(i.id));
+    if (meets.length) { s.meetings = markers.meetings ?? meets.length; s.meetingMinutes = meets.reduce((a, i) => a + i.minutes, 0); }
+    if (skip.has("stats")) { delete s.coding; delete s.computer; delete s.messages; }
+    else for (const [k, v] of Object.entries(today)) if (s[k] === undefined) s[k] = v;
+    return s;
   }
 
   /// Same rule as NoteExporter.isNone (kept local so this file stands alone).

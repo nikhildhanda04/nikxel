@@ -5,6 +5,9 @@ import { richHtml } from "../recording/markdown";
 import { Settings } from "../core/settings";
 import { TwinProfile } from "./twinProfile";
 import { chromeUserAgent } from "../whatsapp/chromeWhatsApp";
+import { activeProfile, allProfiles, setActiveERP, profileHome } from "./profiles";
+import * as fs from "fs";
+import * as path from "path";
 
 /// Talks to the company's Odoo ERP over its web JSON-RPC — no API key and no
 /// resident browser. A visible Electron window opens exactly once, for the
@@ -14,12 +17,50 @@ import { chromeUserAgent } from "../whatsapp/chromeWhatsApp";
 /// a plain HTTPS call carrying that cookie — so nothing runs in the background.
 /// The session lasts months. The Mac equivalent is src/ERP.swift.
 
-export const PARTITION = "persist:nikxel-erp";
+export const partition = (host?: string): string => `persist:nikxel-erp-${hostOf(host)}`;
 
-/// The connected ERP's origin ("https://erp.example.com"). Forklyft's was the
-/// only one before the address became a setting, so it stays the fallback.
-export function base(): string { return origin(Settings.erpURL) ?? "https://erp.forklyft.in"; }
-function host(): string { return new URL(base()).hostname; }
+/// Every function below takes an optional `host` (the Mac's `ERP.with(host:)`, threaded through
+/// since there is no thread-local). Resolution: that host, the active profile's ERP, the typed
+/// address in settings, then Forklyft (the only ERP before the address became a setting).
+export function activeHost(): string | null { return activeProfile()?.erp ?? null; }
+export function hostOf(host?: string): string {
+  const o = origin(Settings.erpURL);
+  return host ?? activeHost() ?? (o ? new URL(o).hostname : "erp.forklyft.in");
+}
+/// The ERP's origin ("https://erp.example.com").
+export function base(host?: string): string {
+  const h = hostOf(host), o = origin(Settings.erpURL);
+  return o && new URL(o).hostname === h ? o : "https://" + h; // keeps a typed scheme/port
+}
+const dir = (h: string) => path.join(profileHome.dir, "erp", h);
+
+/// Every ERP a profile references that holds a session.
+export function hosts(): string[] {
+  const root = path.join(profileHome.dir, "erp");
+  let names: string[] = [];
+  try { names = fs.readdirSync(root); } catch { /* none yet */ }
+  const used = new Set(allProfiles().map(x => x.erp));
+  return names.filter(h => used.has(h) && !!storedSession(h)).sort();
+}
+
+/// The Odoo session cookie captured at sign-in, or "". Lives in a 0600 file (same as the Mac),
+/// not settings.json. A session an older build kept in settings moves in once, to the active ERP.
+export function storedSession(host?: string): string {
+  const legacy = Settings.erpSession;
+  if (legacy) {
+    const f = path.join(dir(activeHost() ?? "erp.forklyft.in"), "session");
+    if (!fs.existsSync(f)) setSession(legacy, activeHost() ?? "erp.forklyft.in");
+    Settings.erpSession = "";
+  }
+  try { return fs.readFileSync(path.join(dir(hostOf(host)), "session"), "utf8").trim(); } catch { return ""; }
+}
+function setSession(v: string, host?: string): void {
+  const f = path.join(dir(hostOf(host)), "session");
+  if (!v) { fs.rmSync(f, { force: true }); return; }
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f, v);
+  try { fs.chmodSync(f, 0o600); } catch { /* Windows ignores modes */ }
+}
 /// Why the last sign-in didn't connect, for the Connections page.
 export let signInProblem = "";
 
@@ -39,16 +80,15 @@ export function address(input: string): URL | null {
 export function origin(input: string): string | null { return address(input)?.origin ?? null; }
 
 /// A cookie set for the ERP's host or a parent of it (".example.com").
-export function cookieIsOurs(domain: string): boolean {
-  const d = (domain ?? "").replace(/^\.+|\.+$/g, "").toLowerCase(), h = host();
+export function cookieIsOurs(domain: string, host?: string): boolean {
+  const d = (domain ?? "").replace(/^\.+|\.+$/g, "").toLowerCase(), h = hostOf(host);
   return !!d && (h === d || h.endsWith("." + d));
 }
 
-/// Forgets the session (the address stays, for reconnecting).
-export function disconnect(): void {
-  Settings.erpSession = "";
-  Settings.erpConnected = false;
-  void session.fromPartition(PARTITION).clearStorageData({ storages: ["cookies"] }).catch(() => { /* nothing to clear */ });
+/// Forgets that host's session (the address stays, for reconnecting).
+export function disconnect(host?: string): void {
+  setSession("", host);
+  void Promise.resolve().then(() => session.fromPartition(partition(host)).clearStorageData({ storages: ["cookies"] })).catch(() => { /* nothing to clear */ });
 }
 
 /// Closes the sign-in window; signIn sees it gone and reports.
@@ -58,21 +98,21 @@ let win: BrowserWindow | null = null;
 
 function delay(ms: number): Promise<void> { return new Promise(r => setTimeout(r, ms)); }
 
-export function isConnected(): boolean { return Settings.erpConnected && !!Settings.erpSession; }
+export function isConnected(host?: string): boolean { return !!storedSession(host); }
 
 /// Whether the stored session still logs in right now (a cheap HTTP check).
 /// Lets Assign tell a real sign-out apart from a transient hiccup and ask the
 /// user to reconnect instead of failing opaquely.
-export async function hasLiveSession(): Promise<boolean> {
-  if (!Settings.erpSession) return false;
-  return ((await sessionUID()) ?? 0) > 0;
+export async function hasLiveSession(host?: string): Promise<boolean> {
+  if (!storedSession(host)) return false;
+  return ((await sessionUID(host)) ?? 0) > 0;
 }
 
 // MARK: - Session
 
 /// The signed-in user's Odoo uid, or null when logged out or unreachable.
-async function sessionUID(): Promise<number | null> {
-  const resp = await post("/web/session/get_session_info", {}, 10000);
+async function sessionUID(host?: string): Promise<number | null> {
+  const resp = await post("/web/session/get_session_info", {}, 10000, host);
   const result = resp && (resp.result as Record<string, unknown> | undefined);
   return result && typeof result.uid === "number" ? result.uid : null;
 }
@@ -80,20 +120,19 @@ async function sessionUID(): Promise<number | null> {
 /// Clears the session on a confirmed sign-out, so the menu and Assign buttons
 /// reflect that the user must reconnect. Only on a real Odoo SessionExpired —
 /// never on a transient network failure.
-function markDisconnected(): void {
-  Settings.erpSession = "";
-  Settings.erpConnected = false;
+export function markDisconnected(host?: string): void {
+  setSession("", host);
   cblog("ERP: session expired — reconnect needed");
 }
 
 /// One Odoo web-JSON-RPC POST carrying the stored session cookie; the decoded
 /// JSON object, or null on a transport failure. A browser-like User-Agent plus
 /// the `session_id` cookie are all this server's Cloudflare needs (verified).
-function post(path: string, params: Record<string, unknown>, timeout: number): Promise<Record<string, unknown> | null> {
-  const sid = Settings.erpSession;
+function post(urlPath: string, params: Record<string, unknown>, timeout: number, host?: string): Promise<Record<string, unknown> | null> {
+  const sid = storedSession(host);
   if (!sid) return Promise.resolve(null);
   return new Promise(resolve => {
-    const req = net.request({ method: "POST", url: base() + path });
+    const req = net.request({ method: "POST", url: base(host) + urlPath });
     req.setHeader("Content-Type", "application/json");
     req.setHeader("User-Agent", chromeUserAgent());
     req.setHeader("Cookie", `session_id=${sid}`);
@@ -118,16 +157,16 @@ function post(path: string, params: Record<string, unknown>, timeout: number): P
 /// session cookie — no browser. Returns the decoded result (a bare id for
 /// create, a list for search_read, …), or null on error (logged, not thrown).
 /// A SessionExpired clears the session so the UI can prompt a reconnect.
-async function callKw(model: string, method: string, args: unknown[], kwargs: Record<string, unknown> = {}): Promise<unknown> {
-  if (!Settings.erpSession) { cblog(`ERP: ${model}.${method} — not connected`); return null; }
+async function callKw(model: string, method: string, args: unknown[], kwargs: Record<string, unknown> = {}, host?: string): Promise<unknown> {
+  if (!storedSession(host)) { cblog(`ERP: ${model}.${method} — not connected`); return null; }
   // Writes can be slow when Odoo fires assignment notifications — give them
   // headroom rather than orphaning a record on a timeout.
   const slow = method === "create" || method === "write" || method === "unlink";
-  const resp = await post("/web/dataset/call_kw", { model, method, args, kwargs }, slow ? 30000 : 15000);
+  const resp = await post("/web/dataset/call_kw", { model, method, args, kwargs }, slow ? 30000 : 15000, host);
   if (!resp) { cblog(`ERP: ${model}.${method} — no response`); return null; }
   const err = resp.error as { code?: number; message?: string; data?: { name?: string } } | undefined;
   if (err) {
-    if (err.code === 100 || String(err.data?.name ?? "").includes("SessionExpired")) markDisconnected();
+    if (err.code === 100 || String(err.data?.name ?? "").includes("SessionExpired")) markDisconnected(host);
     cblog(`ERP: ${model}.${method} failed — ${err.message || JSON.stringify(err)}`);
     return null;
   }
@@ -139,8 +178,8 @@ async function callKw(model: string, method: string, args: unknown[], kwargs: Re
 export interface User { id: number; name: string; email: string; }
 
 /// Internal users a task can be assigned to (res.users, share=false).
-export async function assignableUsers(): Promise<User[]> {
-  const rows = await callKw("res.users", "search_read", [[["share", "=", false]], ["name", "login"]]);
+export async function assignableUsers(host?: string): Promise<User[]> {
+  const rows = await callKw("res.users", "search_read", [[["share", "=", false]], ["name", "login"]], {}, host);
   if (!Array.isArray(rows)) return [];
   return rows
     .filter((r): r is Record<string, unknown> => !!r && typeof (r as any).id === "number" && !!(r as any).name)
@@ -169,20 +208,26 @@ export async function myProjectNames(): Promise<string[] | null> {
 export interface TouchedTask { name: string; project: string; stage: string; deadline: string }
 
 /// The user's tasks written on `day` (local), for the 10pm summary. [] when not connected or on any failure.
-export async function tasksTouched(day: Date): Promise<TouchedTask[]> {
-  if (!isConnected()) return [];
-  const uid = await sessionUID();
+export async function tasksTouched(day: Date, host?: string): Promise<TouchedTask[]> {
+  if (!isConnected(host)) return [];
+  const uid = await sessionUID(host);
   if (!uid) return [];
   const start = new Date(day.getFullYear(), day.getMonth(), day.getDate());
   const end = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1);
   const utc = (d: Date) => d.toISOString().slice(0, 19).replace("T", " "); // Odoo stores write_date in UTC
   const rows = await callKw("project.task", "search_read",
-    [[["user_ids", "in", [uid]], ["write_date", ">=", utc(start)], ["write_date", "<", utc(end)]], ["name", "project_id", "stage_id", "date_deadline"]]);
+    [[["user_ids", "in", [uid]], ["write_date", ">=", utc(start)], ["write_date", "<", utc(end)]], ["name", "project_id", "stage_id", "date_deadline"]], {}, host);
   if (!Array.isArray(rows)) return [];
   const m2o = (v: unknown) => (Array.isArray(v) && typeof v[1] === "string" ? v[1] : ""); // [id, "Name"] or false
   return rows
     .filter((r): r is Record<string, unknown> => !!r && typeof (r as any).name === "string" && !!(r as any).name)
     .map(r => ({ name: r.name as string, project: m2o(r.project_id), stage: m2o(r.stage_id), deadline: typeof r.date_deadline === "string" ? r.date_deadline : "" }));
+}
+
+export async function tasksTouchedAll(day: Date): Promise<{ host: string; task: TouchedTask }[]> {
+  const out: { host: string; task: TouchedTask }[] = [];
+  for (const h of hosts()) for (const task of await tasksTouched(day, h)) out.push({ host: h, task });
+  return out;
 }
 
 /// "what's pending in ERP?", "Aarib's open tasks": a question or automation that's about ERP work.
@@ -192,13 +237,13 @@ export function asksAboutTasks(text: string): boolean {
 
 /// The open (not closed) tasks the signed-in user can see, newest first, as a
 /// context block for chat and automations. "" when not connected or on any failure.
-export async function openTasksBlock(limit = 150): Promise<string> {
-  if (!isConnected()) return "";
+export async function openTasksBlock(limit = 150, host?: string): Promise<string> {
+  if (!isConnected(host)) return "";
   const rows = await callKw("project.task", "search_read",
     [[["is_closed", "=", false]], ["name", "user_ids", "reviewer_ids", "project_id", "stage_id", "date_deadline", "create_date"]],
-    { limit, order: "create_date desc" });
+    { limit, order: "create_date desc" }, host);
   if (!Array.isArray(rows)) return "";
-  const names = new Map((await assignableUsers()).map(u => [u.id, u.name]));
+  const names = new Map((await assignableUsers(host)).map(u => [u.id, u.name]));
   const m2o = (v: unknown): string => Array.isArray(v) && typeof v[1] === "string" ? v[1] : "";
   const day = (v: unknown): string => typeof v === "string" ? v.slice(0, 10) : "";
   const lines = rows.flatMap((r: any) => {
@@ -213,6 +258,15 @@ export async function openTasksBlock(limit = 150): Promise<string> {
   });
   if (!lines.length) return "";
   return `### ERP: open tasks (live, read just now; the ${lines.length} newest)\n` + lines.join("\n");
+}
+
+/// One "### <host>" group per ERP when there's more than one; the plain block when there's one.
+export async function openTasksBlockAll(limit = 150): Promise<string> {
+  const hs = hosts();
+  if (hs.length < 2) return hs.length ? openTasksBlock(limit, hs[0]) : "";
+  const out: string[] = [];
+  for (const h of hs) { const b = await openTasksBlock(limit, h); if (b) out.push(`### ${h}\n` + b.replace("### ERP: ", "")); }
+  return out.join("\n");
 }
 
 // MARK: - Tasks
@@ -393,30 +447,32 @@ function significantWords(s: string): Set<string> {
 /// partition holds a logged-in Odoo session, captures its `session_id` cookie,
 /// stores it, and destroys the window — from then on every call is plain HTTPS,
 /// nothing stays open. Resolves true once connected. Closing the window cancels.
-export async function signIn(): Promise<boolean> {
+export async function signIn(host?: string): Promise<boolean> {
+  const h = hostOf(host), part = partition(h);
+  const prev = storedSession(h); // a failed or cancelled sign-in must leave a working session alone
   const ua = chromeUserAgent();
-  session.fromPartition(PARTITION).setUserAgent(ua);
+  session.fromPartition(part).setUserAgent(ua);
   const w = new BrowserWindow({
     width: 1100, height: 800, title: "ERP sign-in — Nikxel", autoHideMenuBar: true,
-    webPreferences: { partition: PARTITION, contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false },
+    webPreferences: { partition: part, contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false },
   });
   win = w;
   w.on("closed", () => { if (win === w) win = null; });
   w.webContents.setUserAgent(ua);
   signInProblem = "";
-  w.loadURL(Settings.erpURL || `${base()}/odoo/`, { userAgent: ua }).catch(e => cblog(`ERP: load failed — ${e}`));
+  w.loadURL(base(h) + "/odoo/", { userAgent: ua }).catch(e => cblog(`ERP: load failed — ${e}`));
   cblog("ERP: opened sign-in window");
   await delay(1500);
   const deadline = Date.now() + 180000;
   while (Date.now() < deadline) {
-    if (!win || w.isDestroyed()) { cblog("ERP: sign-in window closed — cancelled"); Settings.erpSession = ""; signInProblem = "The window closed before you signed in."; return false; }
+    if (!win || w.isDestroyed()) { cblog("ERP: sign-in window closed — cancelled"); setSession(prev, h); signInProblem = "The window closed before you signed in."; return false; }
     // captureSession stores whatever cookie the partition holds (anonymous at
     // first); sessionUID over HTTP confirms it's logged in.
-    if (await captureSession()) {
-      const uid = await sessionUID();
+    if (await captureSession(h)) {
+      const uid = await sessionUID(h);
       if (uid && uid > 0) {
         cblog(`ERP: signed in (uid ${uid})`);
-        Settings.erpConnected = true;
+        setActiveERP(h);
         win = null;
         if (!w.isDestroyed()) w.destroy();
         return true;
@@ -426,7 +482,7 @@ export async function signIn(): Promise<boolean> {
   }
   cblog("ERP: sign-in timed out");
   signInProblem = "No sign-in after 3 minutes. Check it’s your ERP’s address, then try again.";
-  Settings.erpSession = "";
+  setSession(prev, h);
   win = null;
   if (!w.isDestroyed()) w.destroy();
   return false;
@@ -434,11 +490,11 @@ export async function signIn(): Promise<boolean> {
 
 /// Read the Odoo `session_id` cookie from the sign-in partition and store it.
 /// false until the partition actually has one.
-async function captureSession(): Promise<boolean> {
+async function captureSession(host: string): Promise<boolean> {
   try {
-    const cookies = await session.fromPartition(PARTITION).cookies.get({ name: "session_id" });
-    const c = cookies.find(ck => cookieIsOurs(ck.domain ?? "") && ck.value);
-    if (c?.value) { Settings.erpSession = c.value; return true; }
+    const cookies = await session.fromPartition(partition(host)).cookies.get({ name: "session_id" });
+    const c = cookies.find(ck => cookieIsOurs(ck.domain ?? "", host) && ck.value);
+    if (c?.value) { setSession(c.value, host); return true; }
   } catch (e) { cblog(`ERP: cookie read failed — ${e}`); }
   return false;
 }

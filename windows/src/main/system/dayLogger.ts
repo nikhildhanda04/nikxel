@@ -19,6 +19,7 @@ import * as ErpCrawl from "./erpCrawl";
 import * as ERP from "./erp";
 import { DayPage } from "./dayPage";
 import { CloudSync } from "./cloudSync";
+import { GoogleSync } from "../google/googleSync";
 import { desktopRequest } from "./desktopHelper";
 import * as Slack from "./slack";
 
@@ -701,7 +702,8 @@ ${report}`;
         const projects = (await CloudSync.projects()).map(p => p.name);
         const prompt = this.summaryPrompt(report, date, projects);
         const output = TwinProfile.correct(await this.momGenerator.runPrompt(prompt, "daily-summary"))
-          + DayLogger.erpTasksSection(await ERP.tasksTouched(date).catch(() => []));
+          + DayLogger.erpTasksSection(await ERP.tasksTouchedAll(date).catch(() => []))
+          + CloudSync.meetingSourcesMarker(await this.meetingSources(date));
         const file = this.summaryFile(date);
         await fs.promises.writeFile(file, output, "utf8");
         // The .md stays: it's what the WhatsApp bot's memory reads back.
@@ -783,6 +785,16 @@ ${report}`;
     return lines.join("\n");
   }
 
+  /// "g:<email>" for each of the day's meetings with a known Google account, for the Send preview's
+  /// fail-closed check (CloudSync.defaultSkip): written by the app, so it can't be lost by the model.
+  private async meetingSources(date: Date): Promise<string[]> {
+    let files: string[];
+    try { files = await fs.promises.readdir(this.meetingsDir); } catch { return []; }
+    const key = dayStamp(date);
+    return files.filter(f => path.extname(f) === ".md" && NoteName.stamp(path.basename(f, ".md")).startsWith(key))
+      .map(f => GoogleSync.accountForNoteAt(path.join(this.meetingsDir, f))).filter((a): a is string => !!a).map(a => "g:" + a);
+  }
+
   private async aggregateMeetings(date: Date): Promise<string> {
     let files: string[];
     try { files = await fs.promises.readdir(this.meetingsDir); } catch { return ""; }
@@ -803,7 +815,8 @@ ${report}`;
         const content = await fs.promises.readFile(path.join(this.meetingsDir, f), "utf8");
         blurb = extractSection(content, "Summary") ?? "";
       } catch { /* unreadable: list it bare */ }
-      lines.push(blurb === "" ? `- ${time} — ${f}` : `- ${time} — ${f}\n  ${blurb.replace(/\n/g, "\n  ")}`);
+      const acct = GoogleSync.accountForNoteAt(path.join(this.meetingsDir, f)), tag = acct ? ` {@g:${acct}}` : ""; // which company's meeting this was
+      lines.push(blurb === "" ? `- ${time} — ${f}${tag}` : `- ${time} — ${f}${tag}\n  ${blurb.replace(/\n/g, "\n  ")}`);
     }
     return lines.join("\n");
   }
@@ -1142,10 +1155,10 @@ ${report}`;
 
   /// The "## ERP tasks" section appended after the model's output: one bullet per task
   /// the user touched today, project-tagged like the work bullets. "" when there are none.
-  static erpTasksSection(tasks: ERP.TouchedTask[]): string {
+  static erpTasksSection(tasks: { host: string; task: ERP.TouchedTask }[]): string {
     if (!tasks.length) return "";
-    return "\n## ERP tasks\n" + tasks.map(t => "- " + (t.project ? `[[${t.project}]] ` : "") + t.name
-      + (t.stage ? ` — ${t.stage}` : "") + (t.deadline ? ` (due ${t.deadline})` : "") + "\n").join("");
+    return "\n## ERP tasks\n" + tasks.map(({ host, task: t }) => "- " + (t.project ? `[[${t.project}]] ` : "") + t.name
+      + (t.stage ? ` — ${t.stage}` : "") + (t.deadline ? ` (due ${t.deadline})` : "") + ` {@erp:${host}}\n`).join("");
   }
 
   private summaryPrompt(report: string, date: Date, projects: string[] = []): string {
@@ -1221,6 +1234,7 @@ Rules:
 - Never invent activity not in the data. Inferring is OK ("session prompts mention 'typing lag' and you committed to StateMachine.swift, so you were fixing the typing bug") — flag uncertain inferences.
 - When session prompts and git activity disagree, prefer what the session prompts say the user was trying to do.
 - Start every top-level bullet in What you worked on, Meetings, Browsing & Reading and Other with one tag from [coding] [shipped] [meeting] [research] [learning] [writing] [review] [planning] [comms] [other], e.g. \`- [research] Compared three OCR libraries…\`. Pick [shipped] for a push, release or deploy.${projects.length ? "\n- After the type tag, add the project the bullet belongs to as `[[<exact name from the Projects list>]] `, only when it clearly belongs to one; otherwise add nothing." : ""}
+- Keep any {@…} tag at the end of a meeting bullet exactly as given.
 - Output ONLY the Markdown — no preamble, no closing remarks.
 
 ---

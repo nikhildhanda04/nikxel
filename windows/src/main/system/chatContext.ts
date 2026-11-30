@@ -2,6 +2,7 @@ import * as fs from "fs";
 import * as path from "path";
 import * as NoteName from "./noteName";
 import { documentsRoot, HOME } from "../core/paths";
+import { selfDir, documentsDir as selfDocumentsDir } from "./selfKnowledge";
 
 /// Builds the text the avatar chat answers from: the last 14 days of daily summaries, meeting minutes and notes
 /// under ~/Documents/nikxel, plus the dashboard project feed. Electron-free. Port of ChatContext.swift.
@@ -68,25 +69,17 @@ export function build(blocks: Block[], cap: number): string {
   return [...joined()].slice(0, cap).join("");
 }
 
-/// How to use Nikxel, for "how do I record a meeting?" or "where are my day summaries?". The Nikxel
-/// window comes first; folders only as a second way. Port of ChatContext.appHelp.
-const icon = process.platform === "linux" ? "the Nikxel icon at the right of the top bar" : "the Nikxel icon in the tray by the clock (under the ^ if it's hidden)";
-export const APP_HELP = [
-  `- Open the Nikxel window: click ${icon}, then Open Nikxel…. Everything below is in its sidebar.`,
-  "- Record a meeting: double-click me (the avatar) to start, double-click again to stop. Or the Record button in the Nikxel window, or the tray icon. When it stops I write the meeting summary.",
-  "- Chat with me: click me once on your screen, or Chat in the Nikxel window.",
-  "- Meeting summaries: Library → Meetings in the Nikxel window. Open one to read, share, edit or rename it there.",
-  "- Daily summaries: Library → Days; weekly ones: Library → Weeks. The time your day is written up: Recording & notes.",
-  "- Notes (not meetings): Library → Notes. Switch between Meeting and Notes recording in Recording & notes.",
-  "- Action items from meetings: Tasks. People you've met with: People.",
-  "- Things to do every time (after a meeting, each morning), or once on a day: Automations. To be reminded of something, say \"remind me tomorrow morning to …\" and I add a one-time automation; I never just promise to remind you without one. My suggestions about how you work, including any you missed on screen: Automations → What I've suggested.",
-  "- Give me a document or image to read (a template, an SOP format, a price list): drop it on Chat, or press + beside the box. To use one in an automation, attach it in the automation's editor, or attach it here and say \"make an automation that…\".",
-  "- WhatsApp replies and settings: WhatsApp. Google, Gmail, ERP and Slack: Connections. Your name, avatar and what I know about you: You.",
-  "- What an update added, and its tour again (Show me): What’s new.",
-  "- What I did on WhatsApp today and AI cost: Activity. Folders, logs, updates, setup again and the tour again: Advanced.",
-  "- Move me: drag me anywhere. Hide or show me, mute, record: the tray icon.",
-  `- The files themselves, only if they ask for the folder: ${path.join(documentsRoot(), "nikxel")} (meetings, daily, weekly, notes), settings in ${path.join(HOME, ".nikxel")}. Advanced in the Nikxel window opens them.`,
-].join("\n");
+/// How the chat finds out about Nikxel itself and the user's files: it looks them up (selfKnowledge.ts)
+/// rather than reading a fixed guide. Port of ChatContext.selfOrientation.
+export function selfOrientation(selfDir: string, documentsDir: string): string {
+  return `For any question about Nikxel itself (where something is, how to do something, whether it can do something), ` +
+    `look it up in your description of yourself in ${selfDir} before answering: start with README.md. ` +
+    `When the notes below don't answer a question (an older meeting, day or note, or where a file is), search ${documentsDir} ` +
+    `and name the actual file and where to open it in the Nikxel window. If the notes already answer it, don't look. ` +
+    `Point to the place in the Nikxel window first, and give a folder only as a second way or if they ask for files. ` +
+    `Never answer a question about Nikxel from git commits or code in the notes. If it isn't in your description of yourself, ` +
+    `say you're not sure and suggest What's new in the Nikxel window.`;
+}
 
 /// "open my latest meeting summary", "show me the Sarvam minutes": which of `entries` (newest first, as
 /// summaryLibrary.scan gives them) to open, or null when the question isn't asking to open a summary.
@@ -105,14 +98,17 @@ export function openTarget(question: string, entries: { kind: string; title: str
   return pool.find(i => words.some(w => entries[i].title.toLowerCase().includes(w))) ?? null;
 }
 
-export function prompt(context: string, history: { q: string; a: string }[], question: string, today: Date): string {
-  let p = `You are the user's desk avatar. Today is ${ymd(today)}. Answer using only the notes below. ` +
-    `If the answer isn't in them, say so plainly; never guess. Reply in a few short lines or bullets, ` +
+/// `selfInline` is Nikxel's description of itself for AI tools that can't look files up ("" when it can).
+export function prompt(context: string, history: { q: string; a: string }[], question: string, today: Date, selfInline = ""): string {
+  let p = `You are the user's desk avatar. Today is ${ymd(today)}. Answer from the notes below, and from what you look up as described next. ` +
+    `If the answer isn't in either, say so plainly; never guess. Reply in a few short lines or bullets, ` +
     `and name the meeting, person or date you got it from.\n\n` +
-    `If the question is about Nikxel itself (how to do something, where something is), answer from HOW NIKXEL WORKS: ` +
-    `point to the place in the Nikxel window first, and give a folder only as a second way or if they ask for files. ` +
-    `End every answer about Nikxel with one short line saying that what Nikxel records and saves stays on this computer.\n\n` +
-    `HOW NIKXEL WORKS:\n${APP_HELP}\n\nNOTES:\n${context}\n`;
+    (selfInline ? `For any question about Nikxel itself, answer from NIKXEL'S DESCRIPTION OF ITSELF below. Point to the place in the Nikxel window first. ` +
+      `Never answer a question about Nikxel from git commits or code in the notes; if it isn't described, say you're not sure and suggest What's new.`
+      : selfOrientation(selfDir(), selfDocumentsDir())) + `\n` +
+    `End every answer about Nikxel with one short line saying that what Nikxel records and saves stays on this computer.\n` +
+    (selfInline ? `\nNIKXEL'S DESCRIPTION OF ITSELF:\n${selfInline}\n` : "") +
+    `\nNOTES:\n${context}\n`;
   for (const h of history) p += `\nUser: ${h.q}\nYou: ${h.a}\n`;
   return p + `\nUser: ${question}`;
 }

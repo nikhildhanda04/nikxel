@@ -1,7 +1,7 @@
 // Runnable check for ErpContext — the sealed ERP-facts store, its injected
 // block, the reader prompt, and the accept/bound guards.
 //   swiftc -parse-as-library -target arm64-apple-macos15.0 -o /tmp/cec \
-//     src/ErpContext.swift check_erp_context.swift && /tmp/cec
+//     src/Profiles.swift src/ErpContext.swift check_erp_context.swift && /tmp/cec
 import Foundation
 
 func cblog(_ msg: String) { print("log: \(msg)") } // stand-in for the app's logger
@@ -42,27 +42,27 @@ func cblog(_ msg: String) { print("log: \(msg)") } // stand-in for the app's log
         check(ErpContext.readerPrompt(capturedText: "CAPTURED ERP TEXT HERE").contains("CAPTURED ERP TEXT HERE"), "readerPrompt carries the captured text")
 
         // injectedBlock: empty store ⇒ empty block; non-empty ⇒ header + facts.
-        ErpContext.facts = ""
+        ErpContext.setFacts("", host: "x.com")
         check(ErpContext.injectedBlock == "", "empty store injects nothing")
-        ErpContext.facts = "Customer C&N Distributors — active"
+        ErpContext.setFacts("Customer C&N Distributors — active", host: "x.com")
         let ib = ErpContext.injectedBlock
         check(ib.contains("Customer C&N Distributors"), "block has the facts")
         check(ib.count > "Customer C&N Distributors — active".count, "block has a header line")
 
         // file is 0600 and empty removes it.
-        let f = NSHomeDirectory() + "/.nikxel/twin/erp.md"
+        let f = NSHomeDirectory() + "/.nikxel/twin/erp-x.com.md"
         let perm = (try? FileManager.default.attributesOfItem(atPath: f)[.posixPermissions] as? Int) ?? 0
-        check(perm == 0o600, "erp.md is 0600")
-        ErpContext.facts = ""
+        check(perm == 0o600, "erp-x.com.md is 0600")
+        ErpContext.setFacts("", host: "x.com")
         check(!FileManager.default.fileExists(atPath: f), "empty removes file")
 
         // ingestWith: keeps old facts on empty capture; stores new facts otherwise.
-        ErpContext.facts = "OLD FACTS"
-        ErpContext.ingestWith(capture: { [] }, runPrompt: { _, _ in "NEW" })
-        check(ErpContext.facts == "OLD FACTS", "ingest keeps old facts on empty capture")
-        ErpContext.ingestWith(capture: { ["Project Rentop — yours"] }, runPrompt: { _, _ in "Project Rentop — yours — due Fri" })
-        check(ErpContext.facts.contains("Rentop"), "ingest stores new facts")
-        ErpContext.facts = ""
+        ErpContext.setFacts("OLD FACTS", host: "x.com")
+        ErpContext.ingestWith(host: "x.com", capture: { [] }, runPrompt: { _, _ in "NEW" })
+        check(ErpContext.facts("x.com") == "OLD FACTS", "ingest keeps old facts on empty capture")
+        ErpContext.ingestWith(host: "x.com", capture: { ["Project Rentop — yours"] }, runPrompt: { _, _ in "Project Rentop — yours — due Fri" })
+        check(ErpContext.facts("x.com").contains("Rentop"), "ingest stores new facts")
+        ErpContext.setFacts("", host: "x.com")
 
         if fails > 0 { exit(1) }
     }

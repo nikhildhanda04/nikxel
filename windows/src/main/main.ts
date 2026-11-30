@@ -10,11 +10,13 @@ import { promptText } from "./core/prompt";
 import { powershell } from "./core/proc";
 import { CAPTURE_MODE_NAMES, Settings } from "./core/settings";
 import { StateMachine } from "./core/stateMachine";
+import { activeProfile, allProfiles, migrateProfiles, setActive } from "./system/profiles";
 import { CardKind, ui } from "./core/ui";
 import { createAvatarWindow } from "./avatar/avatarWindow";
 import * as AvatarChat from "./system/avatarChat";
 import { Automations } from "./system/automations";
 import * as Dashboard from "./system/dashboardWindow";
+import * as SelfKnowledge from "./system/selfKnowledge";
 import * as WhatsNew from "./system/whatsNew";
 import { CoachTour, TourHost } from "./system/coachTour";
 import * as Learning from "./system/learning";
@@ -145,6 +147,9 @@ class NikxelApp {
 
 
   launch(): void {
+    migrateProfiles();
+    // A migrated or code-paired profile learns its org id and name (and drops "Personal") once online.
+    void (async () => { for (const p of allProfiles()) await CloudSync.fillOrg(p.id).catch(() => {}); })();
     // Auto-replies became off by default; someone already set up had them on, so pin that.
     if (Settings.onboardingCompleted && Settings.botEnabledUnset) Settings.botEnabled = true;
     const sm = this.stateMachine;
@@ -354,6 +359,8 @@ class NikxelApp {
     const pop = () => this.tray.popUpContextMenu(this.buildMenu());
     this.tray.on("click", pop);
     this.tray.on("right-click", pop);
+    // Nikxel's description of itself for the chat, a little after launch so it never slows it.
+    setTimeout(() => { void SelfKnowledge.refresh(this.buildMenu(), Dashboard.describeSelf, Dashboard.samplePages); }, 5000);
   }
 
   /// Only what's needed in a hurry; every setting lives in the Nikxel window.
@@ -363,6 +370,12 @@ class NikxelApp {
     const bot = this.chatbotEngine.isEnabled;
     const template: MenuItemConstructorOptions[] = [
       { label: "Open Nikxel…", click: () => Dashboard.show() },
+      // Profile ▸ the profiles with a tick on the active one, then Add profile…
+      { label: "Profile", submenu: [
+        ...allProfiles().map(p => ({ label: p.name, type: "checkbox" as const, checked: p.id === activeProfile()?.id, click: () => setActive(p.id) })),
+        { type: "separator" as const },
+        { label: "Add profile…", click: () => Dashboard.show("profile-new") },
+      ] },
       { type: "separator" },
       // The tray is the deliberate path, so it isn't blocked while a summary
       // is still being written.
@@ -497,6 +510,7 @@ class NikxelApp {
   }
 
   private async connectDashboard(): Promise<void> {
+    const pid = activeProfile()?.id ?? null; // the code pairs the profile that was active when it was asked for
     const r = await promptText({
       title: "Connect to dashboard",
       message: "Enter the 6-digit pairing code from your org dashboard. Only your work summary (what you worked on and for how long) is shared — never your logs, messages or email.",
@@ -504,7 +518,7 @@ class NikxelApp {
       buttons: ["Connect", "Cancel"],
     });
     if (r.button !== 0) return;
-    const ok = await CloudSync.pair(r.value);
+    const ok = await CloudSync.pair(r.value, undefined, undefined, pid);
     ui.tell({
       icon: ok ? "✅" : "⚠️", title: ok ? "Connected to dashboard" : "Couldn't connect", kind: ok ? "info" : "warning",
       lines: [ok ? "Your daily work summary will be shared with your org." : "Check the code and that the dashboard is reachable, then try again."],

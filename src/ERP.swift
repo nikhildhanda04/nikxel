@@ -11,8 +11,32 @@ import AppKit
 enum ERP {
     /// The connected ERP's origin ("https://erp.example.com"). Forklyft's was the
     /// only one before the address became a setting, so it stays the fallback.
-    static var base: String { NikxelSettings.erpURL.flatMap(origin) ?? "https://erp.forklyft.in" }
-    static var host: String { URL(string: base)?.host ?? "" }
+    /// Resolution: the `with(host:)` override, the active profile's ERP, the typed
+    /// address in settings, then Forklyft. Everything per-host below follows `host`.
+    static var base: String {
+        if let o = NikxelSettings.erpURL.flatMap(origin), URL(string: o)?.host == host { return o }   // keeps a typed scheme/port
+        return "https://" + host
+    }
+    static var host: String {
+        overrideHost ?? activeHost ?? NikxelSettings.erpURL.flatMap(origin).flatMap { URL(string: $0)?.host } ?? "erp.forklyft.in"
+    }
+    static var activeHost: String? { Profiles.active?.erp }
+    private static var overrideHost: String? { Thread.current.threadDictionary["nikxel.erp.host"] as? String }
+    /// Runs `body` against `host` on this thread (thread-local, so fan-outs can run in parallel).
+    static func with<T>(host: String, _ body: () -> T) -> T {
+        let d = Thread.current.threadDictionary, prev = d["nikxel.erp.host"]
+        d["nikxel.erp.host"] = host
+        defer { if let p = prev { d["nikxel.erp.host"] = p } else { d.removeObject(forKey: "nikxel.erp.host") } }
+        return body()
+    }
+    private static func dir(_ h: String) -> String { Profiles.home + "/.nikxel/erp/" + h }
+    /// Every ERP a profile references that holds a session.
+    static var hosts: [String] {
+        let root = Profiles.home + "/.nikxel/erp", used = Set(Profiles.all().compactMap(\.erp))
+        return ((try? FileManager.default.contentsOfDirectory(atPath: root)) ?? []).filter {
+            used.contains($0) && ((try? String(contentsOfFile: root + "/\($0)/session", encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) == false
+        }.sorted()
+    }
     /// Why the last sign-in didn't connect, for the Connections page.
     static var signInProblem = ""
 
@@ -36,15 +60,23 @@ enum ERP {
     /// Forgets the session (the address stays, for reconnecting).
     static func disconnect() {
         storedSession = nil
-        NikxelSettings.erpConnected = false
-        DispatchQueue.global(qos: .utility).async { quit() }
+        let h = host
+        DispatchQueue.global(qos: .utility).async { with(host: h) { quit() } }
     }
     static let port = 9223
-    static var profileDir: String { NSHomeDirectory() + "/.nikxel/erp-profile" }
+    /// The sign-in browser profile for the resolved host; the old single ~/.nikxel/erp-profile moves in on first use.
+    static var profileDir: String {
+        let new = dir(host) + "/profile", old = Profiles.home + "/.nikxel/erp-profile", fm = FileManager.default
+        if fm.fileExists(atPath: old) && !fm.fileExists(atPath: new) {
+            try? fm.createDirectory(atPath: dir(host), withIntermediateDirectories: true)
+            try? fm.moveItem(atPath: old, toPath: new)
+        }
+        return new
+    }
 
     private static let lock = NSLock()
     private static var cdp: CDPClient?
-    private static let sessionFile = NSHomeDirectory() + "/.nikxel/erp_session"
+    private static var sessionFile: String { dir(host) + "/session" }
     private static let userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
 
     // MARK: - Browser
@@ -70,7 +102,7 @@ enum ERP {
             "--disable-background-networking", "--disable-component-update",
             "--disable-sync", "--disable-default-apps", "--no-pings", "--remote-allow-origins=*",
             "--disable-features=Translate,MediaRouter,OptimizationHints,OptimizationGuideModelDownloading,SpareRendererForSitePerProcess",
-            "--app=\(NikxelSettings.erpURL ?? base + "/odoo/")",
+            "--app=\(base)/odoo/",
         ]
         task.standardOutput = FileHandle(forWritingAtPath: "/dev/null")
         task.standardError = FileHandle(forWritingAtPath: "/dev/null")
@@ -141,7 +173,7 @@ enum ERP {
         }
     }
 
-    static var isConnected: Bool { NikxelSettings.erpConnected && storedSession != nil }
+    static var isConnected: Bool { storedSession != nil }
 
     /// Whether the stored session still logs in right now (a cheap HTTP check).
     /// Lets Assign tell a real sign-out apart from a transient hiccup and ask the
@@ -161,9 +193,8 @@ enum ERP {
     /// Clears the session on a confirmed sign-out, so the menu and the Assign
     /// buttons reflect that the user must reconnect. Only on a real Odoo
     /// SessionExpired — never on a transient network failure.
-    private static func markDisconnected() {
+    static func markDisconnected() {
         storedSession = nil
-        NikxelSettings.erpConnected = false
         cblog("ERP: session expired — reconnect needed")
     }
 
@@ -286,6 +317,10 @@ enum ERP {
         }
     }
 
+    static func tasksTouchedAll(on day: Date) -> [(host: String, task: TouchedTask)] {
+        hosts.flatMap { h in with(host: h) { tasksTouched(on: day) }.map { (host: h, task: $0) } }
+    }
+
     /// "what's pending in ERP?", "Aarib's open tasks": a question or automation that's about ERP work.
     static func asksAboutTasks(_ text: String) -> Bool {
         text.range(of: #"\b(erp|forklyft|tasks?|pending|assigned|deadlines?|overdue)\b"#,
@@ -317,6 +352,16 @@ enum ERP {
         }
         guard !lines.isEmpty else { return "" }
         return "### ERP: open tasks (live, read just now; the \(lines.count) newest)\n" + lines.joined(separator: "\n")
+    }
+
+    /// One "### <host>" group per ERP when there's more than one; the plain block when there's one.
+    static func openTasksBlockAll(limit: Int = 150) -> String {
+        let hs = hosts
+        if hs.count < 2 { return hs.first.map { h in with(host: h) { openTasksBlock(limit: limit) } } ?? "" }
+        return hs.compactMap { h in
+            let b = with(host: h) { openTasksBlock(limit: limit) }
+            return b.isEmpty ? nil : "### \(h)\n" + b.replacingOccurrences(of: "### ERP: ", with: "")
+        }.joined(separator: "\n")
     }
 
     // MARK: - Tasks
@@ -534,6 +579,7 @@ extension ERP {
     static func signIn(done: @escaping (Bool) -> Void) {
         quit()  // clear any prior instance (blocks until gone)
         signInProblem = ""
+        let prev = storedSession   // a failed or cancelled sign-in must leave a working session alone
         guard launch() else {
             signInProblem = ChromeBot.availableBrowser() == nil
                 ? "I need Chrome, Edge or Brave to open the sign-in. Install one, then try again."
@@ -547,7 +593,7 @@ extension ERP {
         let deadline = Date().addingTimeInterval(180)
         while Date() < deadline {
             guard isPortOpen() else {
-                cblog("ERP: sign-in window closed — cancelled"); storedSession = nil
+                cblog("ERP: sign-in window closed — cancelled"); storedSession = prev
                 signInProblem = "The window closed before you signed in."
                 done(false); return
             }
@@ -555,7 +601,7 @@ extension ERP {
             // (anonymous at first); sessionUID over HTTP confirms it's logged in.
             if captureSession(), let uid = sessionUID(), uid > 0 {
                 cblog("ERP: signed in (uid \(uid))")
-                NikxelSettings.erpConnected = true
+                Profiles.setActiveERP(host)
                 quit()   // no resident browser — reads and writes go over HTTPS
                 done(true); return
             }
@@ -563,7 +609,7 @@ extension ERP {
         }
         cblog("ERP: sign-in timed out")
         signInProblem = "No sign-in after 3 minutes. Check it’s your ERP’s address, then try again."
-        storedSession = nil
+        storedSession = prev
         quit()
         done(false)
     }

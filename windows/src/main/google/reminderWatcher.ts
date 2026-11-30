@@ -78,6 +78,8 @@ export class ReminderWatcher {
   private running = false;
   private fetching = false;
   private didShowDeniedAlert = false;
+  /// The account the authorized listener is on; `remove` must hit this one, not whichever is active now.
+  private attached: GoogleAuth | null = null;
 
   /// EventKit is local and free to poll every minute; this is a network API
   /// on a quota shared by everyone using the bundled client. Wake refetches
@@ -95,7 +97,15 @@ export class ReminderWatcher {
   private readonly authorizedHandler = () => {
     if (!this.running) return;
     // A declined Tasks box is already reported by GoogleAuth's own bubble.
-    if (GoogleAuth.shared.hasScope(TASKS_SCOPE)) this.beginPolling();
+    if (GoogleAuth.active?.hasScope(TASKS_SCOPE)) this.beginPolling();
+  };
+
+  /// A profile switch: listen on the new active account and poll its tasks (or stop polling).
+  private readonly profileHandler = () => {
+    if (!this.running) return;
+    this.attach();
+    if (GoogleAuth.active?.isAuthorized && GoogleAuth.active.hasScope(TASKS_SCOPE)) this.beginPolling();
+    else if (this.timer) { clearInterval(this.timer); this.timer = null; }
   };
 
   // MARK: - Lifecycle
@@ -104,16 +114,20 @@ export class ReminderWatcher {
     this.attach();
     // Google is optional: no account, no nagging. Polling starts the moment
     // one is connected (authorizedHandler).
-    if (!GoogleAuth.shared.isAuthorized) return;
-    if (GoogleAuth.shared.hasScope(TASKS_SCOPE)) this.beginPolling();
+    if (!GoogleAuth.active?.isAuthorized) return;
+    if (GoogleAuth.active?.hasScope(TASKS_SCOPE)) this.beginPolling();
     else this.showDeniedAlertIfNeeded();
   }
 
   private attach(): void {
     this.running = true;
-    GoogleAuth.shared.addAuthorizedListener(this.authorizedHandler);
+    this.attached?.removeAuthorizedListener(this.authorizedHandler);
+    this.attached = GoogleAuth.active;
+    this.attached?.addAuthorizedListener(this.authorizedHandler);
     bus.off("wake", this.wakeHandler);
     bus.on("wake", this.wakeHandler);
+    bus.off("profile-changed", this.profileHandler);
+    bus.on("profile-changed", this.profileHandler);
   }
 
   stop(): void {
@@ -121,7 +135,9 @@ export class ReminderWatcher {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     bus.off("wake", this.wakeHandler);
-    GoogleAuth.shared.removeAuthorizedListener(this.authorizedHandler);
+    bus.off("profile-changed", this.profileHandler);
+    this.attached?.removeAuthorizedListener(this.authorizedHandler);
+    this.attached = null;
   }
 
   /// "Connect Google Tasks…": runs Google's consent again if the grant is
@@ -129,11 +145,21 @@ export class ReminderWatcher {
   reauthenticate(): void {
     this.didShowDeniedAlert = false;
     this.attach();
-    if (GoogleAuth.shared.isAuthorized && GoogleAuth.shared.hasScope(TASKS_SCOPE)) {
+    if (GoogleAuth.active?.isAuthorized && GoogleAuth.active?.hasScope(TASKS_SCOPE)) {
       this.beginPolling();
     } else {
-      GoogleAuth.shared.reauthenticate();
+      this.connect();
     }
+  }
+
+  /// Reconnect the active account, or add one when there is none; polling resumes once it has the Tasks grant.
+  private connect(): void {
+    if (GoogleAuth.active) { GoogleAuth.active.reauthenticate(); return; }
+    void GoogleAuth.add().then(email => {
+      if (!email) return;
+      this.attach();
+      if (GoogleAuth.active?.hasScope(TASKS_SCOPE)) this.beginPolling();
+    });
   }
 
   // MARK: - Access
@@ -150,7 +176,7 @@ export class ReminderWatcher {
       lines: ["Nikxel shows tasks you added on other devices. Reconnect Google and leave the Tasks box ticked."],
       kind: "warning",
       buttons: [
-        { title: "Reconnect", action: () => GoogleAuth.shared.reauthenticate() },
+        { title: "Reconnect", action: () => this.connect() },
         { title: "Later", action: () => {} },
       ],
     });
@@ -168,7 +194,7 @@ export class ReminderWatcher {
   /// partial list would prune the seen set and re-bubble the rest later.
   private async fetchIncomplete(): Promise<GTask[] | null> {
     let token: string;
-    try { token = await GoogleAuth.shared.getAccessToken(); } catch { return null; }
+    try { token = await GoogleAuth.activeToken(); } catch { return null; }
     const out: GTask[] = [];
     let pageToken: string | null = null;
     for (let page = 0; page < 50; page++) {
@@ -183,7 +209,7 @@ export class ReminderWatcher {
         diag("ReminderWatcher", `fetch failed: ${(e as Error).message}`);
         return null;
       }
-      if (res.status === 401) { GoogleAuth.shared.invalidateAccessToken(); return null; }
+      if (res.status === 401) { GoogleAuth.active?.invalidateAccessToken(); return null; }
       if (res.status === 403) {
         const msg: string = obj?.error?.message ?? "HTTP 403";
         diag("ReminderWatcher", `fetch refused: ${msg}`);
@@ -259,7 +285,7 @@ export class ReminderWatcher {
   complete(id: string): void {
     void (async () => {
       let token: string;
-      try { token = await GoogleAuth.shared.getAccessToken(); } catch (e) {
+      try { token = await GoogleAuth.activeToken(); } catch (e) {
         diag("ReminderWatcher", `failed to mark complete: ${(e as Error).message}`);
         return;
       }
@@ -269,7 +295,7 @@ export class ReminderWatcher {
           headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
           body: JSON.stringify({ status: "completed" }),
         });
-        if (res.status === 401) GoogleAuth.shared.invalidateAccessToken();
+        if (res.status === 401) GoogleAuth.active?.invalidateAccessToken();
         if (!res.ok) diag("ReminderWatcher", `failed to mark complete: HTTP ${res.status} ${await res.text().catch(() => "")}`);
       } catch (e) {
         diag("ReminderWatcher", `failed to mark complete: ${(e as Error).message}`);

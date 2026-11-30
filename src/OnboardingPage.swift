@@ -753,7 +753,6 @@ var VIEWS = {
         'Choose your account and allow the access Nikxel asks for.',
         'Come back to this window. It turns green by itself; then click <b>Next</b>.'
       ];
-      if (!g.oneClick) items[0] = 'Click <b>Connect Google…</b> on the right and follow its steps to add your own Google client, then sign in.';
       return track(items, g.connected ? 3 : g.waiting ? 1 : 0);
     },
     live: function (s) {
@@ -761,7 +760,7 @@ var VIEWS = {
       if (!g.connected) {
         body += '<div style="display:flex;flex-direction:column;gap:12px;align-items:flex-start;margin-top:16px">' +
           (g.waiting ? '<p class="busy"><span class="spin"></span>Finish signing in in your browser, then come back here.</p>' : '') +
-          btn(g.oneClick ? 'Connect Google' : 'Connect Google…', 'connectGoogle', '', g.waiting ? 'soft' : 'primary') + '</div>';
+          btn('Connect Google', 'connectGoogle', '', g.waiting ? 'soft' : 'primary') + '</div>';
       }
       return '<div class="card" data-in>' + body + '</div>' +
         '<ul class="ticks" data-in>' +

@@ -31,12 +31,14 @@ final class GoogleAuth {
     /// URLs, so they're kept out of `scopes`, which the declined-permission check reads.
     static let identity = ["openid", "email", "profile"]
 
-    private let credsPath: URL
+    /// Nikxel's published Google client ("Desktop app"). The ID is public by design; its secret
+    /// lives only on nikxel-api, which swaps codes and refresh tokens for us (`/api/google/*`),
+    /// so nothing secret ships in the public repo or the app.
+    static let clientId = "565089263477-94ghbjslgfp64b7pvgh69vcascqob8os.apps.googleusercontent.com"
+
     private let tokenPath: URL
     private var listener: NWListener?
 
-    private var clientId: String?
-    private var clientSecret: String?
     private var accessToken: String?
     private var refreshToken: String?
     private var accessTokenExpiry: Date?
@@ -57,17 +59,18 @@ final class GoogleAuth {
         let dir = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".nikxel", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        self.credsPath = dir.appendingPathComponent("google_creds.json")
         self.tokenPath = dir.appendingPathComponent("google_token.json")
+        // Before the published client, people pasted their own Cloud project's client into
+        // google_creds.json. Its tokens only refresh with that client, so they're dropped
+        // and the next Connect Google is one click on ours.
+        let oldCreds = dir.appendingPathComponent("google_creds.json")
+        if let data = try? Data(contentsOf: oldCreds) {
+            if !String(decoding: data, as: UTF8.self).contains(Self.clientId) { try? FileManager.default.removeItem(at: tokenPath) }
+            try? FileManager.default.removeItem(at: oldCreds)
+        }
     }
 
     // MARK: - State
-
-    var hasCreds: Bool { loadCreds() }
-
-    /// True when sign-in needs no setup from the user (a client is bundled or
-    /// already saved), i.e. Connect goes straight to Google's consent screen.
-    var isOneClick: Bool { loadCreds() }
 
     /// True once the user has authorized at least once.
     var isAuthorized: Bool {
@@ -89,20 +92,9 @@ final class GoogleAuth {
         if let at = accessToken, !at.isEmpty, let exp = accessTokenExpiry, exp > Date() {
             body(at); return
         }
-        guard loadCreds() else { body(nil); return }
-        guard loadTokens(), let rt = refreshToken,
-              let cid = clientId, let cs = clientSecret else { body(nil); return }
+        guard loadTokens(), let rt = refreshToken else { body(nil); return }
 
-        var req = URLRequest(url: URL(string: "https://oauth2.googleapis.com/token")!)
-        req.httpMethod = "POST"
-        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        req.httpBody = Self.formEncode([
-            "refresh_token": rt,
-            "client_id": cid,
-            "client_secret": cs,
-            "grant_type": "refresh_token"
-        ]).data(using: .utf8)
-        URLSession.shared.dataTask(with: req) { [weak self] data, _, _ in
+        URLSession.shared.dataTask(with: Self.tokenRequest("refresh", ["refresh_token": rt])) { [weak self] data, _, _ in
             guard let self = self,
                   let data = data,
                   let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
@@ -130,7 +122,7 @@ final class GoogleAuth {
     /// the computer; the access and refresh tokens don't. `done` runs on the main thread.
     func identityToken(_ done: @escaping (String?) -> Void) {
         let main: (String?) -> Void = { t in DispatchQueue.main.async { done(t) } }
-        if loadCreds(), loadTokens(), grantedScopes.contains("openid") {
+        if loadTokens(), grantedScopes.contains("openid") {
             invalidateAccessToken()
             withAccessToken { [weak self] at in main(at == nil ? nil : self?.idToken) }
             return
@@ -140,7 +132,6 @@ final class GoogleAuth {
         let once: (String?) -> Void = { t in if !answered { answered = true; main(t) } }
         pendingIdentity = once
         reauthenticate()
-        if !loadCreds() { pendingIdentity = nil; once(nil); return }   // no Google client: setup's alert said so
         // ponytail: a sign-in abandoned in the browser never answers; give up after 5 minutes.
         identityAttempt += 1
         let attempt = identityAttempt
@@ -159,34 +150,14 @@ final class GoogleAuth {
     /// never nags or opens a sign-in -- connecting is the menu's "Connect
     /// Google Account…" (`reauthenticate`).
     func start() {
-        guard loadCreds(), loadTokens() else { return }
+        guard loadTokens() else { return }
         DispatchQueue.main.async { [weak self] in self?.onAuthorized?() }
     }
 
     /// Re-run consent from scratch -- the menu's "Connect Google Account", and
     /// the recovery path when a stored grant is missing a scope.
     func reauthenticate() {
-        // A client JSON already on the clipboard (the last step of the manual
-        // path) is taken as-is, so the user never has to find the file.
-        if !loadCreds() { importCredsFromClipboard(silent: true) }
-        guard loadCreds() else { showSetupAlert(); return }
         startOAuthFlow()
-    }
-
-    /// Saves Google client credentials copied to the clipboard as
-    /// ~/.nikxel/google_creds.json. Accepts the downloaded JSON verbatim.
-    @discardableResult
-    func importCredsFromClipboard(silent: Bool = false) -> Bool {
-        guard let text = NSPasteboard.general.string(forType: .string),
-              let data = text.data(using: .utf8),
-              parseCreds(data) else {
-            clientId = nil; clientSecret = nil
-            if !silent { showAlert("The clipboard doesn't hold Google client credentials. Copy the downloaded JSON's contents, then try again.") }
-            return false
-        }
-        try? data.write(to: credsPath)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: credsPath.path)
-        return true
     }
 
     func stop() {
@@ -194,34 +165,6 @@ final class GoogleAuth {
     }
 
     // MARK: - Persistence
-
-    @discardableResult
-    private func loadCreds() -> Bool {
-        if clientId != nil && clientSecret != nil { return true }
-        // The user's own file wins, so anyone who already set up their own
-        // Cloud project (or wants a private quota) keeps working unchanged.
-        // Otherwise fall back to the client shipped inside the app, which is
-        // what makes "Connect Google" a single click.
-        let bundled = Bundle.main.url(forResource: "google_client", withExtension: "json")
-        for url in [credsPath, bundled].compactMap({ $0 }) {
-            if let data = try? Data(contentsOf: url), parseCreds(data) { return true }
-        }
-        return false
-    }
-
-    private func parseCreds(_ data: Data) -> Bool {
-        // Google's downloaded creds JSON wraps everything under "installed" or "web".
-        if let outer = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
-            if let inner = (outer["installed"] as? [String: Any]) ?? (outer["web"] as? [String: Any]),
-               let cid = inner["client_id"] as? String, let cs = inner["client_secret"] as? String {
-                self.clientId = cid; self.clientSecret = cs; return true
-            }
-            if let cid = outer["client_id"] as? String, let cs = outer["client_secret"] as? String {
-                self.clientId = cid; self.clientSecret = cs; return true
-            }
-        }
-        return false
-    }
 
     @discardableResult
     private func loadTokens() -> Bool {
@@ -255,7 +198,7 @@ final class GoogleAuth {
     // MARK: - OAuth (Installed App / loopback redirect)
 
     private func startOAuthFlow() {
-        guard let clientId = clientId else { return }
+        let clientId = Self.clientId
         // Tear down any listener left over from a prior (aborted) attempt --
         // its newConnectionHandler keeps the OLD `state` UUID and any new auth
         // would be rejected as a state mismatch -> "Authorization failed".
@@ -378,20 +321,18 @@ final class GoogleAuth {
         return nil
     }
 
-    private func exchangeCodeForToken(code: String, redirectURI: String, verifier: String) {
-        guard let clientId = clientId, let clientSecret = clientSecret else { return }
-        var req = URLRequest(url: URL(string: "https://oauth2.googleapis.com/token")!)
+    /// A POST to nikxel-api's Google swap (`token` for a code, `refresh` for a refresh token),
+    /// which adds the client secret and hands back Google's own JSON answer.
+    static func tokenRequest(_ kind: String, _ body: [String: String]) -> URLRequest {
+        var req = URLRequest(url: URL(string: CloudSync.backendBase + "/api/google/" + kind)!, timeoutInterval: 20)
         req.httpMethod = "POST"
-        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        let form = [
-            "code": code,
-            "client_id": clientId,
-            "client_secret": clientSecret,
-            "redirect_uri": redirectURI,
-            "code_verifier": verifier,
-            "grant_type": "authorization_code"
-        ]
-        req.httpBody = Self.formEncode(form).data(using: .utf8)
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        return req
+    }
+
+    private func exchangeCodeForToken(code: String, redirectURI: String, verifier: String) {
+        let req = Self.tokenRequest("token", ["code": code, "redirect_uri": redirectURI, "code_verifier": verifier])
         URLSession.shared.dataTask(with: req) { [weak self] data, _, err in
             guard let self = self else { return }
             guard let data = data,
@@ -471,31 +412,6 @@ final class GoogleAuth {
     }
 
     // MARK: - UI
-
-    func showSetupAlert() {
-        let alert = NSAlert()
-        alert.messageText = "Connect your Google account"
-        alert.informativeText = """
-        This build has no shared Google client, so you need your own (free, ~3 minutes, once):
-
-        1. Click "Open Google Cloud Console", create a project, and enable the Google Calendar API and Google Tasks API.
-        2. OAuth consent screen -> External -> add yourself as a test user.
-        3. Credentials -> Create OAuth client ID -> "Desktop app" -> Download JSON.
-        4. Open the JSON, copy everything, and click "Paste from Clipboard" here.
-        """
-        alert.addButton(withTitle: "Paste from Clipboard")
-        alert.addButton(withTitle: "Open Google Cloud Console")
-        alert.addButton(withTitle: "Later")
-        switch alert.runOnTop() {
-        case .alertFirstButtonReturn:
-            if importCredsFromClipboard() { startOAuthFlow() }
-        case .alertSecondButtonReturn:
-            if let url = URL(string: "https://console.cloud.google.com/apis/credentials") {
-                NSWorkspace.shared.open(url)
-            }
-        default: break
-        }
-    }
 
     /// A bubble over the avatar, not a modal: these arrive while you're in
     /// another app (after a sync, a sign-in) and a modal would open behind it.

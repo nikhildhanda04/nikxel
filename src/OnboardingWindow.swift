@@ -254,7 +254,7 @@ final class OnboardingWindowController: NSWindowController, WKScriptMessageHandl
                 "missing": ChromeBot.missingBrowserMessage, "port": ChromeBot.debugPort,
             ],
             "google": [
-                "connected": GoogleAuth.shared.isAuthorized, "oneClick": GoogleAuth.shared.isOneClick,
+                "connected": GoogleAuth.shared.isAuthorized,
                 "waiting": googlePoll != nil,
             ],
             "agents": agents,

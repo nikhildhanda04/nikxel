@@ -691,17 +691,10 @@ pricing deck by Friday" — it's filed to **Google Tasks** (the list that shows 
 in Gmail and Calendar's side panel, and in the Google Tasks app) with the
 contact's name in the notes. Pure chatter files nothing.
 
-Two things have to be in place, and Nikxel tells you which one is missing
-rather than dropping tasks into a log file:
-
-1. **The Tasks permission.** An account connected before Nikxel could write to
+One thing has to be in place, and Nikxel says so rather than dropping tasks
+into a log file: **the Tasks permission.** An account connected before Nikxel could write to
    Google won't have it — that grant was calendar-read-only. A dropped task
    raises a 🔑 bubble offering to reconnect; one click, nothing else changes.
-2. **The Tasks API switched on** for the Google Cloud project behind your
-   `google_creds.json`. Enabling Calendar does not enable Tasks: a project that
-   has never used it answers `403 … has not been used in project … or it is
-   disabled`. That one raises a 🔧 bubble that opens the exact console page to
-   switch it on.
 
 Either bubble appears at most once per launch, so a misconfigured account
 doesn't produce one per message.
@@ -828,14 +821,13 @@ starts, action items pushed to **Google Tasks**, and agreed follow-ups created
 as **Calendar events with a Meet link**.
 
 Click **Connect Google** in the setup wizard (or status bar → **Connect Google
-Account…**) and sign in. That's it, if the build ships a Google client
-(`google_client.json` in the repo root, copied into the app by `build.sh`).
-
-Without one, bring your own client, once: in Google Cloud Console enable the
-**Calendar** and **Tasks** APIs, create an OAuth client ID → "Desktop app",
-download the JSON, copy its contents and click **Paste from Clipboard** in
-Nikxel's prompt. (Saving it to `~/.nikxel/google_creds.json` still works and
-takes precedence.)
+Account…**) and sign in. That's it: every build uses Nikxel's published Google
+client. Only its ID is in the code (`GoogleAuth.clientId`). Its secret lives on
+nikxel-api, which swaps the sign-in code and refresh tokens with Google
+(`/api/google/token`, `/api/google/refresh`) and stores nothing, so no secret
+ships in the repo or the app. An old `~/.nikxel/google_creds.json` from the
+bring-your-own-client days is removed on launch; if its token was for another
+client, Connect Google once more.
 
 ## Agent check
 
@@ -925,7 +917,7 @@ opencode · claude · claude-code · codex · cursor · antigravity · kiro
 | Speech models (whisper.cpp) | `~/.nikxel/models/` |
 | Raw recordings (kept until processed) | `~/.nikxel/recordings/` |
 | MOM workspace / last-run logs | `~/.nikxel/momworkspace/` |
-| Google OAuth creds & token | `~/.nikxel/google_creds.json`, `~/.nikxel/google_token.json` |
+| Google OAuth token | `~/.nikxel/google_token.json` |
 | Your custom avatar (if you made one) | `~/.nikxel/sprites.png` |
 | Already-pushed-to-Google markers | `~/.nikxel/synced/` |
 | Settings (agent choice, name, language) | `~/.nikxel/settings.json` |

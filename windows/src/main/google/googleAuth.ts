@@ -1,8 +1,8 @@
-import { clipboard, dialog } from "electron";
 import * as crypto from "crypto";
 import * as fs from "fs";
 import * as http from "http";
-import { nikxelPath, resourcePath, writeAtomic } from "../core/paths";
+import { nikxelPath, writeAtomic } from "../core/paths";
+import { CloudSync } from "../system/cloudSync";
 import { diag } from "../core/diag";
 import { openUrl } from "../core/open";
 import { ui } from "../core/ui";
@@ -34,12 +34,14 @@ export class GoogleAuth {
   /// URLs, so they're kept out of `scopes`, which the declined-permission check reads.
   static readonly identity = ["openid", "email", "profile"];
 
-  private readonly credsPath: string;
+  /// Nikxel's published Google client ("Desktop app"). The ID is public by design; its secret
+  /// lives only on nikxel-api, which swaps codes and refresh tokens for us (`/api/google/*`),
+  /// so nothing secret ships in the public repo or the app.
+  static readonly clientId = "565089263477-94ghbjslgfp64b7pvgh69vcascqob8os.apps.googleusercontent.com";
+
   private readonly tokenPath: string;
   private server: http.Server | null = null;
 
-  private clientId: string | null = null;
-  private clientSecret: string | null = null;
   private accessToken: string | null = null;
   private refreshToken: string | null = null;
   /// ms since epoch.
@@ -63,17 +65,18 @@ export class GoogleAuth {
   private authorizedListeners: Array<() => void> = [];
 
   private constructor() {
-    this.credsPath = nikxelPath("google_creds.json");
     this.tokenPath = nikxelPath("google_token.json");
+    // Before the published client, people pasted their own Cloud project's client into
+    // google_creds.json. Its tokens only refresh with that client, so they're dropped
+    // and the next Connect Google is one click on ours.
+    const oldCreds = nikxelPath("google_creds.json");
+    try {
+      if (!fs.readFileSync(oldCreds, "utf8").includes(GoogleAuth.clientId)) fs.rmSync(this.tokenPath, { force: true });
+      fs.rmSync(oldCreds, { force: true });
+    } catch { /* none: nothing to move off */ }
   }
 
   // MARK: - State
-
-  get hasCreds(): boolean { return this.loadCreds(); }
-
-  /// True when sign-in needs no setup from the user (a client is bundled or
-  /// already saved), i.e. Connect goes straight to Google's consent screen.
-  get isOneClick(): boolean { return this.loadCreds(); }
 
   /// True once the user has authorized at least once.
   get isAuthorized(): boolean {
@@ -114,24 +117,14 @@ export class GoogleAuth {
     if (at && this.accessTokenExpiry !== null && this.accessTokenExpiry > Date.now()) {
       return Promise.resolve(at);
     }
-    if (!this.loadCreds()) return Promise.reject(new Error("No Google client configured"));
-    if (!this.loadTokens() || !this.refreshToken || !this.clientId || !this.clientSecret) {
+    if (!this.loadTokens() || !this.refreshToken) {
       return Promise.reject(new Error("Google account not connected"));
     }
     if (this.refreshing) return this.refreshing;
-    const rt = this.refreshToken, cid = this.clientId, cs = this.clientSecret;
+    const rt = this.refreshToken;
     this.refreshing = (async () => {
       try {
-        const res = await fetch("https://oauth2.googleapis.com/token", {
-          method: "POST",
-          headers: { "Content-Type": "application/x-www-form-urlencoded" },
-          body: new URLSearchParams({
-            refresh_token: rt,
-            client_id: cid,
-            client_secret: cs,
-            grant_type: "refresh_token",
-          }).toString(),
-        });
+        const res = await GoogleAuth.tokenRequest("refresh", { refresh_token: rt });
         const obj = await res.json().catch(() => null) as Record<string, unknown> | null;
         const token = obj?.access_token;
         if (typeof token !== "string") {
@@ -163,7 +156,7 @@ export class GoogleAuth {
   /// consent screen, which also connects Gmail and Calendar. Only this ID token ever leaves
   /// the computer; the access and refresh tokens don't. Port of GoogleAuth.identityToken.
   identityToken(): Promise<string | null> {
-    if (this.loadCreds() && this.loadTokens() && this.grantedScopes.has("openid")) {
+    if (this.loadTokens() && this.grantedScopes.has("openid")) {
       this.invalidateAccessToken();
       return this.getAccessToken().then(() => this.idToken, () => null);
     }
@@ -191,62 +184,14 @@ export class GoogleAuth {
   /// never nags or opens a sign-in -- connecting is the menu's "Connect
   /// Google Account…" (`reauthenticate`).
   start(): void {
-    if (!this.loadCreds() || !this.loadTokens()) return;
+    if (!this.loadTokens()) return;
     setImmediate(() => this.fireAuthorized());
   }
 
   /// Re-run consent from scratch -- the menu's "Connect Google Account", and
   /// the recovery path when a stored grant is missing a scope.
   reauthenticate(): void {
-    void (async () => {
-      // A client JSON already on the clipboard (the last step of the manual
-      // path) is taken as-is, so the user never has to find the file.
-      if (!this.loadCreds()) await this.importCredsFromClipboard(true);
-      if (!this.loadCreds()) { this.settleIdentity(null); await this.showSetupAlert(); return; }
-      await this.startOAuthFlow();
-    })();
-  }
-
-  /// Saves Google client credentials copied to the clipboard as
-  /// ~/.nikxel/google_creds.json. Accepts the downloaded JSON verbatim.
-  async importCredsFromClipboard(silent = false): Promise<boolean> {
-    let text = "";
-    try { text = await clipboard.readText(); } catch { /* no clipboard outside Electron */ }
-    if (!this.saveCredsText(text)) {
-      if (!silent) this.showAlert("The clipboard doesn't hold Google client credentials. Copy the downloaded JSON's contents, then try again.");
-      return false;
-    }
-    return true;
-  }
-
-  /// Same, from the downloaded file itself -- Windows' answer to digging the
-  /// JSON out of Downloads and copying its contents.
-  async importCredsFromFile(): Promise<boolean> {
-    const r = await dialog.showOpenDialog({
-      title: "Choose the Google client JSON you downloaded",
-      filters: [{ name: "JSON", extensions: ["json"] }],
-      properties: ["openFile"],
-    });
-    if (r.canceled || r.filePaths.length === 0) return false;
-    let text = "";
-    try { text = await fs.promises.readFile(r.filePaths[0], "utf8"); } catch { /* reported below */ }
-    if (!this.saveCredsText(text)) {
-      this.showAlert("That file doesn't hold Google client credentials. Download the OAuth client JSON (Desktop app) and pick that.");
-      return false;
-    }
-    return true;
-  }
-
-  private saveCredsText(text: string): boolean {
-    if (!text || !this.parseCreds(text)) {
-      this.clientId = null; this.clientSecret = null;
-      return false;
-    }
-    try {
-      writeAtomic(this.credsPath, text);
-      fs.chmodSync(this.credsPath, 0o600);
-    } catch (e) { diag("GoogleAuth", `saving creds failed: ${e}`); }
-    return true;
+    void this.startOAuthFlow();
   }
 
   stop(): void {
@@ -262,36 +207,6 @@ export class GoogleAuth {
   }
 
   // MARK: - Persistence
-
-  private loadCreds(): boolean {
-    if (this.clientId !== null && this.clientSecret !== null) return true;
-    // The user's own file wins, so anyone who already set up their own
-    // Cloud project (or wants a private quota) keeps working unchanged.
-    // Otherwise fall back to the client shipped inside the app, which is
-    // what makes "Connect Google" a single click.
-    for (const file of [this.credsPath, resourcePath("google_client.json")]) {
-      let text: string;
-      try { text = fs.readFileSync(file, "utf8"); } catch { continue; }
-      if (this.parseCreds(text)) return true;
-    }
-    return false;
-  }
-
-  private parseCreds(text: string): boolean {
-    // Google's downloaded creds JSON wraps everything under "installed" or "web".
-    let outer: any;
-    try { outer = JSON.parse(text); } catch { return false; }
-    if (!outer || typeof outer !== "object") return false;
-    const inner = (outer.installed && typeof outer.installed === "object" ? outer.installed : null)
-      ?? (outer.web && typeof outer.web === "object" ? outer.web : null);
-    if (inner && typeof inner.client_id === "string" && typeof inner.client_secret === "string") {
-      this.clientId = inner.client_id; this.clientSecret = inner.client_secret; return true;
-    }
-    if (typeof outer.client_id === "string" && typeof outer.client_secret === "string") {
-      this.clientId = outer.client_id; this.clientSecret = outer.client_secret; return true;
-    }
-    return false;
-  }
 
   private loadTokens(): boolean {
     if (this.refreshToken !== null) return true;
@@ -321,8 +236,7 @@ export class GoogleAuth {
   // MARK: - OAuth (Installed App / loopback redirect)
 
   private async startOAuthFlow(): Promise<void> {
-    const clientId = this.clientId;
-    if (!clientId) return;
+    const clientId = GoogleAuth.clientId;
     // Tear down any listener left over from a prior (aborted) attempt --
     // its request handler keeps the OLD `state` and any new auth would be
     // rejected as a state mismatch -> "Authorization failed".
@@ -416,23 +330,21 @@ export class GoogleAuth {
     });
   }
 
+  /// A POST to nikxel-api's Google swap (`token` for a code, `refresh` for a refresh token),
+  /// which adds the client secret and hands back Google's own JSON answer.
+  static tokenRequest(kind: "token" | "refresh", body: Record<string, string>): Promise<Response> {
+    return fetch(CloudSync.backendBase() + "/api/google/" + kind, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(20_000),
+    });
+  }
+
   private async exchangeCodeForToken(code: string, redirectURI: string, verifier: string): Promise<void> {
-    const clientId = this.clientId, clientSecret = this.clientSecret;
-    if (!clientId || !clientSecret) return;
     let obj: Record<string, unknown> | null = null;
     try {
-      const res = await fetch("https://oauth2.googleapis.com/token", {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({
-          code,
-          client_id: clientId,
-          client_secret: clientSecret,
-          redirect_uri: redirectURI,
-          code_verifier: verifier,
-          grant_type: "authorization_code",
-        }).toString(),
-      });
+      const res = await GoogleAuth.tokenRequest("token", { code, redirect_uri: redirectURI, code_verifier: verifier });
       obj = await res.json().catch(() => null) as Record<string, unknown> | null;
       if (!obj) { this.settleIdentity(null); this.showAlert(`Token exchange failed: no response`); return; }
     } catch (e) {
@@ -489,36 +401,6 @@ export class GoogleAuth {
   }
 
   // MARK: - UI
-
-  async showSetupAlert(): Promise<void> {
-    const r = await dialog.showMessageBox({
-      type: "info",
-      title: "Nikxel",
-      message: "Connect your Google account",
-      detail:
-        "This build has no shared Google client, so you need your own (free, ~3 minutes, once):\n\n" +
-        "1. Click \"Open Google Cloud Console\", create a project, and enable the Google Calendar API and Google Tasks API.\n" +
-        "2. OAuth consent screen -> External -> add yourself as a test user.\n" +
-        "3. Credentials -> Create OAuth client ID -> \"Desktop app\" -> Download JSON.\n" +
-        "4. Open the JSON, copy everything, and click \"Paste from Clipboard\" here (or click \"Choose File…\" and pick the downloaded JSON).",
-      buttons: ["Paste from Clipboard", "Choose File…", "Open Google Cloud Console", "Later"],
-      defaultId: 0,
-      cancelId: 3,
-      noLink: true,
-    });
-    switch (r.response) {
-      case 0:
-        if (await this.importCredsFromClipboard()) await this.startOAuthFlow();
-        break;
-      case 1:
-        if (await this.importCredsFromFile()) await this.startOAuthFlow();
-        break;
-      case 2:
-        openUrl("https://console.cloud.google.com/apis/credentials");
-        break;
-      default: break;
-    }
-  }
 
   /// A bubble over the avatar, not a modal: these arrive while you're in
   /// another app (after a sync, a sign-in) and a modal would open behind it.

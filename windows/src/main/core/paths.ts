@@ -36,7 +36,7 @@ export function documentsDir(sub: "notes" | "meetings" | "daily" | string): stri
   return ensureDir(path.join(documentsRoot(), "nikxel", sub));
 }
 
-/// Bundled resources (sprites.png, sprite_prompt.txt, fonts, google_client.json).
+/// Bundled resources (sprites.png, sprite_prompt.txt, fonts).
 /// Packaged: <install>/resources/resources. Dev: windows/resources.
 export function resourcesDir(): string {
   const packaged = path.join(process.resourcesPath ?? "", "resources");

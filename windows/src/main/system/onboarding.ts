@@ -239,8 +239,8 @@ export class OnboardingWindowController {
   /// Everything the page draws, in the shape OnboardingWindowController.state()
   /// gives the Mac page.
   private view(): Record<string, unknown> {
-    let googleConnected = false, oneClick = true;
-    try { googleConnected = GoogleAuth.shared.isAuthorized; oneClick = GoogleAuth.shared.isOneClick; } catch { /* not ready */ }
+    let googleConnected = false;
+    try { googleConnected = GoogleAuth.shared.isAuthorized; } catch { /* not ready */ }
     const { cols, rows, frameSize: f } = Sprites;
     return {
       platform: "win",
@@ -266,7 +266,7 @@ export class OnboardingWindowController {
         browser: "WhatsApp", noBrowser: false, launchFailed: this.waLaunchFailed !== null, error: this.waLaunchFailed ?? "",
         connected: this.waConnected, connecting: this.waConnecting, missing: "", port: 0,
       },
-      google: { connected: googleConnected, oneClick, waiting: this.googlePoll !== null },
+      google: { connected: googleConnected, waiting: this.googlePoll !== null },
       agents: CODING_AGENTS.map(agent => {
         const health = this.agentHealth.get(agent);
         const d = OnboardingWindowController.describe(health, agent);

@@ -9,11 +9,6 @@ for (const f of fs.readdirSync(src)) {
   if (/\.(html|css)$/.test(f)) fs.copyFileSync(path.join(src, f), path.join(out, f));
 }
 
-// Optional shared Google OAuth client, as build.sh bundles it. With it,
-// "Connect Google" is one click; without it, users bring their own.
-const client = path.join(__dirname, "..", "..", "google_client.json");
-if (fs.existsSync(client)) fs.copyFileSync(client, path.join(__dirname, "..", "resources", "google_client.json"));
-
 // What each update added: the Nikxel window's What's new and its tour (system/whatsNew.ts).
 fs.copyFileSync(path.join(__dirname, "..", "..", "WHATSNEW.md"), path.join(__dirname, "..", "resources", "whatsnew.md"));
 

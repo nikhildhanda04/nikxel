@@ -128,7 +128,7 @@ import Foundation
         var asked: [String: Any]?
         let fakeSend: CloudSync.StatusPoster = { p, b, bearer in asked = b; return (200, Data(#"{"deviceToken":"t2","org":"Vizion"}"#.utf8)) }
         var res: String? = "pending"
-        CloudSync.addOrgProfile(orgId: "o2", identity: { $0("idtok") }, send: fakeSend, get: { _, _ in nil }, done: { res = $0 })
+        CloudSync.addOrgProfile(extra: ["org": "o2"], identity: { _, cb in cb("idtok") }, send: fakeSend, get: { _, _ in nil }, done: { res = $0 })
         let wait = Date().addingTimeInterval(5)
         while res == "pending" && Date() < wait { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
         let np = Profiles.active
@@ -137,11 +137,11 @@ import Foundation
         check(np.flatMap { CloudSync.token(for: $0.id) } == "t2" && CloudSync.token(for: "A") == "tokA2", "new profile has its own token, A's kept")
         check(Profiles.all().first { $0.id == "A" }?.orgId == "o1", "A's orgId unchanged")
         res = "pending"
-        CloudSync.addOrgProfile(orgId: "o1", identity: { _ in check(false, "no sign-in for an existing org") }, send: fakeSend, get: { _, _ in nil }, done: { res = $0 })
+        CloudSync.addOrgProfile(extra: ["org": "o1"], identity: { _, _ in check(false, "no sign-in for an existing org") }, send: fakeSend, get: { _, _ in nil }, done: { res = $0 })
         var tries1 = 0; while res == "pending" && tries1 < 100 { tries1 += 1; RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
         check(res == nil && Profiles.all().count == 3 && Profiles.active?.id == "A", "existing org's profile: none created, switches to it")
         res = "pending"
-        CloudSync.addOrgProfile(orgId: "o3", identity: { $0(nil) }, send: fakeSend, get: { _, _ in nil }, done: { res = $0 })
+        CloudSync.addOrgProfile(extra: ["org": "o3"], identity: { $1(nil) }, send: fakeSend, get: { _, _ in nil }, done: { res = $0 })
         var tries2 = 0; while res == "pending" && tries2 < 100 { tries2 += 1; RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
         check(res != nil && res != "pending" && Profiles.all().count == 3 && Profiles.active?.id == "A", "failed sign-in removes the new profile, restores A")
         // a token but no orgId (paired by code / migrated): filled from GET /api/org, then picking it creates nothing
@@ -151,14 +151,35 @@ import Foundation
         let bp = Profiles.all().first { $0.id == "B" }
         check(gotOrgPath == "/api/org" && gotOrgBearer == "tokB" && bp?.orgId == "o9" && bp?.orgName == "Nine", "token without orgId: org filled from GET /api/org")
         res = "pending"
-        CloudSync.addOrgProfile(orgId: "o9", identity: { _ in check(false, "no sign-in for a filled org") }, send: fakeSend, get: { _, _ in nil }, done: { res = $0 })
+        CloudSync.addOrgProfile(extra: ["org": "o9"], identity: { _, _ in check(false, "no sign-in for a filled org") }, send: fakeSend, get: { _, _ in nil }, done: { res = $0 })
         var tries3 = 0; while res == "pending" && tries3 < 100 { tries3 += 1; RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
         check(res == nil && Profiles.all().count == 3 && Profiles.active?.id == "B", "picking the filled org creates nothing")
         _ = CloudSync.pair("1", post: { _, _, _ in Data(#"{"deviceToken":"tokB3"}"#.utf8) }, get: { _, _ in Data(#"{"org":{"id":"o7","name":"Seven"}}"#.utf8) })
         check(Profiles.all().first { $0.id == "B" }?.orgId == "o7", "pair fills the org")
+        // Credentials go to the profile that started the action, whatever is active when the answer comes.
+        Profiles.setActive("A")
+        _ = CloudSync.pair("1", for: "B", post: { _, _, _ in Data(#"{"deviceToken":"tokB4"}"#.utf8) }, get: { _, _ in nil })
+        check(CloudSync.token(for: "B") == "tokB4" && CloudSync.token(for: "A") == "tokA2", "pair saves to the profile it was asked for, not the active one")
+        check(CloudSync.signIn(idToken: "x", extra: [:], for: "B", send: { _, _, _ in (200, Data(#"{"deviceToken":"tokB5","org":"Bee"}"#.utf8)) }, get: { _, _ in nil }) == nil
+              && CloudSync.token(for: "B") == "tokB5" && CloudSync.token(for: "A") == "tokA2" && Profiles.all().first { $0.id == "B" }?.orgName == "Bee", "signIn saves to the profile that started it")
+        // Start (or join) an org from a profile that has one: a new profile, never /me/switch; a switch mid-sign-in can't move it.
+        var paths: [String] = [], gotFor: String?
+        let startSend: CloudSync.StatusPoster = { p, b, _ in paths.append(p); asked = b; return (200, Data(#"{"deviceToken":"tN","org":"Newco"}"#.utf8)) }
+        res = "pending"
+        let before = Profiles.all().count
+        CloudSync.addOrgProfile(extra: ["org_name": "Newco"], identity: { pid, cb in gotFor = pid; Profiles.setActive("A"); cb("idtok") }, send: startSend, get: { _, _ in nil }, done: { res = $0 })
+        var tries4 = 0; while res == "pending" && tries4 < 100 { tries4 += 1; RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        let nc = Profiles.all().first { $0.id == gotFor }
+        check(res == nil && Profiles.all().count == before + 1 && nc?.name == "Newco" && nc?.google == "a@x.com" && nc?.erp == nil, "start from a profile with an org: new profile named after the org")
+        check(paths == ["/api/auth/app"] && (asked?["org_name"] as? String) == "Newco" && (asked?["id_token"] as? String) == "idtok", "signed in via /api/auth/app with {org_name, id_token}")
+        check(gotFor.flatMap { CloudSync.token(for: $0) } == "tN" && CloudSync.token(for: "A") == "tokA2", "token lands on the new profile though A became active mid-sign-in")
+        // Leave while in other orgs: the token moved, so the org id is cleared and read again.
+        Profiles.setActive("B")
+        CloudSync.orgMoved("B", get: { _, _ in Data(#"{"org":{"id":"o8","name":"Eight"}}"#.utf8) })
+        check(Profiles.all().first { $0.id == "B" }?.orgId == "o8" && Profiles.all().first { $0.id == "B" }?.orgName == "Eight", "orgMoved re-reads the org")
         Profiles.setActive("A")
         CloudSync.unpair()
-        check(CloudSync.token == nil && CloudSync.token(for: "B") == "tokB3", "unpair clears only the active profile")
+        check(CloudSync.token == nil && CloudSync.token(for: "B") == "tokB5", "unpair clears only the active profile")
 
         // Source tags: kept as `source`, never part of `what`, ids unchanged; defaultSkip = other profiles' items; sent stats follow the ticks.
         let tagMd = "## ERP tasks\n- Fix bug — Done {@erp:a.com}\n## Meetings\n- Standup (30m) {@g:hi@nikxel.ai}\n- Planning 1h\n"

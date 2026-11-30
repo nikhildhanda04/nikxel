@@ -306,28 +306,25 @@ function handle(m: Record<string, any>): void {   // eslint-disable-line @typesc
       void CloudSync.orgRequest(String(m.method ?? "GET"), String(m.path ?? ""), m.body ?? null).then(r => reply(id, r));
       break;
     }
-    case "orgSignIn": {
-      // One Google sign-in: Gmail and Calendar for this computer, and who you are for your organization.
-      const id = m.id;
-      void GoogleAuth.identityFor(activeProfile()?.id ?? "").then(async t => {
-        const extra = Object.fromEntries(([["org_name", m.orgName], ["invite", m.invite]] as const).filter(([, v]) => typeof v === "string" && v)) as Record<string, string>;
-        const error = t ? await CloudSync.signIn(t, extra) : "Google sign-in didn’t finish. Try again.";
-        cblog(`Dashboard: organization sign-in with Google ${error ? "failed" : "connected"}`);
-        reply(id, { error }); push();
-      });
-      break;
-    }
+    case "orgSignIn":
     case "orgSwitch": {
-      // Another of the user's organizations ({org}), or a new ({org_name}) or joined ({invite}) one; no new sign-in.
+      // Sign in to an organization with Google: another of the user's orgs ({org}), a new ({org_name}) or joined
+      // ({invite}) one, or (none of those) the one the account is in. A profile that already has an org gets a
+      // new profile for it, never /me/switch; a profile without one signs in itself. Both target the profile
+      // active now, whatever is active when Google or the server answers.
       const id = m.id;
       const req = Object.fromEntries(([["org", m.org], ["org_name", m.orgName], ["invite", m.invite]] as const).filter(([, v]) => typeof v === "string" && v)) as Record<string, string>;
-      const act = activeProfile();
-      if (req.org && act?.google) {
-        // Its own profile and device token, or the profile that already has this org (including the active one).
-        void CloudSync.addOrgProfile(req.org, () => GoogleAuth.account(act.google!).identityToken()).then(error => { cblog(`Dashboard: organization profile ${error ? "failed" : "ready"}`); reply(id, { error }); push(); });
-        break;
-      }
-      void CloudSync.switchOrg(req).then(error => { cblog(`Dashboard: organization switch ${error ? "failed" : "done"}`); reply(id, { error }); push(); });
+      const pid = activeProfile()?.id;
+      if (!pid) { reply(id, { error: "Add a profile first." }); break; }
+      const finish = (error: string | null) => { cblog(`Dashboard: organization sign-in ${error ? "failed" : "done"}`); reply(id, { error }); push(); };
+      if (Object.keys(req).length && CloudSync.tokenFor(pid)) { void CloudSync.addOrgProfile(req, GoogleAuth.identityFor).then(finish); break; }
+      void GoogleAuth.identityFor(pid).then(async t => finish(t ? await CloudSync.signIn(t, req, pid) : "Google sign-in didn’t finish. Try again."));
+      break;
+    }
+    case "orgMoved": {
+      // Left an org while in others: the server moved this profile's token, so its org is read again.
+      const pid = activeProfile()?.id;
+      if (pid) void CloudSync.orgMoved(pid).then(() => push());
       break;
     }
     case "profile": profileOp(m); break;
@@ -458,7 +455,8 @@ function profileOp(m: Record<string, any>): void {   // eslint-disable-line @typ
     }
     case "remove": if (allProfiles().length > 1) { removeProfile(pid); push(); } break;
     case "link": if (typeof m.email === "string") { setGoogle(m.email, pid); push(); } break;
-    case "googleAdd": void GoogleAuth.add().then(email => { reply(id, { email }); push(); }); break;
+    // Add profile's "Add another account" names the profile being set up; Connections' doesn't (the active one).
+    case "googleAdd": void GoogleAuth.add(typeof m.pid === "string" ? m.pid : activeProfile()?.id ?? null).then(email => { reply(id, { email }); push(); }); break;
     case "googleRemove": if (typeof m.email === "string") { unlinkGoogle(m.email); push(); } break;
     case "erpRemove": if (typeof m.host === "string") { ERP.disconnect(m.host); push(); } break;
   }

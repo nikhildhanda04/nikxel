@@ -292,34 +292,33 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
                 let r = CloudSync.orgRequest(method: method, path: path, body: payload)
                 DispatchQueue.main.async { self.reply(id, ["status": r.status, "data": r.data ?? NSNull()]) }
             }
-        case "orgSignIn":
-            // One Google sign-in: Gmail and Calendar for this computer, and who you are for your organization.
-            let id = body["id"] as? Int ?? 0
-            GoogleAuth.identity(for: Profiles.active?.id ?? "") { [weak self] idToken in
-                guard let idToken else { self?.reply(id, ["error": "Google sign-in didn’t finish. Try again."]); return }
-                DispatchQueue.global(qos: .userInitiated).async {
-                    let extra = ["org_name": body["orgName"], "invite": body["invite"]].compactMapValues { ($0 as? String).flatMap { $0.isEmpty ? nil : $0 } }
-                    let error = CloudSync.signIn(idToken: idToken, extra: extra)
-                    cblog("Dashboard: organization sign-in with Google \(error == nil ? "connected" : "failed")")
-                    DispatchQueue.main.async { self?.reply(id, ["error": (error as Any?) ?? NSNull()]); self?.push() }
-                }
-            }
-        case "orgSwitch":
-            // Another of the user's organizations ({org}), or a new ({org_name}) or joined ({invite}) one; no new sign-in.
+        case "orgSignIn", "orgSwitch":
+            // Sign in to an organization with Google: another of the user's orgs ({org}), a new ({org_name}) or joined
+            // ({invite}) one, or (none of those) the one the account is in. A profile that already has an org gets a
+            // new profile for it, never /me/switch; a profile without one signs in itself. Both target the profile
+            // active now, whatever is active when Google or the server answers.
             let id = body["id"] as? Int ?? 0
             let req = ["org": body["org"], "org_name": body["orgName"], "invite": body["invite"]].compactMapValues { ($0 as? String).flatMap { $0.isEmpty ? nil : $0 } }
-            if let org = req["org"], let g = Profiles.active?.google {
-                // Its own profile and device token, or the profile that already has this org (including the active one).
-                CloudSync.addOrgProfile(orgId: org, identity: GoogleAuth.account(g).identityToken) { error in
-                    cblog("Dashboard: organization profile \(error == nil ? "ready" : "failed")")
-                    self.reply(id, ["error": (error as Any?) ?? NSNull()]); self.push()
-                }
+            guard let pid = Profiles.active?.id else { return reply(id, ["error": "Add a profile first."]) }
+            let finish: (String?) -> Void = { error in
+                cblog("Dashboard: organization sign-in \(error == nil ? "done" : "failed")")
+                self.reply(id, ["error": (error as Any?) ?? NSNull()]); self.push()
+            }
+            if !req.isEmpty, CloudSync.token(for: pid) != nil {
+                CloudSync.addOrgProfile(extra: req, identity: GoogleAuth.identity, done: finish)
                 return
             }
-            DispatchQueue.global(qos: .userInitiated).async {
-                let error = CloudSync.switchOrg(req)
-                cblog("Dashboard: organization switch \(error == nil ? "done" : "failed")")
-                DispatchQueue.main.async { self.reply(id, ["error": (error as Any?) ?? NSNull()]); self.push() }
+            GoogleAuth.identity(for: pid) { idToken in
+                guard let idToken else { return finish("Google sign-in didn’t finish. Try again.") }
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let error = CloudSync.signIn(idToken: idToken, extra: req, for: pid)
+                    DispatchQueue.main.async { finish(error) }
+                }
+            }
+        case "orgMoved":
+            // Left an org while in others: the server moved this profile's token, so its org is read again.
+            if let pid = Profiles.active?.id {
+                DispatchQueue.global(qos: .userInitiated).async { CloudSync.orgMoved(pid); DispatchQueue.main.async { self.push() } }
             }
         case "profile":
             profileOp(body)
@@ -768,7 +767,8 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
         case "link":
             if let email = body["email"] as? String { Profiles.setGoogle(email, for: pid); push() }
         case "googleAdd":
-            GoogleAuth.add { [weak self] email in
+            // Add profile's "Add another account" names the profile being set up; Connections' doesn't (the active one).
+            GoogleAuth.add(for: (body["pid"] as? String) ?? Profiles.active?.id) { [weak self] email in
                 self?.reply(id, ["email": (email as Any?) ?? NSNull()])
                 self?.push()
             }

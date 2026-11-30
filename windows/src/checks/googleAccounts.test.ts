@@ -48,6 +48,10 @@ test("GoogleAuth: link to active profile; reconnect keeps the cached instance", 
   assert.equal(act()?.email, "n@x.com");
   P.linkGoogle("other@x.com", "p1");
   assert.equal(act()?.email, "n@x.com", "an already linked profile is left alone");
+  // Add profile → "Add another account": the profile being set up gets it, even when another is active.
+  P.upsertProfile({ id: "p2", name: "Side", google: null });
+  P.linkGoogle("side@x.com", "p2");
+  assert.deepEqual([P.allProfiles().find(x => x.id === "p2")?.google, act()?.email], ["side@x.com", "n@x.com"], "linkGoogle targets the profile that asked");
 
   const old = GoogleAuth.account("r@x.com");
   fs.writeFileSync(path.join(d, "google", "r@x.com.json"), JSON.stringify({ refresh_token: "old" }));

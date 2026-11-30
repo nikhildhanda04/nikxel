@@ -504,6 +504,7 @@ class NikxelApp {
   }
 
   private async connectDashboard(): Promise<void> {
+    const pid = activeProfile()?.id ?? null; // the code pairs the profile that was active when it was asked for
     const r = await promptText({
       title: "Connect to dashboard",
       message: "Enter the 6-digit pairing code from your org dashboard. Only your work summary (what you worked on and for how long) is shared — never your logs, messages or email.",
@@ -511,7 +512,7 @@ class NikxelApp {
       buttons: ["Connect", "Cancel"],
     });
     if (r.button !== 0) return;
-    const ok = await CloudSync.pair(r.value);
+    const ok = await CloudSync.pair(r.value, undefined, undefined, pid);
     ui.tell({
       icon: ok ? "✅" : "⚠️", title: ok ? "Connected to dashboard" : "Couldn't connect", kind: ok ? "info" : "warning",
       lines: [ok ? "Your daily work summary will be shared with your org." : "Check the code and that the dashboard is reachable, then try again."],

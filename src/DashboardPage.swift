@@ -1124,7 +1124,7 @@ function profClick(t) {
   }
   if (op === 'gadd') {
     P.busy = true; P.note = 'Pick the account in the browser window that opened.'; show(current, false);
-    return chatAsk('profile', '', { op: 'googleAdd' }).then(function (r) {
+    return chatAsk('profile', '', { op: 'googleAdd', pid: P.id }).then(function (r) {
       P.busy = false; P.note = r && r.email ? '' : 'Google sign-in didn’t finish. Try again.'; show(current, false);
     });
   }
@@ -1720,7 +1720,7 @@ function orgClick(t) {
     if (!confirm('Leave ' + O.org.name + (all ? ' and delete everything you shared to it?' : '? What you shared stays for the team.'))) return;
     return orgCall('POST', '/api/org/leave', { delete_shared: all }).then(function (r) {
       if (!ok(r)) { O.note = orgErr(r); return orgRedraw(); }
-      if (r.data && r.data.moved) return orgSwitched({}); // still in another org: this computer moved there
+      if (r.data && r.data.moved) { post({ type: 'orgMoved' }); return orgSwitched({}); } // still in another org: this computer moved there
       O.loaded = false; post({ type: 'orgDisconnect' });
     });
   }

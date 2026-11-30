@@ -135,15 +135,15 @@ test("CloudSync: dayItems, stable id, no-token no-op, pair, pushDay body", async
   PR.upsertProfile({ ...PR.allProfiles().find((x: any) => x.id === "A"), orgId: "o1" });
   let asked: any;
   const fake = async (_p: string, b: any) => { asked = b; return { status: 200, data: { deviceToken: "t2", org: "Vizion" } }; };
-  assert.equal(await CS.addOrgProfile("o2", async () => "idtok", fake, async () => null), null);
+  assert.equal(await CS.addOrgProfile({ org: "o2" }, async () => "idtok", fake, async () => null), null);
   const np = PR.activeProfile();
   assert.deepEqual([PR.allProfiles().length, np.orgId, np.orgName, np.google, np.erp], [3, "o2", "Vizion", "a@x.com", null], "addOrgProfile adds a profile for o2 and activates it");
   assert.deepEqual(asked, { org: "o2", id_token: "idtok" });
   assert.deepEqual([CS.tokenFor(np.id), CS.tokenFor("A")], ["t2", "tokA2"], "new profile has its own token, A's kept");
   assert.equal(PR.allProfiles().find((x: any) => x.id === "A").orgId, "o1", "A's orgId unchanged");
-  assert.equal(await CS.addOrgProfile("o1", async () => assert.fail("no sign-in"), fake, async () => null), null);
+  assert.equal(await CS.addOrgProfile({ org: "o1" }, async () => assert.fail("no sign-in"), fake, async () => null), null);
   assert.deepEqual([PR.allProfiles().length, PR.activeProfile().id], [3, "A"], "existing org's profile: none created, switches to it");
-  assert.ok(await CS.addOrgProfile("o3", async () => null, fake, async () => null));
+  assert.ok(await CS.addOrgProfile({ org: "o3" }, async () => null, fake, async () => null));
   assert.deepEqual([PR.allProfiles().length, PR.activeProfile().id], [3, "A"], "failed sign-in removes the new profile, restores A");
   // a token but no orgId (paired by code / migrated): filled from GET /api/org, then picking it creates nothing
   PR.setActive("B");
@@ -151,13 +151,33 @@ test("CloudSync: dayItems, stable id, no-token no-op, pair, pushDay body", async
   await CS.fillOrg("B", async (p: string, t: string) => { gp2 = p; gb2 = t; return { org: { id: "o9", name: "Nine" }, me: {} }; });
   const bp = PR.allProfiles().find((x: any) => x.id === "B");
   assert.deepEqual([gp2, gb2, bp.orgId, bp.orgName], ["/api/org", "tokB", "o9", "Nine"], "token without orgId: org filled from GET /api/org");
-  assert.equal(await CS.addOrgProfile("o9", async () => assert.fail("no sign-in"), fake, async () => null), null);
+  assert.equal(await CS.addOrgProfile({ org: "o9" }, async () => assert.fail("no sign-in"), fake, async () => null), null);
   assert.deepEqual([PR.allProfiles().length, PR.activeProfile().id], [3, "B"], "picking the filled org creates nothing");
   await CS.pair("1", async () => ({ deviceToken: "tokB3" }), async () => ({ org: { id: "o7", name: "Seven" } }));
   assert.equal(PR.allProfiles().find((x: any) => x.id === "B").orgId, "o7", "pair fills the org");
+  // Credentials go to the profile that started the action, whatever is active when the answer comes.
+  PR.setActive("A");
+  await CS.pair("1", async () => ({ deviceToken: "tokB4" }), async () => null, "B");
+  assert.deepEqual([CS.tokenFor("B"), CS.tokenFor("A")], ["tokB4", "tokA2"], "pair saves to the profile it was asked for, not the active one");
+  assert.equal(await CS.signIn("x", {}, "B", async () => ({ status: 200, data: { deviceToken: "tokB5", org: "Bee" } }), async () => null), null);
+  assert.deepEqual([CS.tokenFor("B"), CS.tokenFor("A"), PR.allProfiles().find((x: any) => x.id === "B").orgName], ["tokB5", "tokA2", "Bee"], "signIn saves to the profile that started it");
+  // Start (or join) an org from a profile that has one: a new profile, never /me/switch; a switch mid-sign-in can't move it.
+  const paths: string[] = []; let gotFor: any;
+  const startSend = async (p: string, b: any) => { paths.push(p); asked = b; return { status: 200, data: { deviceToken: "tN", org: "Newco" } }; };
+  const before = PR.allProfiles().length;
+  assert.equal(await CS.addOrgProfile({ org_name: "Newco" }, async (pid: string) => { gotFor = pid; PR.setActive("A"); return "idtok"; }, startSend, async () => null), null);
+  const nc = PR.allProfiles().find((x: any) => x.id === gotFor);
+  assert.deepEqual([PR.allProfiles().length, nc.name, nc.google, nc.erp], [before + 1, "Newco", "a@x.com", null], "start from a profile with an org: new profile named after the org");
+  assert.deepEqual([paths, asked], [["/api/auth/app"], { org_name: "Newco", id_token: "idtok" }], "signed in via /api/auth/app with {org_name, id_token}");
+  assert.deepEqual([CS.tokenFor(gotFor), CS.tokenFor("A")], ["tN", "tokA2"], "token lands on the new profile though A became active mid-sign-in");
+  // Leave while in other orgs: the token moved, so the org id is cleared and read again.
+  PR.setActive("B");
+  await CS.orgMoved("B", async () => ({ org: { id: "o8", name: "Eight" } }));
+  const bm = PR.allProfiles().find((x: any) => x.id === "B");
+  assert.deepEqual([bm.orgId, bm.orgName], ["o8", "Eight"], "orgMoved re-reads the org");
   PR.setActive("A");
   CS.unpair();
-  assert.deepEqual([CS.token(), CS.tokenFor("B")], [null, "tokB3"], "unpair clears only the active profile");
+  assert.deepEqual([CS.token(), CS.tokenFor("B")], [null, "tokB5"], "unpair clears only the active profile");
 
   // Source tags: kept as `source`, never part of `what`, ids unchanged; defaultSkip = other profiles' items; sent stats follow the ticks.
   const tagMd = "## ERP tasks\n- Fix bug — Done {@erp:a.com}\n## Meetings\n- Standup (30m) {@g:hi@nikxel.ai}\n- Planning 1h\n";

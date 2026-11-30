@@ -235,6 +235,7 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     @objc func connectDashboard() {
         let alert = NSAlert()
+        let pid = Profiles.active?.id   // the code pairs the profile that was active when it was asked for
         alert.messageText = "Connect to dashboard"
         alert.informativeText = "Enter the 6-digit pairing code from your org dashboard. Only your work summary (what you worked on and for how long) is shared — never your logs, messages or email."
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 160, height: 24))
@@ -246,7 +247,7 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         guard alert.runOnTop() == .alertFirstButtonReturn else { return }
         let code = field.stringValue
         DispatchQueue.global(qos: .utility).async {
-            let ok = CloudSync.pair(code)
+            let ok = CloudSync.pair(code, for: pid)
             DispatchQueue.main.async {
                 NikxelView.tell(icon: ok ? "✅" : "⚠️", title: ok ? "Connected to dashboard" : "Couldn't connect",
                                 lines: [ok ? "Your daily work summary will be shared with your org." : "Check the code and that the dashboard is reachable, then try again."],

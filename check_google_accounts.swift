@@ -36,6 +36,10 @@ enum NikxelView { static func tell(icon: String, title: String, lines: [String],
         check(GoogleAuth.active?.email == "n@x.com", "link makes it the active account")
         Profiles.linkGoogle("other@x.com", to: "p1")
         check(GoogleAuth.active?.email == "n@x.com", "linked profile left alone")
+        // Add profile → "Add another account": the profile being set up gets it, even when another is active.
+        Profiles.upsert(Profile(id: "p2", name: "Side", google: nil, erp: nil, orgId: nil, orgName: nil))
+        Profiles.linkGoogle("side@x.com", to: "p2")
+        check(Profiles.all().first { $0.id == "p2" }?.google == "side@x.com" && GoogleAuth.active?.email == "n@x.com", "linkGoogle targets the profile that asked, not the active one")
 
         // A `_pending` profile (migrated, email not known yet) keeps its account and token file.
         Profiles.upsert(Profile(id: "pm", name: "Migrated", google: "_pending", erp: nil, orgId: nil, orgName: nil))

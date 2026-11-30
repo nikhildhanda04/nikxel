@@ -1809,13 +1809,9 @@ function drawNav() {
   if (navMode === key) return;
   navMode = key;
   document.body.classList.toggle('org', org);
-  var here = orgs.filter(function (o) { return o.active; })[0];
   nav.innerHTML = org
     ? '<button type="button" class="back" data-section="home" title="Back to my Nikxel">' + icon('back') + '<span class="lbl">Back to my Nikxel</span></button>' +
-      (here ? '<div class="ws"><button type="button" class="ws-cur" data-orgmenu aria-expanded="' + open + '" title="Switch organization">' + avatar(here) + '<span class="lbl">' + esc(here.name) + '</span>' + '<span class="chev">' + icon('chev') + '</span>' + '</button>' +
-          '<button type="button" class="ws-add" data-section="org-new" title="Add an organization" aria-label="Add an organization">' + icon('plus') + '</button></div>' +
-          (open ? orgMenuHTML(orgs) : '')
-        : '<div class="label">Organization</div>') +
+      (profileSwitcher() || '<div class="label">Organization</div>') +
       ORG_SECTIONS.map(function (x) { return '<button type="button" data-section="' + x[0] + '" title="' + x[1] + '">' + icon(x[2]) + '<span class="lbl">' + x[1] + '</span></button>'; }).join('')
     : profileSwitcher() + SECTIONS.map(function (x) {
         return x ? '<button type="button" data-section="' + x[0] + '" title="' + x[1] + '">' + icon(x[0]) + '<span class="lbl">' + x[1] + '</span></button>' : '<div class="label">Settings</div>';

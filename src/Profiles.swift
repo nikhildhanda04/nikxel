@@ -51,7 +51,7 @@ enum Profiles {
         try? fm.removeItem(atPath: dir + "/cloud/" + id)
         if let g = p.google, !s.profiles.contains(where: { $0.google == g }) { try? fm.removeItem(atPath: dir + "/google/\(g).json") }
         if let e = p.erp, !s.profiles.contains(where: { $0.erp == e }) { try? fm.removeItem(atPath: dir + "/erp/" + e) }
-        if s.active == nil { NotificationCenter.default.post(name: Notification.Name("NikxelProfileChanged"), object: nil) }
+        NotificationCenter.default.post(name: Notification.Name("NikxelProfileChanged"), object: nil)
     }
 
     /// A new, empty profile, made active.

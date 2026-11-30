@@ -70,6 +70,14 @@ import Foundation
         Profiles.unlinkGoogle("x@y.com")
         check(Profiles.active?.google == nil && !ex(d + "google/x@y.com.json"), "unlinkGoogle clears the profile and removes the token file")
 
+        var posts = 0
+        let obs = NotificationCenter.default.addObserver(forName: Notification.Name("NikxelProfileChanged"), object: nil, queue: nil) { _ in posts += 1 }
+        let other = Profiles.create("Third"); Profiles.setActive(n.id)
+        let before = posts
+        Profiles.remove(other.id)
+        check(posts == before + 1 && Profiles.active?.id == n.id, "removing an inactive profile still posts the change")
+        NotificationCenter.default.removeObserver(obs)
+
         exit(fails == 0 ? 0 : 1)
     }
 }

@@ -48,7 +48,7 @@ export function removeProfile(id: string): void {
   rm(p("cloud", id));
   if (pr.google && !s.profiles.some(x => x.google === pr.google)) rm(p("google", `${pr.google}.json`));
   if (pr.erp && !s.profiles.some(x => x.erp === pr.erp)) rm(p("erp", pr.erp));
-  if (s.active == null) bus.emit("profile-changed");
+  bus.emit("profile-changed");
 }
 
 /// A new, empty profile, made active.

@@ -76,19 +76,21 @@ enum CloudSync {
         httpSend(path, body, bearer).flatMap { (200..<300).contains($0.status) ? $0.data : nil }
     }
 
-    static func pair(_ code: String, post: Poster = httpPost) -> Bool {
+    static func pair(_ code: String, post: Poster = httpPost, get: Getter = httpGet) -> Bool {
         let c = code.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !c.isEmpty, let data = post("/api/pair", ["code": c], nil),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let tok = obj["deviceToken"] as? String else { return false }
-        return save(token: tok)
+        guard save(token: tok) else { return false }
+        if let p = Profiles.active { fillOrg(p.id, get: get) }
+        return true
     }
 
     /// "Sign in with Google" in the Organization side: Google's ID token (who the user is) for a
     /// device token, in place of a pairing code. The ID token is all that's sent; the Gmail and
     /// Calendar tokens it came with stay in ~/.nikxel. nil when connected, else what to tell them.
     /// `extra` starts an organization ({org_name}) or joins one ({invite}) when the account isn't in one yet.
-    static func signIn(idToken: String, extra: [String: String] = [:], send: StatusPoster = httpSend) -> String? {
+    static func signIn(idToken: String, extra: [String: String] = [:], send: StatusPoster = httpSend, get: Getter = httpGet) -> String? {
         guard let r = send("/api/auth/app", extra.merging(["id_token": idToken]) { $1 }, nil) else { return "Couldn’t reach your organization’s server. Check your internet, then try again." }
         let obj = r.data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         if r.status == 403 { return "Your Google account isn’t in an organization yet. Start one below, or paste an invite link from your admin." }
@@ -98,13 +100,14 @@ enum CloudSync {
               save(token: tok, org: obj?["org"] as? String, orgId: extra["org"]) else {
             return "Sign-in didn’t work" + ((obj?["error"] as? String).map { " (\($0))" } ?? "") + ". Try again."
         }
+        if let p = Profiles.active { fillOrg(p.id, get: get) }
         return nil
     }
 
     /// Switches this computer to another of the user's organizations ({org}: its id), or starts ({org_name})
     /// or joins ({invite}) one, without signing in again: the server swaps this device's token for one there.
     /// nil when done, else what to tell them.
-    static func switchOrg(_ body: [String: String], send: StatusPoster = httpSend) -> String? {
+    static func switchOrg(_ body: [String: String], send: StatusPoster = httpSend, get: Getter = httpGet) -> String? {
         guard let tok = token else { return "Connect this computer to your organization first." }
         guard let r = send("/api/me/switch", body, tok) else { return "Couldn’t reach your organization’s server. Check your internet, then try again." }
         let obj = r.data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
@@ -113,6 +116,7 @@ enum CloudSync {
               save(token: new, org: obj?["org"] as? String, orgId: body["org"]) else {
             return "That didn’t work" + ((obj?["error"] as? String).map { " (\($0))" } ?? "") + ". Try again."
         }
+        if let p = Profiles.active { fillOrg(p.id, get: get) }
         return nil
     }
 
@@ -131,13 +135,34 @@ enum CloudSync {
         return true
     }
 
+    /// Fills orgId/orgName from GET /api/org with this profile's device token when it has a token but no orgId
+    /// (paired by code, org_name, invite, or migrated). Blocking; call off the main thread.
+    static func fillOrg(_ profileId: String, get: Getter = httpGet) {
+        guard var p = Profiles.all().first(where: { $0.id == profileId }), p.orgId == nil, let tok = token(for: profileId),
+              let o = (get("/api/org", tok).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any])?["org"] as? [String: Any],
+              let id = o["id"] as? String else { return }
+        p.orgId = id; p.orgName = (o["name"] as? String) ?? p.orgName
+        Profiles.upsert(p)
+    }
+
     /// Picking another org of the same Google account adds a profile for it, signed in with its own device token
     /// (never /me/switch, which would revoke this profile's token). An org that already has a profile just
     /// becomes active. `identity` hands over the Google ID token (GoogleAuth.identityToken); on any failure the
     /// new profile goes and the previous one is active again. `done` gets nil on success, else what to tell them.
-    static func addOrgProfile(orgId: String, identity: (@escaping (String?) -> Void) -> Void,
-                              send: @escaping StatusPoster = httpSend, done: @escaping (String?) -> Void) {
-        if let have = Profiles.all().first(where: { $0.orgId == orgId }) { Profiles.setActive(have.id); return done(nil) }
+    static func addOrgProfile(orgId: String, identity: @escaping (@escaping (String?) -> Void) -> Void,
+                              send: @escaping StatusPoster = httpSend, get: @escaping Getter = httpGet, done: @escaping (String?) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            for p in Profiles.all() { fillOrg(p.id, get: get) } // so an org entered by code, invite or migration is recognised
+            DispatchQueue.main.async { addOrg(orgId: orgId, identity: identity, send: send, done: done) }
+        }
+    }
+
+    private static func addOrg(orgId: String, identity: @escaping (@escaping (String?) -> Void) -> Void,
+                               send: @escaping StatusPoster, done: @escaping (String?) -> Void) {
+        if let have = Profiles.all().first(where: { $0.orgId == orgId }) {
+            if have.id != Profiles.active?.id { Profiles.setActive(have.id) }
+            return done(nil)
+        }
         guard let prev = Profiles.active else { return done("Connect this computer to your organization first.") }
         let id = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(8)).lowercased()
         Profiles.upsert(Profile(id: id, name: "Organization", google: prev.google, erp: nil, orgId: nil, orgName: nil))

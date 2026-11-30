@@ -319,8 +319,8 @@ function handle(m: Record<string, any>): void {   // eslint-disable-line @typesc
       const id = m.id;
       const req = Object.fromEntries(([["org", m.org], ["org_name", m.orgName], ["invite", m.invite]] as const).filter(([, v]) => typeof v === "string" && v)) as Record<string, string>;
       const act = activeProfile();
-      if (req.org && req.org !== act?.orgId && act?.google) {
-        // An org this profile isn't in: its own profile and device token (or the one that already exists).
+      if (req.org && act?.google) {
+        // Its own profile and device token, or the profile that already has this org (including the active one).
         void CloudSync.addOrgProfile(req.org, () => GoogleAuth.account(act.google!).identityToken()).then(error => { cblog(`Dashboard: organization profile ${error ? "failed" : "ready"}`); reply(id, { error }); push(); });
         break;
       }

@@ -49,7 +49,7 @@ import Foundation
         let nf = CloudSync.projectFeed(get: { _, _ in Data("[]".utf8) })
         check(nf.feed.isEmpty && !nf.offline, "no token -> ([], false)")
         let ok = CloudSync.pair("123456", post: { p, b, _ in
-            (p == "/api/pair" && (b["code"] as? String) == "123456") ? Data(#"{"deviceToken":"tok123"}"#.utf8) : nil })
+            (p == "/api/pair" && (b["code"] as? String) == "123456") ? Data(#"{"deviceToken":"tok123"}"#.utf8) : nil }, get: { _, _ in nil })
         check(ok && CloudSync.token == "tok123", "pair stores token")
         check(!FileManager.default.fileExists(atPath: cache), "pair clears this profile's previous project cache")
         let perm = (try? FileManager.default.attributesOfItem(atPath: tmp + "/.nikxel/cloud/A"))?[.posixPermissions] as? Int
@@ -108,24 +108,24 @@ import Foundation
         check(ff.feed.count == 1 && !ff.offline && feedPath == "/api/device/projects/feed?days=14" && FileManager.default.fileExists(atPath: feedCache), "feed fetched and cached")
         let fc = CloudSync.projectFeed(get: { _, _ in nil })
         check(fc.feed.count == 1 && !fc.offline, "fetch fails -> cached feed, not offline")
-        _ = CloudSync.pair("123456", post: { _, _, _ in Data(#"{"deviceToken":"tok123"}"#.utf8) })
+        _ = CloudSync.pair("123456", post: { _, _, _ in Data(#"{"deviceToken":"tok123"}"#.utf8) }, get: { _, _ in nil })
         check(!FileManager.default.fileExists(atPath: feedCache), "pair clears the feed cache")
 
         // per-profile tokens, caches, and another org adding a profile
         Profiles.upsert(Profile(id: "B", name: "B", google: "b@x.com", erp: nil, orgId: nil, orgName: nil))
         let bCache = tmp + "/.nikxel/projects-B.json"; try? Data("[]".utf8).write(to: URL(fileURLWithPath: bCache))
-        _ = CloudSync.pair("1", post: { _, _, _ in Data(#"{"deviceToken":"tokA2"}"#.utf8) })
+        _ = CloudSync.pair("1", post: { _, _, _ in Data(#"{"deviceToken":"tokA2"}"#.utf8) }, get: { _, _ in nil })
         check(CloudSync.token(for: "A") == "tokA2" && CloudSync.token(for: "B") == nil, "save writes cloud/A, cloud/B untouched")
         check(FileManager.default.fileExists(atPath: bCache), "save leaves B's caches")
         Profiles.setActive("B")
-        _ = CloudSync.pair("1", post: { _, _, _ in Data(#"{"deviceToken":"tokB"}"#.utf8) })
+        _ = CloudSync.pair("1", post: { _, _, _ in Data(#"{"deviceToken":"tokB"}"#.utf8) }, get: { _, _ in nil })
         check(CloudSync.token == "tokB" && CloudSync.token(for: "A") == "tokA2", "setActive(B): token reads B's")
         Profiles.setActive("A")
         var a = Profiles.all().first { $0.id == "A" }!; a.orgId = "o1"; Profiles.upsert(a)
         var asked: [String: Any]?
         let fakeSend: CloudSync.StatusPoster = { p, b, bearer in asked = b; return (200, Data(#"{"deviceToken":"t2","org":"Vizion"}"#.utf8)) }
         var res: String? = "pending"
-        CloudSync.addOrgProfile(orgId: "o2", identity: { $0("idtok") }, send: fakeSend, done: { res = $0 })
+        CloudSync.addOrgProfile(orgId: "o2", identity: { $0("idtok") }, send: fakeSend, get: { _, _ in nil }, done: { res = $0 })
         let wait = Date().addingTimeInterval(5)
         while res == "pending" && Date() < wait { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
         let np = Profiles.active
@@ -134,13 +134,28 @@ import Foundation
         check(np.flatMap { CloudSync.token(for: $0.id) } == "t2" && CloudSync.token(for: "A") == "tokA2", "new profile has its own token, A's kept")
         check(Profiles.all().first { $0.id == "A" }?.orgId == "o1", "A's orgId unchanged")
         res = "pending"
-        CloudSync.addOrgProfile(orgId: "o1", identity: { _ in check(false, "no sign-in for an existing org") }, send: fakeSend, done: { res = $0 })
+        CloudSync.addOrgProfile(orgId: "o1", identity: { _ in check(false, "no sign-in for an existing org") }, send: fakeSend, get: { _, _ in nil }, done: { res = $0 })
+        var tries1 = 0; while res == "pending" && tries1 < 100 { tries1 += 1; RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
         check(res == nil && Profiles.all().count == 3 && Profiles.active?.id == "A", "existing org's profile: none created, switches to it")
         res = "pending"
-        CloudSync.addOrgProfile(orgId: "o3", identity: { $0(nil) }, send: fakeSend, done: { res = $0 })
+        CloudSync.addOrgProfile(orgId: "o3", identity: { $0(nil) }, send: fakeSend, get: { _, _ in nil }, done: { res = $0 })
+        var tries2 = 0; while res == "pending" && tries2 < 100 { tries2 += 1; RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
         check(res != nil && res != "pending" && Profiles.all().count == 3 && Profiles.active?.id == "A", "failed sign-in removes the new profile, restores A")
+        // a token but no orgId (paired by code / migrated): filled from GET /api/org, then picking it creates nothing
+        Profiles.setActive("B")
+        var gotOrgPath: String?, gotOrgBearer: String?
+        CloudSync.fillOrg("B", get: { p, t in gotOrgPath = p; gotOrgBearer = t; return Data(#"{"org":{"id":"o9","name":"Nine"},"me":{}}"#.utf8) })
+        let bp = Profiles.all().first { $0.id == "B" }
+        check(gotOrgPath == "/api/org" && gotOrgBearer == "tokB" && bp?.orgId == "o9" && bp?.orgName == "Nine", "token without orgId: org filled from GET /api/org")
+        res = "pending"
+        CloudSync.addOrgProfile(orgId: "o9", identity: { _ in check(false, "no sign-in for a filled org") }, send: fakeSend, get: { _, _ in nil }, done: { res = $0 })
+        var tries3 = 0; while res == "pending" && tries3 < 100 { tries3 += 1; RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        check(res == nil && Profiles.all().count == 3 && Profiles.active?.id == "B", "picking the filled org creates nothing")
+        _ = CloudSync.pair("1", post: { _, _, _ in Data(#"{"deviceToken":"tokB3"}"#.utf8) }, get: { _, _ in Data(#"{"org":{"id":"o7","name":"Seven"}}"#.utf8) })
+        check(Profiles.all().first { $0.id == "B" }?.orgId == "o7", "pair fills the org")
+        Profiles.setActive("A")
         CloudSync.unpair()
-        check(CloudSync.token == nil && CloudSync.token(for: "B") == "tokB", "unpair clears only the active profile")
+        check(CloudSync.token == nil && CloudSync.token(for: "B") == "tokB3", "unpair clears only the active profile")
 
         print(fails == 0 ? "ALL PASS" : "\(fails) FAILED"); exit(fails == 0 ? 0 : 1)
     }

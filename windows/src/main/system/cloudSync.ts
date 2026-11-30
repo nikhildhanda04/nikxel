@@ -58,40 +58,42 @@ export class CloudSync {
     return await res.json().catch(() => ({}));
   };
 
-  static async pair(code: string, post: Poster = CloudSync.httpPost): Promise<boolean> {
+  static async pair(code: string, post: Poster = CloudSync.httpPost, get: Getter = CloudSync.httpGet): Promise<boolean> {
     const c = code.trim();
     if (!c) return false;
     const r = await post("/api/pair", { code: c }, null);
     if (!r || typeof r.deviceToken !== "string" || !r.deviceToken) return false;
-    return CloudSync.save(r.deviceToken);
+    if (!CloudSync.save(r.deviceToken)) return false;
+    await CloudSync.fillOrg(activeProfile()!.id, get);
+    return true;
   }
 
   /// "Sign in with Google" in the Organization side: Google's ID token (who the user is) for a
   /// device token, in place of a pairing code. The ID token is all that's sent; the Gmail and
   /// Calendar tokens it came with stay in ~/.nikxel. null when connected, else what to tell them.
   /// Port of CloudSync.signIn. `extra` starts an organization ({org_name}) or joins one ({invite}).
-  static async signIn(idToken: string, extra: Record<string, string> = {}, send: StatusPoster = CloudSync.httpSend): Promise<string | null> {
+  static async signIn(idToken: string, extra: Record<string, string> = {}, send: StatusPoster = CloudSync.httpSend, get: Getter = CloudSync.httpGet): Promise<string | null> {
     const r = await send("/api/auth/app", { ...extra, id_token: idToken }, null);
     if (!r) return "Couldn’t reach your organization’s server. Check your internet, then try again.";
     const { status, data: obj } = r;
     if (status === 403) return "Your Google account isn’t in an organization yet. Start one below, or paste an invite link from your admin.";
     if (status === 404) return "That invite link doesn’t work any more. Ask your admin for a new one.";
     if (status === 503) return "Your organization’s server isn’t set up for Google sign-in yet. Use a pairing code for now.";
-    if (status >= 200 && status < 300 && typeof obj?.deviceToken === "string" && CloudSync.save(obj.deviceToken, typeof obj.org === "string" ? obj.org : undefined, extra.org)) return null;
+    if (status >= 200 && status < 300 && typeof obj?.deviceToken === "string" && CloudSync.save(obj.deviceToken, typeof obj.org === "string" ? obj.org : undefined, extra.org)) { await CloudSync.fillOrg(activeProfile()!.id, get); return null; }
     return "Sign-in didn’t work" + (typeof obj?.error === "string" ? ` (${obj.error})` : "") + ". Try again.";
   }
 
   /// Switches this computer to another of the user's organizations ({org}: its id), or starts ({org_name})
   /// or joins ({invite}) one, without signing in again: the server swaps this device's token for one there.
   /// null when done, else what to tell them.
-  static async switchOrg(body: Record<string, string>, send: StatusPoster = CloudSync.httpSend): Promise<string | null> {
+  static async switchOrg(body: Record<string, string>, send: StatusPoster = CloudSync.httpSend, get: Getter = CloudSync.httpGet): Promise<string | null> {
     const tok = CloudSync.token();
     if (!tok) return "Connect this computer to your organization first.";
     const r = await send("/api/me/switch", body, tok);
     if (!r) return "Couldn’t reach your organization’s server. Check your internet, then try again.";
     const { status, data: obj } = r;
     if (status === 404) return body.invite ? "That invite link doesn’t work any more. Ask your admin for a new one." : "You’re not in that organization any more.";
-    if (status >= 200 && status < 300 && typeof obj?.deviceToken === "string" && CloudSync.save(obj.deviceToken, typeof obj.org === "string" ? obj.org : undefined, body.org)) return null;
+    if (status >= 200 && status < 300 && typeof obj?.deviceToken === "string" && CloudSync.save(obj.deviceToken, typeof obj.org === "string" ? obj.org : undefined, body.org)) { await CloudSync.fillOrg(activeProfile()!.id, get); return null; }
     return "That didn’t work" + (typeof obj?.error === "string" ? ` (${obj.error})` : "") + ". Try again.";
   }
 
@@ -110,13 +112,23 @@ export class CloudSync {
     return true;
   }
 
+  /// Fills orgId/orgName from GET /api/org with this profile's device token when it has a token but no orgId
+  /// (paired by code, org_name, invite, or migrated).
+  static async fillOrg(profileId: string, get: Getter = CloudSync.httpGet): Promise<void> {
+    const p = allProfiles().find(x => x.id === profileId), tok = CloudSync.tokenFor(profileId);
+    if (!p || p.orgId || !tok) return;
+    const o = (await get("/api/org", tok))?.org;
+    if (typeof o?.id === "string") upsertProfile({ ...p, orgId: o.id, orgName: typeof o.name === "string" ? o.name : p.orgName });
+  }
+
   /// Picking another org of the same Google account adds a profile for it, signed in with its own device token
   /// (never /me/switch, which would revoke this profile's token). An org that already has a profile just
   /// becomes active. `identity` hands over the Google ID token (GoogleAuth.identityToken); on any failure the
   /// new profile goes and the previous one is active again. null when done, else what to tell them.
-  static async addOrgProfile(orgId: string, identity: () => Promise<string | null>, send: StatusPoster = CloudSync.httpSend): Promise<string | null> {
+  static async addOrgProfile(orgId: string, identity: () => Promise<string | null>, send: StatusPoster = CloudSync.httpSend, get: Getter = CloudSync.httpGet): Promise<string | null> {
+    for (const x of allProfiles()) await CloudSync.fillOrg(x.id, get); // so an org entered by code, invite or migration is recognised
     const have = allProfiles().find(x => x.orgId === orgId);
-    if (have) { setActive(have.id); return null; }
+    if (have) { if (have.id !== activeProfile()?.id) setActive(have.id); return null; }
     const prev = activeProfile();
     if (!prev) return "Connect this computer to your organization first.";
     const id = crypto.randomUUID().replace(/-/g, "").slice(0, 8);

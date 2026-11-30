@@ -304,8 +304,8 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
             // Another of the user's organizations ({org}), or a new ({org_name}) or joined ({invite}) one; no new sign-in.
             let id = body["id"] as? Int ?? 0
             let req = ["org": body["org"], "org_name": body["orgName"], "invite": body["invite"]].compactMapValues { ($0 as? String).flatMap { $0.isEmpty ? nil : $0 } }
-            if let org = req["org"], org != Profiles.active?.orgId, let g = Profiles.active?.google {
-                // An org this profile isn't in: its own profile and device token (or the one that already exists).
+            if let org = req["org"], let g = Profiles.active?.google {
+                // Its own profile and device token, or the profile that already has this org (including the active one).
                 CloudSync.addOrgProfile(orgId: org, identity: GoogleAuth.account(g).identityToken) { error in
                     cblog("Dashboard: organization profile \(error == nil ? "ready" : "failed")")
                     self.reply(id, ["error": (error as Any?) ?? NSNull()]); self.push()

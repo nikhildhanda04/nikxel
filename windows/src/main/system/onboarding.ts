@@ -240,7 +240,7 @@ export class OnboardingWindowController {
   /// gives the Mac page.
   private view(): Record<string, unknown> {
     let googleConnected = false;
-    try { googleConnected = GoogleAuth.shared.isAuthorized; } catch { /* not ready */ }
+    try { googleConnected = !!GoogleAuth.active?.isAuthorized; } catch { /* not ready */ }
     const { cols, rows, frameSize: f } = Sprites;
     return {
       platform: "win",
@@ -348,7 +348,7 @@ export class OnboardingWindowController {
     // the moment consent finishes; this page just watches for the token.
     try {
       if (this.onConnectGoogle) this.onConnectGoogle();
-      else GoogleAuth.shared.reauthenticate();
+      else GoogleAuth.active?.reauthenticate();
     } catch (e) {
       diag("onboarding", `connect Google failed: ${e}`);
     }
@@ -356,7 +356,7 @@ export class OnboardingWindowController {
     if (this.googlePoll) clearInterval(this.googlePoll);
     this.googlePoll = setInterval(() => {
       let ok = false;
-      try { ok = GoogleAuth.shared.isAuthorized; } catch { /* not ready */ }
+      try { ok = !!GoogleAuth.active?.isAuthorized; } catch { /* not ready */ }
       if (ok || Date.now() - started > 300_000) {
         if (this.googlePoll) clearInterval(this.googlePoll);
         this.googlePoll = null;

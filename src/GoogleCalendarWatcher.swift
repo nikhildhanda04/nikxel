@@ -32,18 +32,22 @@ class GoogleCalendarWatcher {
     }
 
     func start() {
-        GoogleAuth.shared.onAuthorized = { [weak self] in self?.scheduleTimer() }
-        GoogleAuth.shared.start()
+        GoogleAuth.active?.onAuthorized = { [weak self] in self?.scheduleTimer() }
+        GoogleAuth.active?.start()
     }
 
     func stop() {
         timer?.invalidate(); timer = nil
-        GoogleAuth.shared.stop()
+        GoogleAuth.active?.stop()
     }
 
     func reauthenticate() {
-        GoogleAuth.shared.onAuthorized = { [weak self] in self?.scheduleTimer() }
-        GoogleAuth.shared.reauthenticate()
+        if let g = GoogleAuth.active {
+            g.onAuthorized = { [weak self] in self?.scheduleTimer() }
+            g.reauthenticate()
+        } else {
+            GoogleAuth.add { [weak self] email in if email != nil { self?.scheduleTimer() } }
+        }
     }
 
     func setLeadMinutes(_ m: Int) { leadMinutes = max(0, m) }
@@ -57,7 +61,7 @@ class GoogleCalendarWatcher {
     }
 
     private func checkUpcoming() {
-        GoogleAuth.shared.withAccessToken { [weak self] token in
+        GoogleAuth.withActiveToken { [weak self] token in
             guard let token = token else { return }
             self?.fetchEvents(accessToken: token)
         }
@@ -82,7 +86,7 @@ class GoogleCalendarWatcher {
                   let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
             // 401 -> force a refresh on the next tick
             if let http = resp as? HTTPURLResponse, http.statusCode == 401 {
-                GoogleAuth.shared.invalidateAccessToken()
+                GoogleAuth.active?.invalidateAccessToken()
                 return
             }
             guard let items = obj["items"] as? [[String: Any]] else { return }

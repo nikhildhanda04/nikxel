@@ -198,7 +198,13 @@ Windows release zip from GitHub into `~/.nikxel/bin/whisper/` and extracts it
 `src/main/google/googleAuth.ts`
 ```ts
 export class GoogleAuth {
-  static readonly shared: GoogleAuth;
+  static account(email: string): GoogleAuth;   // cached; tokens in google/<email>.json
+  static readonly all: GoogleAuth[];            // one per google/*.json, _pending included
+  static readonly active: GoogleAuth | null;    // account(active profile's google)
+  static activeToken(): Promise<string>;        // active.getAccessToken(); rejects with no active account
+  static add(): Promise<string | null>;         // connect another account (select_account consent); its email
+  static emailFromIDToken(jwt: string): string | null;
+  email: string;
   readonly isAuthorized: boolean;
   readonly isOneClick: boolean;
   onAuthorized: (() => void) | null;

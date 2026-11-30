@@ -11,13 +11,13 @@ export const GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.modify";
 const BASE = "https://gmail.googleapis.com/gmail/v1/users/me";
 
 export function isReady(): boolean {
-  return GoogleAuth.shared.isAuthorized && GoogleAuth.shared.hasScope(GMAIL_SCOPE);
+  return !!GoogleAuth.active?.isAuthorized && !!GoogleAuth.active.hasScope(GMAIL_SCOPE);
 }
 
 /// JSON in, JSON out; null on any failure (logged).
 async function call(method: string, path: string, body: unknown = null): Promise<any | null> {
   let token: string;
-  try { token = await GoogleAuth.shared.getAccessToken(); } catch { return null; }
+  try { token = await GoogleAuth.activeToken(); } catch { return null; }
   const { obj, err } = await GoogleSync.post(BASE + path, method, body, token);
   if (err) { cblog(`Gmail: ${method} ${path.slice(0, 60)} -> ${err}`); return null; }
   return obj ?? {};

@@ -148,7 +148,7 @@ final class MeetSpeakers {
     static func emails(code: String, around date: Date) -> [String: String] {
         let done = DispatchSemaphore(value: 0)
         var attendees: [[String: Any]] = []
-        GoogleAuth.shared.withAccessToken { token in
+        GoogleAuth.withActiveToken { token in
             guard let token = token else { done.signal(); return }
             let iso = ISO8601DateFormatter()
             var c = URLComponents(string: "https://www.googleapis.com/calendar/v3/calendars/primary/events")!

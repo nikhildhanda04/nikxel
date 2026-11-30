@@ -226,16 +226,16 @@ enum GoogleSync {
 
         // Don't nag someone who has never connected Google -- there is nothing
         // they can usefully do with the dialog.
-        guard GoogleAuth.shared.isAuthorized else { return }
+        guard (GoogleAuth.active?.isAuthorized ?? false) else { return }
 
         let missing = ["https://www.googleapis.com/auth/tasks",
                        "https://www.googleapis.com/auth/calendar.events"]
-            .filter { !GoogleAuth.shared.hasScope($0) }
+            .filter { !(GoogleAuth.active?.hasScope($0) ?? false) }
         if !missing.isEmpty {
             NikxelView.ask(icon: "🔑", title: "Reconnect Google to send these to Tasks", lines: [
                 "This summary has \(tasks.count) task\(tasks.count == 1 ? "" : "s")\(events.isEmpty ? "" : " and \(events.count) follow-up meeting\(events.count == 1 ? "" : "s")").",
                 "Google was connected before Nikxel could write to it. One click re-grants.",
-            ], buttons: [("Reconnect", { GoogleAuth.shared.reauthenticate() }), ("Not now", {})])
+            ], buttons: [("Reconnect", { GoogleAuth.active?.reauthenticate() }), ("Not now", {})])
             return
         }
 
@@ -269,10 +269,10 @@ enum GoogleSync {
     // MARK: - Writing to Google
 
     private static func push(tasks: [ActionItem], events: [FollowUp], noteURL: URL) {
-        GoogleAuth.shared.withAccessToken { token in
+        GoogleAuth.withActiveToken { token in
             guard let token = token else {
                 DispatchQueue.main.async {
-                    GoogleAuth.shared.showAlert("Couldn't refresh your Google login. Try Connect Google Account from the menu.")
+                    GoogleAuth.active?.showAlert("Couldn't refresh your Google login. Try Connect Google Account from the menu.")
                 }
                 return
             }
@@ -311,7 +311,7 @@ enum GoogleSync {
                 var msg = created > 0 ? "Added \(created) item\(created == 1 ? "" : "s") to Google." : "Nothing was added."
                 if !meetLinks.isEmpty { msg += "\n\nMeet links:\n" + meetLinks.joined(separator: "\n") }
                 if !failures.isEmpty { msg += "\n\nFailed:\n" + failures.prefix(5).joined(separator: "\n") }
-                GoogleAuth.shared.showAlert(msg)
+                GoogleAuth.active?.showAlert(msg)
             }
         }
     }
@@ -373,16 +373,16 @@ enum GoogleSync {
         guard NikxelSettings.waChatTasks else { completion?("chat tasks off"); return }
         let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { completion?("empty title"); return }
-        guard GoogleAuth.shared.isAuthorized else {
+        guard (GoogleAuth.active?.isAuthorized ?? false) else {
             cblog("GoogleSync: chat task '\(clean)' not filed — no Google account connected")
             completion?("not connected"); return
         }
-        guard GoogleAuth.shared.hasScope("https://www.googleapis.com/auth/tasks") else {
+        guard (GoogleAuth.active?.hasScope("https://www.googleapis.com/auth/tasks") ?? false) else {
             cblog("GoogleSync: chat task '\(clean)' not filed — reconnect Google to grant Tasks access")
             reportBlocked(.needsReconnect)
             completion?("missing scope"); return
         }
-        GoogleAuth.shared.withAccessToken { token in
+        GoogleAuth.withActiveToken { token in
             guard let token = token else {
                 cblog("GoogleSync: chat task '\(clean)' not filed — couldn't refresh the Google login")
                 completion?("no token"); return
@@ -458,8 +458,8 @@ enum GoogleSync {
     // MARK: - Calls agreed in WhatsApp
 
     static var canScheduleMeets: Bool {
-        GoogleAuth.shared.isAuthorized
-            && GoogleAuth.shared.hasScope("https://www.googleapis.com/auth/calendar.events")
+        (GoogleAuth.active?.isAuthorized ?? false)
+            && (GoogleAuth.active?.hasScope("https://www.googleapis.com/auth/calendar.events") ?? false)
     }
 
     private static let eventsURL = "https://www.googleapis.com/calendar/v3/calendars/primary/events"
@@ -480,7 +480,7 @@ enum GoogleSync {
     static func createChatMeet(with contact: String, at start: Date,
                                completion: @escaping (_ link: String?, _ eventId: String?) -> Void) {
         guard canScheduleMeets else { completion(jitsiLink(), nil); return }
-        GoogleAuth.shared.withAccessToken { token in
+        GoogleAuth.withActiveToken { token in
             guard let token = token else { completion(jitsiLink(), nil); return }
             post(eventsURL + "?conferenceDataVersion=1", body: [
                 "summary": "Call with \(contact)",
@@ -498,7 +498,7 @@ enum GoogleSync {
 
     /// Same event, same link, new time.
     static func moveChatMeet(eventId: String, to start: Date) {
-        GoogleAuth.shared.withAccessToken { token in
+        GoogleAuth.withActiveToken { token in
             guard let token = token else { return }
             post("\(eventsURL)/\(eventId)", method: "PATCH",
                  body: ["start": eventTime(start), "end": eventTime(start.addingTimeInterval(30 * 60))],
@@ -509,7 +509,7 @@ enum GoogleSync {
     }
 
     static func deleteChatMeet(eventId: String) {
-        GoogleAuth.shared.withAccessToken { token in
+        GoogleAuth.withActiveToken { token in
             guard let token = token else { return }
             post("\(eventsURL)/\(eventId)", method: "DELETE", body: nil, token: token) { _, err in
                 if let err = err { cblog("GoogleSync: deleting Meet \(eventId) failed — \(err)") }
@@ -543,7 +543,7 @@ enum GoogleSync {
             if let err = err { completion(nil, err.localizedDescription); return }
             let obj = data.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            if code == 401 { GoogleAuth.shared.invalidateAccessToken() }
+            if code == 401 { GoogleAuth.active?.invalidateAccessToken() }
             guard (200..<300).contains(code) else {
                 let inner = (obj?["error"] as? [String: Any])?["message"] as? String
                 completion(obj, inner ?? "HTTP \(code)")

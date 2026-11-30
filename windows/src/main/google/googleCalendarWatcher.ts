@@ -25,19 +25,26 @@ export class GoogleCalendarWatcher {
   }
 
   start(): void {
-    GoogleAuth.shared.onAuthorized = () => this.scheduleTimer();
-    GoogleAuth.shared.start();
+    const g = GoogleAuth.active;
+    if (!g) return;
+    g.onAuthorized = () => this.scheduleTimer();
+    g.start();
   }
 
   stop(): void {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
-    GoogleAuth.shared.stop();
+    GoogleAuth.active?.stop();
   }
 
   reauthenticate(): void {
-    GoogleAuth.shared.onAuthorized = () => this.scheduleTimer();
-    GoogleAuth.shared.reauthenticate();
+    const g = GoogleAuth.active;
+    if (g) {
+      g.onAuthorized = () => this.scheduleTimer();
+      g.reauthenticate();
+    } else {
+      void GoogleAuth.add().then(email => { if (email) this.scheduleTimer(); });
+    }
   }
 
   setLeadMinutes(m: number): void { this.leadMinutes = Math.max(0, Math.floor(m)); }
@@ -52,7 +59,7 @@ export class GoogleCalendarWatcher {
 
   private async checkUpcoming(): Promise<void> {
     let token: string;
-    try { token = await GoogleAuth.shared.getAccessToken(); } catch { return; }
+    try { token = await GoogleAuth.activeToken(); } catch { return; }
     await this.fetchEvents(token);
   }
 
@@ -79,7 +86,7 @@ export class GoogleCalendarWatcher {
     }
     // 401 -> force a refresh on the next tick
     if (res.status === 401) {
-      GoogleAuth.shared.invalidateAccessToken();
+      GoogleAuth.active?.invalidateAccessToken();
       return;
     }
     const items = obj?.items;

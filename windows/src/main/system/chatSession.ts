@@ -72,7 +72,7 @@ export class ChatSession {
       { name: "Notes", detail: count("note", "note"), on: has("note") },
       { name: "Projects", detail: this.feed.offline ? "Team dashboard not reachable." : `${new Set(projects.map(p => p.name)).size} projects on your team dashboard.`, on: !this.feed.offline && projects.length > 0 },
       { name: "WhatsApp", detail: this.waSnapshot ? "Unread, recent chats and the open thread." : "Not open or not logged in.", on: !!this.waSnapshot },
-      { name: "Gmail", detail: this.mailSnapshot ? "Your inbox: search, draft, label, send." : (GoogleAuth.shared.isAuthorized ? "Reconnect Google to give me your mail." : "Connect Google to search, draft and tidy mail."), on: !!this.mailSnapshot },
+      { name: "Gmail", detail: this.mailSnapshot ? "Your inbox: search, draft, label, send." : (GoogleAuth.active?.isAuthorized ? "Reconnect Google to give me your mail." : "Connect Google to search, draft and tidy mail."), on: !!this.mailSnapshot },
       { name: "ERP", detail: ERP.isConnected() ? "I read its open tasks live; say “make a task to …” to create one." : "Not connected.", on: ERP.isConnected() },
     ];
   }
@@ -112,10 +112,10 @@ export class ChatSession {
     // then the WhatsApp read, then the written summaries/notes/projects.
     const live = DayLogger.current ? "### right now\n" + (await DayLogger.current.liveContextAsync(MeetingDetector.shared.isInMeeting)) : "";
     // Live connection state, so "is my Gmail connected?" isn't answered from old notes.
-    const g = GoogleAuth.shared, yn = (b: boolean) => b ? "connected" : "not connected";
+    const g = GoogleAuth.active, yn = (b: boolean) => b ? "connected" : "not connected";
     const status = "### connected right now (live; trust this over anything in older notes)\n" +
-      `Google: ${yn(g.isAuthorized)}; Gmail: ${yn(g.isAuthorized && g.hasScope("https://www.googleapis.com/auth/gmail.modify"))}; ` +
-      `Calendar: ${yn(g.isAuthorized && g.hasScope("https://www.googleapis.com/auth/calendar.readonly"))}; ` +
+      `Google: ${yn(!!g?.isAuthorized)}; Gmail: ${yn(!!g?.isAuthorized && g.hasScope("https://www.googleapis.com/auth/gmail.modify"))}; ` +
+      `Calendar: ${yn(!!g?.isAuthorized && g.hasScope("https://www.googleapis.com/auth/calendar.readonly"))}; ` +
       `WhatsApp: ${yn(Settings.whatsappConnected)}; WhatsApp auto-reply: ${Settings.botEnabled ? "on" : "off"}; ` +
       `Slack: ${yn(Slack.isConnected())}; ERP: ${yn(ERP.isConnected())}; Organization: ${yn(CloudSync.token() !== null)}` +
       (ERP.isConnected() ? "\nWith ERP connected, I read its open tasks live (below, when the question is about tasks) and I create a task when asked to make or draft one. Never say I can't reach the ERP." : "");
@@ -180,7 +180,7 @@ export class ChatSession {
       this.lastDraftId = null;
       return reply("Sent.");
     }
-    if (!MailIntent.looksLikeMail(text) || !GoogleAuth.shared.isAuthorized) return { kind: "none" };
+    if (!MailIntent.looksLikeMail(text) || !GoogleAuth.active?.isAuthorized) return { kind: "none" };
     if (!Gmail.isReady()) return reply("Reconnect Google from the Nikxel menu to give me your mail.");
     let routed: string;
     try {

@@ -291,7 +291,7 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
         case "orgSignIn":
             // One Google sign-in: Gmail and Calendar for this computer, and who you are for your organization.
             let id = body["id"] as? Int ?? 0
-            GoogleAuth.shared.identityToken { [weak self] idToken in
+            (GoogleAuth.active ?? GoogleAuth.account("_pending")).identityToken { [weak self] idToken in
                 guard let idToken else { self?.reply(id, ["error": "Google sign-in didn’t finish. Try again."]); return }
                 DispatchQueue.global(qos: .userInitiated).async {
                     let extra = ["org_name": body["orgName"], "invite": body["invite"]].compactMapValues { ($0 as? String).flatMap { $0.isEmpty ? nil : $0 } }
@@ -404,11 +404,11 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
 
     /// Today: the calendar (refetched now and then), the latest day page's open tasks.
     private func today(_ library: [SummaryLibrary.Entry]) -> [String: Any] {
-        if GoogleAuth.shared.isAuthorized, eventsFetched.map({ Date().timeIntervalSince($0) > 300 }) ?? true {
+        if (GoogleAuth.active?.isAuthorized ?? false), eventsFetched.map({ Date().timeIntervalSince($0) > 300 }) ?? true {
             eventsFetched = Date()
             fetchEvents()
         }
-        var out: [String: Any] = ["events": events, "google": GoogleAuth.shared.isAuthorized]
+        var out: [String: Any] = ["events": events, "google": (GoogleAuth.active?.isAuthorized ?? false)]
         if let day = library.first(where: { $0.kind == "daily" && $0.file.pathExtension == "html" }),
            let md = try? String(contentsOf: day.file.deletingPathExtension().appendingPathExtension("md"), encoding: .utf8) {
             out["dayId"] = day.file.path
@@ -419,7 +419,7 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
     }
 
     private func fetchEvents() {
-        GoogleAuth.shared.withAccessToken { [weak self] token in
+        GoogleAuth.withActiveToken { [weak self] token in
             guard let token else { return }
             let iso = ISO8601DateFormatter(), now = Date()
             let end = Calendar.current.date(bySettingHour: 23, minute: 59, second: 59, of: now) ?? now
@@ -631,7 +631,7 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
             "projectsRoot": (NikxelSettings.projectsRoot as NSString).abbreviatingWithTildeInPath,
             "status": [
                 "whatsapp": NikxelSettings.whatsappConnected,
-                "google": GoogleAuth.shared.isAuthorized,
+                "google": (GoogleAuth.active?.isAuthorized ?? false),
                 "slack": Slack.isConnected,
                 "reminders": reminders == .fullAccess,
                 "dashboard": CloudSync.token != nil,

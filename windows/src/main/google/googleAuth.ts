@@ -1,7 +1,9 @@
 import * as crypto from "crypto";
 import * as fs from "fs";
 import * as http from "http";
-import { nikxelPath, writeAtomic } from "../core/paths";
+import * as path from "path";
+import { writeAtomic, ensureDir } from "../core/paths";
+import { profileHome, fillGoogleEmail, activeProfile } from "../system/profiles";
 import { CloudSync } from "../system/cloudSync";
 import { diag } from "../core/diag";
 import { openUrl } from "../core/open";
@@ -13,11 +15,38 @@ import { bus } from "../core/bus";
 /// tasks and follow-up meetings out of a finished MOM, and (on Windows) the
 /// ReminderWatcher, which reads Google Tasks.
 ///
-/// One shared instance because there is exactly one ~/.nikxel/google_token.json.
-/// Two independent copies would each refresh the access token and clobber the
-/// other's, and a second OAuth flow would silently drop the first one's scopes.
+/// One instance per Google account (`account(email)`), cached, because two copies of the
+/// same account would each refresh the access token and clobber the other's. Its tokens
+/// live in ~/.nikxel/google/<email>.json; `active` is the active profile's account.
 export class GoogleAuth {
-  static readonly shared: GoogleAuth = new GoogleAuth();
+  private static cache = new Map<string, GoogleAuth>();
+  /// The account `add` is connecting; held here since nothing else owns it until it has an email.
+  private static adding: GoogleAuth | null = null;
+
+  private static googleDir(): string { return path.join(profileHome.dir, "google"); }
+
+  static account(email: string): GoogleAuth {
+    let a = GoogleAuth.cache.get(email);
+    if (!a) { a = new GoogleAuth(email); GoogleAuth.cache.set(email, a); }
+    return a;
+  }
+
+  /// One per google/*.json, `_pending` included.
+  static get all(): GoogleAuth[] {
+    let names: string[] = [];
+    try { names = fs.readdirSync(GoogleAuth.googleDir()); } catch { /* none yet */ }
+    return names.filter(n => n.endsWith(".json")).map(n => GoogleAuth.account(n.slice(0, -5)));
+  }
+
+  static get active(): GoogleAuth | null {
+    const g = activeProfile()?.google;
+    return g ? GoogleAuth.account(g) : null;
+  }
+
+  /// A token from the active account; rejects when there is none.
+  static activeToken(): Promise<string> {
+    return GoogleAuth.active?.getAccessToken() ?? Promise.reject(new Error("Google account not connected"));
+  }
 
   /// Everything Nikxel ever asks for, requested together on one consent
   /// screen. Asking per-feature would mean a second browser round-trip the
@@ -39,7 +68,8 @@ export class GoogleAuth {
   /// so nothing secret ships in the public repo or the app.
   static readonly clientId = "565089263477-94ghbjslgfp64b7pvgh69vcascqob8os.apps.googleusercontent.com";
 
-  private readonly tokenPath: string;
+  email: string;
+  private get tokenPath(): string { return path.join(GoogleAuth.googleDir(), `${this.email}.json`); }
   private server: http.Server | null = null;
 
   private accessToken: string | null = null;
@@ -64,17 +94,7 @@ export class GoogleAuth {
   /// calendar watcher owns; the Google Tasks watcher needs to hear it too.
   private authorizedListeners: Array<() => void> = [];
 
-  private constructor() {
-    this.tokenPath = nikxelPath("google_token.json");
-    // Before the published client, people pasted their own Cloud project's client into
-    // google_creds.json. Its tokens only refresh with that client, so they're dropped
-    // and the next Connect Google is one click on ours.
-    const oldCreds = nikxelPath("google_creds.json");
-    try {
-      if (!fs.readFileSync(oldCreds, "utf8").includes(GoogleAuth.clientId)) fs.rmSync(this.tokenPath, { force: true });
-      fs.rmSync(oldCreds, { force: true });
-    } catch { /* none: nothing to move off */ }
-  }
+  private constructor(email: string) { this.email = email; }
 
   // MARK: - State
 
@@ -134,6 +154,7 @@ export class GoogleAuth {
         }
         this.accessToken = token;
         if (typeof obj!.id_token === "string") this.idToken = obj!.id_token;
+        this.rekeyIfPending();
         if (typeof obj!.expires_in === "number") {
           this.accessTokenExpiry = Date.now() + (obj!.expires_in - 60) * 1000;
         }
@@ -191,7 +212,54 @@ export class GoogleAuth {
   /// Re-run consent from scratch -- the menu's "Connect Google Account", and
   /// the recovery path when a stored grant is missing a scope.
   reauthenticate(): void {
-    void this.startOAuthFlow();
+    void this.startOAuthFlow(false);
+  }
+
+  /// Connect another Google account: the sign-in asks which one, and the token lands in
+  /// google/<email>.json (overwriting that account's old one, a reconnect). Resolves with the
+  /// email, or null if it didn't finish.
+  static add(): Promise<string | null> {
+    const a = new GoogleAuth("_pending");
+    GoogleAuth.adding = a;
+    return new Promise(resolve => {
+      a.addDone = resolve;
+      void a.startOAuthFlow(true);
+      // ponytail: an add abandoned in the browser never answers; give up after 5 minutes.
+      setTimeout(() => a.failAdd(), 5 * 60_000);
+    });
+  }
+  private addDone: ((email: string | null) => void) | null = null;
+  private failAdd(): void {
+    const done = this.addDone;
+    if (!done) return;
+    this.addDone = null;
+    if (GoogleAuth.adding === this) GoogleAuth.adding = null;
+    this.closeServer();
+    done(null);
+  }
+
+  /// The account's email from a Google ID token (a JWT; the payload is read, not verified,
+  /// since it only names a file and came straight from Google over TLS). Lowercased.
+  static emailFromIDToken(jwt: string): string | null {
+    const parts = jwt.split(".");
+    if (parts.length < 2) return null;
+    try {
+      const e = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"))?.email;
+      return typeof e === "string" && e ? e.toLowerCase() : null;
+    } catch { return null; }
+  }
+
+  /// A `_pending` account learns its email from the first ID token: the profile and the
+  /// file move to it, and this instance moves in the cache.
+  private rekeyIfPending(): void {
+    const e = this.email === "_pending" && this.idToken ? GoogleAuth.emailFromIDToken(this.idToken) : null;
+    if (!e) return;
+    fillGoogleEmail(e);
+    const old = this.tokenPath;
+    GoogleAuth.cache.delete("_pending");
+    GoogleAuth.cache.set(e, this);
+    this.email = e;
+    if (old !== this.tokenPath) fs.rmSync(old, { force: true });
   }
 
   stop(): void {
@@ -228,6 +296,7 @@ export class GoogleAuth {
     if (this.accessTokenExpiry !== null) obj.expires_at = this.accessTokenExpiry / 1000;
     if (this.grantedScopes.size > 0) obj.scope = [...this.grantedScopes].sort().join(" ");
     try {
+      ensureDir(path.dirname(this.tokenPath));
       writeAtomic(this.tokenPath, JSON.stringify(obj, null, 2));
       fs.chmodSync(this.tokenPath, 0o600);
     } catch (e) { diag("GoogleAuth", `saving token failed: ${e}`); }
@@ -235,7 +304,7 @@ export class GoogleAuth {
 
   // MARK: - OAuth (Installed App / loopback redirect)
 
-  private async startOAuthFlow(): Promise<void> {
+  private async startOAuthFlow(selectAccount: boolean): Promise<void> {
     const clientId = GoogleAuth.clientId;
     // Tear down any listener left over from a prior (aborted) attempt --
     // its request handler keeps the OLD `state` and any new auth would be
@@ -244,13 +313,14 @@ export class GoogleAuth {
 
     const bound = await GoogleAuth.bindLoopbackServer();
     if (!bound) {
+      this.failAdd();
       this.showAlert("Could not bind a local port for the OAuth callback.");
       return;
     }
-    this.continueOAuthFlow(bound.server, bound.port, clientId);
+    this.continueOAuthFlow(bound.server, bound.port, clientId, selectAccount);
   }
 
-  private continueOAuthFlow(server: http.Server, port: number, clientId: string): void {
+  private continueOAuthFlow(server: http.Server, port: number, clientId: string, selectAccount: boolean): void {
     this.server = server;
     const redirectURI = `http://127.0.0.1:${port}/callback`;
     const state = crypto.randomUUID().toUpperCase();
@@ -287,18 +357,28 @@ export class GoogleAuth {
       }, 300);
     });
 
+    openUrl(GoogleAuth.authURL({
+      clientId, redirect: redirectURI, challenge: GoogleAuth.challenge(verifier), selectAccount, state,
+      loginHint: this.email === "_pending" ? undefined : this.email,
+    }));
+  }
+
+  /// The consent URL. `selectAccount` makes Google ask which account (adding another);
+  /// otherwise `loginHint` pre-selects the one being reconnected.
+  static authURL(o: { clientId: string; redirect: string; challenge: string; selectAccount: boolean; state?: string; loginHint?: string }): string {
     const params = new URLSearchParams({
-      client_id: clientId,
-      redirect_uri: redirectURI,
+      client_id: o.clientId,
+      redirect_uri: o.redirect,
       response_type: "code",
       scope: [...GoogleAuth.identity, ...GoogleAuth.scopes].join(" "),
       access_type: "offline",
-      prompt: "consent",
-      state,
-      code_challenge: GoogleAuth.challenge(verifier),
+      prompt: o.selectAccount ? "select_account consent" : "consent",
+      state: o.state ?? "",
+      code_challenge: o.challenge,
       code_challenge_method: "S256",
     });
-    openUrl(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
+    if (o.loginHint) params.set("login_hint", o.loginHint);
+    return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
   }
 
   /// Listens on 127.0.0.1 only, on a random port in 49100-49199 -- a busy
@@ -346,9 +426,10 @@ export class GoogleAuth {
     try {
       const res = await GoogleAuth.tokenRequest("token", { code, redirect_uri: redirectURI, code_verifier: verifier });
       obj = await res.json().catch(() => null) as Record<string, unknown> | null;
-      if (!obj) { this.settleIdentity(null); this.showAlert(`Token exchange failed: no response`); return; }
+      if (!obj) { this.settleIdentity(null); this.failAdd(); this.showAlert(`Token exchange failed: no response`); return; }
     } catch (e) {
       this.settleIdentity(null);
+      this.failAdd();
       this.showAlert(`Token exchange failed: ${(e as Error).message ?? "no response"}`);
       return;
     }
@@ -362,7 +443,19 @@ export class GoogleAuth {
       if (typeof obj.scope === "string") {
         this.grantedScopes = new Set(obj.scope.split(" ").filter(Boolean));
       }
-      this.saveTokens();
+      if (this.addDone) {
+        // add: the account is whoever signed in; no openid means it waits as _pending.
+        this.email = (this.idToken && GoogleAuth.emailFromIDToken(this.idToken)) || "_pending";
+        GoogleAuth.cache.set(this.email, this);
+        GoogleAuth.adding = null;
+        const done = this.addDone;
+        this.addDone = null;
+        this.saveTokens();
+        done(this.email);
+      } else {
+        this.rekeyIfPending();
+        this.saveTokens();
+      }
       const missing = GoogleAuth.scopes.filter(s => !this.grantedScopes.has(s));
       this.fireAuthorized();
       // Signing in to the organization: its page says how that went.
@@ -378,6 +471,7 @@ export class GoogleAuth {
     } else {
       const desc = (obj.error_description as string | undefined) ?? (obj.error as string | undefined) ?? "unknown error";
       this.settleIdentity(null);
+      this.failAdd();
       this.showAlert(`Token exchange failed: ${desc}`);
     }
   }

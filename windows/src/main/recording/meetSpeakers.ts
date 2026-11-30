@@ -106,7 +106,7 @@ export class MeetSpeakers {
   /// Gives up after ~10s. Empty without a Google connection.
   static async emails(code: string, around: Date): Promise<Record<string, string>> {
     let token: string;
-    try { token = await GoogleAuth.shared.getAccessToken(); } catch { return {}; }
+    try { token = await GoogleAuth.activeToken(); } catch { return {}; }
     const params = new URLSearchParams({
       timeMin: new Date(around.getTime() - 12 * 3600_000).toISOString(),
       timeMax: new Date(around.getTime() + 12 * 3600_000).toISOString(),

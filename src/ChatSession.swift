@@ -59,7 +59,7 @@ final class ChatSession {
             ["name": "Notes", "detail": count("note", "note"), "on": local.contains { $0.kind == "note" }],
             ["name": "Projects", "detail": feed.offline ? "Team dashboard not reachable." : "\(Set(projects.map(\.name)).count) projects on your team dashboard.", "on": !feed.offline && !projects.isEmpty],
             ["name": "WhatsApp", "detail": waSnapshot.isEmpty ? "Not open or not logged in." : "Unread, recent chats and the open thread.", "on": !waSnapshot.isEmpty],
-            ["name": "Gmail", "detail": mailSnapshot.isEmpty ? (GoogleAuth.shared.isAuthorized ? "Reconnect Google to give me your mail." : "Connect Google to search, draft and tidy mail.") : "Your inbox: search, draft, label, send.", "on": !mailSnapshot.isEmpty],
+            ["name": "Gmail", "detail": mailSnapshot.isEmpty ? ((GoogleAuth.active?.isAuthorized ?? false) ? "Reconnect Google to give me your mail." : "Connect Google to search, draft and tidy mail.") : "Your inbox: search, draft, label, send.", "on": !mailSnapshot.isEmpty],
             ["name": "ERP", "detail": ERP.isConnected ? "I read its open tasks live; say “make a task to …” to create one." : "Not connected.", "on": ERP.isConnected],
         ]
     }
@@ -103,11 +103,11 @@ final class ChatSession {
             // then the WhatsApp read, then the written summaries/notes/projects.
             let live = (DayLogger.current?.liveContext(inMeeting: MeetingDetector.shared.isInMeeting)).map { "### right now\n\($0)" } ?? ""
             // Live connection state, so "is my Gmail connected?" isn't answered from old notes.
-            let g = GoogleAuth.shared, yn = { (b: Bool) in b ? "connected" : "not connected" }
+            let g = GoogleAuth.active, yn = { (b: Bool) in b ? "connected" : "not connected" }
             let status = """
                 ### connected right now (live; trust this over anything in older notes)
-                Google: \(yn(g.isAuthorized)); Gmail: \(yn(g.isAuthorized && g.hasScope("https://www.googleapis.com/auth/gmail.modify"))); \
-                Calendar: \(yn(g.isAuthorized && g.hasScope("https://www.googleapis.com/auth/calendar.readonly"))); \
+                Google: \(yn(g?.isAuthorized ?? false)); Gmail: \(yn(g?.isAuthorized == true && g?.hasScope("https://www.googleapis.com/auth/gmail.modify") == true)); \
+                Calendar: \(yn(g?.isAuthorized == true && g?.hasScope("https://www.googleapis.com/auth/calendar.readonly") == true)); \
                 WhatsApp: \(yn(NikxelSettings.whatsappConnected)); WhatsApp auto-reply: \(ChatbotEngine.shared.isEnabled ? "on" : "off"); \
                 Slack: \(yn(Slack.isConnected)); ERP: \(yn(ERP.isConnected)); Organization: \(yn(CloudSync.token != nil))
                 \(ERP.isConnected ? "With ERP connected, I read its open tasks live (below, when the question is about tasks) and I create a task when asked to make or draft one. Never say I can't reach the ERP." : "")
@@ -217,7 +217,7 @@ final class ChatSession {
             lastDraftId = nil
             return .reply("Sent.")
         }
-        guard MailIntent.looksLikeMail(text), GoogleAuth.shared.isAuthorized else { return .none }
+        guard MailIntent.looksLikeMail(text), (GoogleAuth.active?.isAuthorized ?? false) else { return .none }
         guard Gmail.isReady else { return .reply("Reconnect Google from the Nikxel menu to give me your mail.") }
         let routed: String
         do {

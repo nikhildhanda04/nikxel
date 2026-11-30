@@ -8,12 +8,12 @@ enum Gmail {
     static let scope = "https://www.googleapis.com/auth/gmail.modify"
     private static let base = "https://gmail.googleapis.com/gmail/v1/users/me"
 
-    static var isReady: Bool { GoogleAuth.shared.isAuthorized && GoogleAuth.shared.hasScope(scope) }
+    static var isReady: Bool { (GoogleAuth.active?.isAuthorized ?? false) && (GoogleAuth.active?.hasScope(scope) ?? false) }
 
     private static func token() -> String? {
         let sema = DispatchSemaphore(value: 0)
         var t: String?
-        GoogleAuth.shared.withAccessToken { t = $0; sema.signal() }
+        GoogleAuth.withActiveToken { t = $0; sema.signal() }
         _ = sema.wait(timeout: .now() + 15)
         return t
     }

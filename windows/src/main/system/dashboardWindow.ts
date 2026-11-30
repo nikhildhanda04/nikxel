@@ -305,7 +305,7 @@ function handle(m: Record<string, any>): void {   // eslint-disable-line @typesc
     case "orgSignIn": {
       // One Google sign-in: Gmail and Calendar for this computer, and who you are for your organization.
       const id = m.id;
-      void GoogleAuth.shared.identityToken().then(async t => {
+      void (GoogleAuth.active ?? GoogleAuth.account("_pending")).identityToken().then(async t => {
         const extra = Object.fromEntries(([["org_name", m.orgName], ["invite", m.invite]] as const).filter(([, v]) => typeof v === "string" && v)) as Record<string, string>;
         const error = t ? await CloudSync.signIn(t, extra) : "Google sign-in didn’t finish. Try again.";
         cblog(`Dashboard: organization sign-in with Google ${error ? "failed" : "connected"}`);
@@ -530,7 +530,7 @@ function tickItem(md: string, n: number, done: boolean): void {
 
 /// Today: the calendar (refetched now and then), the latest day page's open tasks.
 function today(library: SummaryLibrary.LibraryEntry[]): Record<string, unknown> {
-  const google = GoogleAuth.shared.isAuthorized;
+  const google = GoogleAuth.active?.isAuthorized;
   if (google && Date.now() - eventsFetched > 300_000) { eventsFetched = Date.now(); void fetchEvents(); }
   const out: Record<string, unknown> = { events, google };
   const day = library.find(e => e.kind === "daily" && e.file.endsWith(".html"));
@@ -545,7 +545,7 @@ function today(library: SummaryLibrary.LibraryEntry[]): Record<string, unknown> 
 
 async function fetchEvents(): Promise<void> {
   try {
-    const token = await GoogleAuth.shared.getAccessToken();
+    const token = await GoogleAuth.activeToken();
     const now = new Date(), end = new Date(now); end.setHours(23, 59, 59, 999);
     const q = new URLSearchParams({ timeMin: new Date(now.getTime() - 1_800_000).toISOString(), timeMax: end.toISOString(),
       singleEvents: "true", orderBy: "startTime", maxResults: "12" });
@@ -655,7 +655,7 @@ function state(): Record<string, unknown> {
   for (const t of Object.values(today0)) { all.calls += t.calls; all.tokens += t.tokens; all.cost += t.cost; }
   const { avg, days } = UsageLog.dailyAverage();
   const waLogs = path.join(process.env.APPDATA ?? path.join(HOME, "AppData", "Roaming"), "Nikxel", "whatsapp");
-  const google = GoogleAuth.shared.isAuthorized;
+  const google = GoogleAuth.active?.isAuthorized;
   return {
     platform: "win",
     section,

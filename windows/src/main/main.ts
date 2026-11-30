@@ -146,6 +146,8 @@ class NikxelApp {
 
   launch(): void {
     migrateProfiles();
+    // A migrated or code-paired profile learns its org id and name (and drops "Personal") once online.
+    void (async () => { for (const p of allProfiles()) await CloudSync.fillOrg(p.id).catch(() => {}); })();
     // Auto-replies became off by default; someone already set up had them on, so pin that.
     if (Settings.onboardingCompleted && Settings.botEnabledUnset) Settings.botEnabled = true;
     const sm = this.stateMachine;

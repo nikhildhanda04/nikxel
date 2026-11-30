@@ -46,6 +46,8 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Profiles.migrate()
+        // A migrated or code-paired profile learns its org id and name (and drops "Personal") once online.
+        DispatchQueue.global(qos: .utility).async { for p in Profiles.all() { CloudSync.fillOrg(p.id) } }
         // Auto-replies became off by default; someone already set up had them on, so pin that.
         if UserDefaults.standard.object(forKey: "nikxel.botEnabled") == nil, NikxelSettings.onboardingCompleted {
             UserDefaults.standard.set(true, forKey: "nikxel.botEnabled")

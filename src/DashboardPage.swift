@@ -485,8 +485,8 @@ main.orgwide .inner{max-width:1120px}
 /* Organizations, Slack-style: a square initial per org, a dropdown of them, and + to add one. */
 .nav .av{flex:none;width:24px;height:24px;border-radius:7px;display:grid;place-items:center;background:var(--color-ink-2);color:var(--color-paper);font:700 12px/1 var(--font-body)}
 .nav .chev{margin-left:auto;display:flex;transition:transform .3s var(--ease)}.nav [aria-expanded="true"] .chev{transform:rotate(180deg)}
-.nav .orgpick{padding:8px 12px 8px 18px}.nav .orgpick .lbl{min-width:0}.nav .orgpick small{display:block;margin-top:2px;color:var(--color-faint);font-size:12px;font-weight:500}
-.nav .orgpick .on{margin-left:auto;flex:none;width:8px;height:8px;border-radius:50%;background:var(--color-accent)}
+.nav .orgpick{padding:8px 12px 8px 18px}.nav .orgpick .lbl{min-width:0;overflow:hidden}.nav .orgpick small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px;color:var(--color-faint);font-size:12px;font-weight:500}
+.nav .orgpick .on{margin-left:auto;margin-right:2px;flex:none;width:8px;height:8px;border-radius:50%;background:var(--color-accent)}
 .nav .ws{display:flex;gap:6px;align-items:center}.nav .ws .ws-cur{flex:1;min-width:0;font-weight:600;color:var(--color-ink)}
 .nav .ws .ws-cur{gap:10px;padding-right:8px}.nav .ws .ws-cur .lbl{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.nav .ws .ws-add{flex:none;width:40px;justify-content:center;padding:10px 0;border:1px solid var(--color-line-2)}
 .nav .orgmenu{margin:2px 0 6px;padding:4px;border-radius:14px;background:var(--color-card);box-shadow:inset 0 0 0 1px var(--color-line)}

@@ -75,3 +75,15 @@ test("profiles payload", () => {
   assert.equal(pl.profiles[1].erp, null);
   assert.deepEqual(pl.erps, ["erp.work.com"]);
 });
+
+test("DashboardData: the meeting page and the Tasks tab tick the same .md and page", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nikxel-tick-"));
+  const md = path.join(dir, "m.md"), html = path.join(dir, "m.html");
+  fs.writeFileSync(md, "# M\n\n## Action Items\n- [ ] One\n- [ ] Two\n");
+  fs.writeFileSync(html, '<input type="checkbox" id="task-1"><input type="checkbox" id="task-2">');
+  assert.ok(DashboardData.tickMeetingTask(md, 2, true));
+  assert.ok(fs.readFileSync(md, "utf8").includes("- [x] Two"));
+  assert.equal(fs.readFileSync(html, "utf8"), '<input type="checkbox" id="task-1"><input type="checkbox" id="task-2" checked>');
+  assert.ok(DashboardData.tickMeetingTask(md, 2, false) && fs.readFileSync(md, "utf8").includes("- [ ] Two"));
+  assert.ok(!DashboardData.tickMeetingTask(path.join(dir, "gone.md"), 1, true));
+});

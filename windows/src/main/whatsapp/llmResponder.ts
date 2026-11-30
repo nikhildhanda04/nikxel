@@ -117,20 +117,7 @@ export class LLMResponder {
     p += "\nTheir latest message(s):\n";
     for (const msg of newMessages) p += `- ${msg}\n`;
     p += "\nRespond in character. Keep it under 3 sentences. No markdown. No code blocks.\n";
-    if (Settings.waChatTasks) {
-      p += `
-If -- and only if -- their message contains a concrete thing ` +
-        `${Settings.userName} has to DO (a request, a deadline, ` +
-        `something to send or check), add one final line in exactly this ` +
-        `form, after your reply:
-[[TASK: <short imperative, under 12 words>]]
-Keep any date or name they gave inside the title ("Send the deck to ` +
-        `Priya by Friday"). The line is stripped before the message is sent ` +
-        `and the contact never sees it. If they were only chatting, asking ` +
-        `how you are, or sharing news, add nothing -- an empty inbox is worth ` +
-        `more than an invented task.
-`;
-    }
+    // Tasks in chats are found by chatTasks.ts for every chat, replied to or not.
     {
       const name = Settings.userName;
       const callNote = scheduledCall === null ? "" : linkSent

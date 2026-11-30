@@ -16,6 +16,7 @@ import { UsageLog, UsageTotals } from "../recording/usageLog";
 import { wavHeader } from "../recording/wavWriter";
 import { ChatbotEngine } from "../whatsapp/chatbotEngine";
 import { ChromeWhatsApp } from "../whatsapp/chromeWhatsApp";
+import * as ChatTasks from "../whatsapp/chatTasks";
 import { MeetingDetector } from "../whatsapp/meetingDetector";
 import { WAContactLists } from "../whatsapp/waContactLists";
 import * as Automation from "./automation";
@@ -194,14 +195,19 @@ export function refresh(): void { push(); }
 /// Every screen as Markdown (nx.selfMap), for the chat's self folder (selfKnowledge.ts). Loads the page hidden
 /// when the window isn't open. null after 20 s or on a page error. Port of describeSelf in DashboardWindow.swift.
 export async function describeSelf(): Promise<string | null> {
-  if (!win) create(true);
-  const start = Date.now();
-  while (!pageLoaded) {
-    if (Date.now() - start > 20_000 || !win) return null;
-    await new Promise(r => setTimeout(r, 500));
-  }
-  try { const r = await win!.webContents.executeJavaScript("nx.selfMap()"); return typeof r === "string" ? r : null; }
-  catch { return null; }
+  const made = !win;
+  if (made) create(true);
+  try {
+    const start = Date.now();
+    while (!pageLoaded) {
+      if (Date.now() - start > 20_000 || !win) return null;
+      await new Promise(r => setTimeout(r, 500));
+    }
+    const r = await win!.webContents.executeJavaScript("nx.selfMap()");
+    return typeof r === "string" ? r : null;
+  } catch { return null; }
+  // Loaded only for this: closed again, so a hidden window isn't kept (and refreshed) all day.
+  finally { if (made && win && !win.isDestroyed() && !win.isVisible()) win.close(); }
 }
 
 /// A sample meeting page and day page, loaded in a hidden window, their buttons and notes read off.
@@ -274,7 +280,8 @@ function handle(m: Record<string, any>): void {   // eslint-disable-line @typesc
     }
     case "chatNew": chat = null; startChat(); break;
     case "task":
-      if (typeof m.md === "string" && typeof m.n === "number") tickItem(m.md, m.n, !!m.done);
+      if (typeof m.md === "string" && m.md.startsWith("chat:")) ChatTasks.setDone(m.md.slice(5), !!m.done);
+      else if (typeof m.md === "string" && typeof m.n === "number") tickItem(m.md, m.n, !!m.done);
       push();
       break;
     case "dayTask":
@@ -581,14 +588,7 @@ async function chooseProjectsFolder(): Promise<void> {
 const mdOf = (file: string) => file.replace(/\.[^.\\/]+$/, ".md");
 
 /// The .md beside the page, and the page's box with it.
-function tickItem(md: string, n: number, done: boolean): void {
-  const text = readText(md);
-  const updated = text === null ? null : DashboardData.markItem(text, n, done);
-  if (updated === null) return;
-  writeAtomic(md, updated);
-  const page = md.replace(/\.md$/, ".html"), html = readText(page);
-  if (html !== null) writeAtomic(page, html.replace(new RegExp(`id="task-${n}"( checked)?`), `id="task-${n}"` + (done ? " checked" : "")));
-}
+function tickItem(md: string, n: number, done: boolean): void { DashboardData.tickMeetingTask(md, n, done); }
 
 /// Today: the calendar (refetched now and then), the latest day page's open tasks.
 function today(library: SummaryLibrary.LibraryEntry[]): Record<string, unknown> {
@@ -788,7 +788,7 @@ function state(): Record<string, unknown> {
       text: readText(SummaryTemplates.url(template)) ?? "", rev: templateRev, creating: templateNew, error: templateError,
     } : null,
     editor: editing ? { title: editing.title, help: editing.help, text: readText(editing.file) ?? "" } : null,
-    tasks,
+    tasks: [...tasks, ...ChatTasks.dicts()],
     people,
     today: today(library),
     recordingSince: host?.recordingSince() ?? 0,

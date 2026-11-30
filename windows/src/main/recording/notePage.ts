@@ -119,7 +119,7 @@ ${hasClient ? clientCTA : ""}
 ${isMeeting ? projectCTA : ""}
 ${nav.length > 1 ? `<nav class="glance">${nav.join("")}</nav>` : ""}
 ${body}
-<footer>Written by Nikxel from the recording's transcript. Tick tasks off here; the ticks stay in this browser only.</footer>
+<footer>Written by Nikxel from the recording's transcript. Tick tasks off here and they're ticked in Tasks too.</footer>
 </main>
 <script>${js}</script>
 ${PageShare.widget(true)}</body></html>
@@ -545,19 +545,9 @@ footer { margin-top: 28px; color: var(--faint); font-size: 12.5px; }
 }
 `;
 
-/// Ticks persist per note in this browser; Copy on agent prompts.
+/// Copy on agent prompts. Task ticks go to the .md through the PageShare widget (/mtask).
 const js = `
 (function () {
-  var key = "nikxel:" + location.pathname;
-  var saved = {};
-  try { saved = JSON.parse(localStorage.getItem(key) || "{}"); } catch (e) {}
-  document.querySelectorAll(".task input").forEach(function (box) {
-    if (box.id in saved) box.checked = saved[box.id];
-    box.addEventListener("change", function () {
-      saved[box.id] = box.checked;
-      try { localStorage.setItem(key, JSON.stringify(saved)); } catch (e) {}
-    });
-  });
   document.querySelectorAll(".copy").forEach(function (btn) {
     btn.addEventListener("click", function () {
       var code = btn.closest(".prompt").querySelector("code");

@@ -734,7 +734,7 @@ function taskRow(t) {
     (t.due ? '<span class="chip due">Due ' + esc(t.due) + '</span>' : '');
   return '<div class="tk' + (t.done ? ' done' : '') + '"><button type="button" class="box" role="checkbox" aria-checked="' + t.done + '" aria-label="Done" data-md="' + esc(t.md) + '" data-n="' + t.n + '"></button>' +
     '<div><div class="t">' + esc(t.text) + '</div><div class="meta">' + chips +
-    '<button type="button" class="link" data-open="' + esc(t.meeting.id) + '">' + esc(t.meeting.title) + ' · ' + esc(when({ date: t.meeting.date, kind: 'meetings' }).split(' · ')[0]) + '</button></div></div></div>';
+    (t.meeting.id ? '<button type="button" class="link" data-open="' + esc(t.meeting.id) + '">' : '<span class="src">') + esc(t.meeting.title) + ' · ' + esc(when({ date: t.meeting.date, kind: 'meetings' }).split(' · ')[0]) + (t.meeting.id ? '</button>' : '</span>') + '</div></div></div>';
 }
 function todayCards(s) {
   var t = s.today || {}, now = Date.now() / 1000;
@@ -860,7 +860,7 @@ var VIEWS = {
     var list = s.tasks.filter(function (t) { return taskView === 'done' ? t.done : !t.done && (taskView === 'all' || t.mine); });
     list.sort(function (a, b) { return a.meeting.date < b.meeting.date ? 1 : a.meeting.date > b.meeting.date ? -1 : a.n - b.n; });
     var mine = s.tasks.filter(function (t) { return t.mine && !t.done; }).length, open = s.tasks.filter(function (t) { return !t.done; }).length;
-    return '<div data-in><h1 class="display">Tasks</h1><p class="lead">Every action item from your meetings and notes. Tick one here and it’s ticked in the summary too.</p></div>' +
+    return '<div data-in><h1 class="display">Tasks</h1><p class="lead">Every action item from your meetings and notes, and every ask from your WhatsApp chats. Tick one here and it’s ticked in the summary too.</p></div>' +
       '<div class="tabs" data-in><div class="seg" role="tablist">' + [['mine', 'Yours', mine], ['all', 'Everyone’s', open], ['done', 'Done', s.tasks.length - open]].map(function (k) {
         return '<button type="button" role="tab" aria-checked="' + (k[0] === taskView) + '" data-taskview="' + k[0] + '">' + k[1] + '<span>' + k[2] + '</span></button>';
       }).join('') + '</div></div>' +
@@ -1017,7 +1017,7 @@ var VIEWS = {
       group('What I know when I reply',
         row('What you’re working on', 'Your current app and today so far, so “any update?” gets a real answer.', sw('waWorkContext', s.waWorkContext)) +
         row('Past days', 'How many day summaries I read before replying.', select('botMemoryDays', [[0, 'None'], [1, '1 day'], [2, '2 days'], [3, '3 days'], [5, '5 days'], [7, '7 days']], s.botMemoryDays, 'num')) +
-        row('Tasks from chats', 'A clear ask, like “send the deck by Friday”, becomes a Google Task.', sw('waChatTasks', s.waChatTasks))) +
+        row('Tasks from chats', 'A clear ask in any chat, like “send the deck by Friday”, shows in Tasks and goes to Google Tasks, with auto-replies on or off.', sw('waChatTasks', s.waChatTasks))) +
       group('Personality & people',
         row('How I sound', 'The voice and rules I reply with.', link('Edit personality…', 'editPersonality')) +
         row('Trusted contacts', 'People I can say more to.', link('Edit list…', 'editTrusted')) +

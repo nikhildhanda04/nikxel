@@ -40,6 +40,21 @@ enum DashboardData {
         return nil
     }
 
+    /// Ticks task `n` of a meeting's Action Items in its .md, and the page beside it. The Tasks tab and the
+    /// meeting page both tick through here, so they always agree. False when the file or task isn't there.
+    @discardableResult
+    static func tickMeetingTask(_ md: URL, n: Int, done: Bool) -> Bool {
+        guard let text = try? String(contentsOf: md, encoding: .utf8),
+              let updated = markItem(text, n: n, done: done),
+              (try? updated.write(to: md, atomically: true, encoding: .utf8)) != nil else { return false }
+        let page = md.deletingPathExtension().appendingPathExtension("html")
+        if let html = try? String(contentsOf: page, encoding: .utf8) {
+            let ticked = html.replacingOccurrences(of: "id=\"task-\(n)\"( checked)?", with: "id=\"task-\(n)\"" + (done ? " checked" : ""), options: .regularExpression)
+            try? ticked.write(to: page, atomically: true, encoding: .utf8)
+        }
+        return true
+    }
+
     /// "- [ ] item" / "- [x] item".
     private static func task(_ raw: String) -> (Bool, String)? {
         let t = raw.trimmingCharacters(in: .whitespaces)

@@ -3,6 +3,7 @@ import * as path from "path";
 import { HOME, appendLine, dayStamp, ensureDir } from "../core/paths";
 import { ChromeWhatsApp, WACall } from "./chromeWhatsApp";
 import { ChatbotEngine } from "./chatbotEngine";
+import * as ChatTasks from "./chatTasks";
 import { cblog } from "../core/diag";
 import { Settings } from "../core/settings";
 
@@ -101,6 +102,9 @@ export class WhatsAppActivityLogger {
         this.appendJSONL("chats", { t: Date.now() / 1000, name: chat.name, preview: chat.preview });
       }
       await ChromeWhatsApp.logSentFromOpenThread();
+      // Asks in any chat become tasks, auto-replies on or not.
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      await ChatTasks.scan(chats, () => (require("../system/dashboardWindow") as typeof import("../system/dashboardWindow")).refresh());
       await this.reloadIfBloated();
     });
   }

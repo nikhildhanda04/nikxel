@@ -39,7 +39,11 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
                 if Date().timeIntervalSince(start) > 20 { return done(nil) }
                 return DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { attempt() }
             }
-            c.web.evaluateJavaScript("nx.selfMap()") { r, _ in done(r as? String) }
+            c.web.evaluateJavaScript("nx.selfMap()") { r, _ in
+                // Loaded only for this: no refreshes (each reads the whole library) until it's opened.
+                if c.window?.isVisible != true { c.idleHidden = true }
+                done(r as? String)
+            }
         }
         attempt()
     }
@@ -103,6 +107,8 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
     /// (the page's 248px column).
     private static let barHeight: CGFloat = 52
     private var pageLoaded = false
+    /// Loaded hidden by describeSelf and not opened since: state isn't pushed to it.
+    private var idleHidden = false
     private var section = "home"
     private var app: NikxelAppDelegate? { NSApp.delegate as? NikxelAppDelegate }
 
@@ -160,6 +166,7 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
     }
 
     private func present() {
+        idleHidden = false
         // Reopened: start the page over so it fades in again, on the same section.
         if pageLoaded, window?.isVisible == false {
             tabs.forEach { $0.view.removeFromSuperview() }
@@ -251,7 +258,8 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
             startChat()
         case "task":
             // A meeting's action item, ticked in the Tasks list or a person's page.
-            if let path = body["md"] as? String, let n = body["n"] as? Int { tickItem(URL(fileURLWithPath: path), n: n, done: body["done"] as? Bool ?? false) }
+            if let path = body["md"] as? String, path.hasPrefix("chat:") { ChatTasks.setDone(String(path.dropFirst(5)), done: body["done"] as? Bool ?? false) }
+            else if let path = body["md"] as? String, let n = body["n"] as? Int { tickItem(URL(fileURLWithPath: path), n: n, done: body["done"] as? Bool ?? false) }
             push()
         case "dayTask":
             if let path = body["id"] as? String, let i = body["i"] as? Int { _ = DayPage.tick(URL(fileURLWithPath: path), index: i, done: true) }
@@ -420,16 +428,7 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
     // MARK: - Tasks, people, today
 
     /// The .md beside the page, and the page's box with it.
-    private func tickItem(_ md: URL, n: Int, done: Bool) {
-        guard let text = try? String(contentsOf: md, encoding: .utf8),
-              let updated = DashboardData.markItem(text, n: n, done: done),
-              (try? updated.write(to: md, atomically: true, encoding: .utf8)) != nil else { return }
-        let page = md.deletingPathExtension().appendingPathExtension("html")
-        if let html = try? String(contentsOf: page, encoding: .utf8) {
-            let ticked = html.replacingOccurrences(of: "id=\"task-\(n)\"( checked)?", with: "id=\"task-\(n)\"" + (done ? " checked" : ""), options: .regularExpression)
-            try? ticked.write(to: page, atomically: true, encoding: .utf8)
-        }
-    }
+    private func tickItem(_ md: URL, n: Int, done: Bool) { DashboardData.tickMeetingTask(md, n: n, done: done) }
 
     /// Today: the calendar (refetched now and then), the latest day page's open tasks.
     private func today(_ library: [SummaryLibrary.Entry]) -> [String: Any] {
@@ -566,7 +565,7 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
     }
 
     private func push() {
-        guard pageLoaded, let json = PageAssets.json(state()) else { return }
+        guard pageLoaded, !idleHidden, let json = PageAssets.json(state()) else { return }
         web.evaluateJavaScript("nx.state(\(json))")
     }
 
@@ -599,7 +598,7 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
             "whatsNew": WhatsNew.dicts(WhatsNew.releases),
             "whatsNewUnseen": WhatsNew.pending,
             "update": app?.availableUpdate.map { ["count": $0.behind, "canUpdate": $0.canAutoUpdate] as [String: Any] } ?? NSNull(),
-            "tasks": tasks,
+            "tasks": tasks + ChatTasks.dicts(),
             "people": people,
             "today": self.today(library),
             "recordingSince": app?.meetingCoordinator?.recorder.startedAt?.timeIntervalSince1970 ?? 0,

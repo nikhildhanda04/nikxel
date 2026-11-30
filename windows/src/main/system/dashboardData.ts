@@ -1,6 +1,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import type { LibraryEntry } from "./summaryLibrary";
+import { readText, writeAtomic } from "../core/paths";
 
 /// Port of DashboardData.swift.
 ///
@@ -33,6 +34,19 @@ export function actionItems(md: string): Item[] {
 }
 
 /// The md with action item `n` ticked or unticked; null if there's no such item.
+/// Ticks task `n` of a meeting's Action Items in its .md, and the page beside it. The Tasks tab and the
+/// meeting page both tick through here, so they always agree. False when the file or task isn't there.
+/// Port of DashboardData.tickMeetingTask.
+export function tickMeetingTask(md: string, n: number, done: boolean): boolean {
+  const text = readText(md);
+  const updated = text === null ? null : markItem(text, n, done);
+  if (updated === null) return false;
+  writeAtomic(md, updated);
+  const page = md.replace(/\.md$/, ".html"), html = readText(page);
+  if (html !== null) writeAtomic(page, html.replace(new RegExp(`id="task-${n}"( checked)?`), `id="task-${n}"` + (done ? " checked" : "")));
+  return true;
+}
+
 export function markItem(md: string, n: number, done: boolean): string | null {
   const lines = md.split("\n");
   let inside = false, seen = 0;

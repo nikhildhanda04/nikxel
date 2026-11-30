@@ -84,6 +84,7 @@ class WhatsAppActivityLogger {
                 ])
             }
             ChromeWhatsApp.logSentFromOpenThread()
+            ChatTasks.scan(chats)   // asks in any chat become tasks, auto-replies on or not
             self.reloadIfBloated()
         }
     }

@@ -61,6 +61,18 @@ import Foundation
         check(rows.count == 2 && rows[1]["orgName"] as? String == "Globex" && rows[1]["erp"] is NSNull && rows[0]["google"] as? String == "me@work.com", "profile rows carry google, erp and orgName")
         check((pl["erps"] as? [String]) == ["erp.work.com"], "erps listed")
 
+        // The meeting page and the Tasks tab tick through one function: the .md and the page both change.
+        let tdir = NSTemporaryDirectory() + "cdd-tick-" + UUID().uuidString
+        try? FileManager.default.createDirectory(atPath: tdir, withIntermediateDirectories: true)
+        let tmd = URL(fileURLWithPath: tdir + "/m.md"), thtml = URL(fileURLWithPath: tdir + "/m.html")
+        try? "# M\n\n## Action Items\n- [ ] One\n- [ ] Two\n".write(to: tmd, atomically: true, encoding: .utf8)
+        try? "<input type=\"checkbox\" id=\"task-1\"><input type=\"checkbox\" id=\"task-2\">".write(to: thtml, atomically: true, encoding: .utf8)
+        check(DashboardData.tickMeetingTask(tmd, n: 2, done: true), "tick reports success")
+        check((try? String(contentsOf: tmd, encoding: .utf8))?.contains("- [x] Two") == true, "tick lands in the .md")
+        check((try? String(contentsOf: thtml, encoding: .utf8)) == "<input type=\"checkbox\" id=\"task-1\"><input type=\"checkbox\" id=\"task-2\" checked>", "and in the page")
+        check(DashboardData.tickMeetingTask(tmd, n: 2, done: false) && (try? String(contentsOf: tmd, encoding: .utf8))?.contains("- [ ] Two") == true, "untick too")
+        check(!DashboardData.tickMeetingTask(URL(fileURLWithPath: tdir + "/gone.md"), n: 1, done: true), "missing file -> false")
+
         print(fails == 0 ? "ALL OK" : "\(fails) FAILED"); exit(fails == 0 ? 0 : 1)
     }
 }

@@ -66,13 +66,28 @@ enum PageShare {
               let re = try? NSRegularExpression(pattern: "<!--nikxel-share-->[\\s\\S]*?<!--/nikxel-share-->") else { return }
         for case let url as URL in en where url.pathExtension == "html" {
             guard let html = try? String(contentsOf: url, encoding: .utf8),
-                  html.contains("<!--nikxel-share-->"), !html.contains("<!--nxw:3-->") else { continue }
+                  html.contains("<!--nikxel-share-->"), !html.contains("<!--nxw:4-->") else { continue }
             let block = widget(editable: html.contains("nx-edit") || html.contains("nx-chat"))
             let out = re.stringByReplacingMatches(in: html, range: NSRange(html.startIndex..., in: html),
                                                   withTemplate: NSRegularExpression.escapedTemplate(for: block))
-            try? out.write(to: url, atomically: true, encoding: .utf8)
+            // Meeting pages written before ticks reached the .md kept them in the browser and restored them
+            // over the file's; that script goes, so the page shows what Tasks shows.
+            try? out.replacingOccurrences(of: oldTickScript, with: "").write(to: url, atomically: true, encoding: .utf8)
         }
     }
+
+    static let oldTickScript = #"""
+  var key = "nikxel:" + location.pathname;
+  var saved = {};
+  try { saved = JSON.parse(localStorage.getItem(key) || "{}"); } catch (e) {}
+  document.querySelectorAll(".task input").forEach(function (box) {
+    if (box.id in saved) box.checked = saved[box.id];
+    box.addEventListener("change", function () {
+      saved[box.id] = box.checked;
+      try { localStorage.setItem(key, JSON.stringify(saved)); } catch (e) {}
+    });
+  });
+"""#
 
     // MARK: - Server
 
@@ -145,6 +160,14 @@ enum PageShare {
             guard let i = q("i").flatMap(Int.init), DayPage.tick(file, index: i, done: q("done") == "1") else {
                 return ["error": "Couldn't update that task."]
             }
+            return ["ok": true]
+        case "/mtask":
+            // A ticked box on a meeting page: the same tick as the Tasks tab's, in the .md beside it.
+            guard let i = q("i").flatMap(Int.init),
+                  DashboardData.tickMeetingTask(file.deletingPathExtension().appendingPathExtension("md"), n: i, done: q("done") == "1") else {
+                return ["error": "Couldn't update that task."]
+            }
+            DispatchQueue.main.async { DashboardWindowController.refresh() }
             return ["ok": true]
         case "/name":
             // A summary still named by its timestamp: suggest a title, or rename to the one picked.
@@ -350,7 +373,7 @@ enum PageShare {
 
     /// Same markup in windows/src/main/system/pageShare.ts.
     private static let widgetTemplate = #"""
-<!--nikxel-share--><!--nxw:3--><div id="nx-share"><button class="nx-btn nx-sharebtn" type="button">Share</button><div class="nx-pop" hidden>
+<!--nikxel-share--><!--nxw:4--><div id="nx-share"><button class="nx-btn nx-sharebtn" type="button">Share</button><div class="nx-pop" hidden>
 <button class="nx-copy" type="button">Copy file</button><div class="nx-or">or send on WhatsApp to</div>
 <input class="nx-q" placeholder="Search a chat or contact"><div class="nx-list"></div><div class="nx-msg"></div></div></div>
 __NIKXEL_CHAT__
@@ -427,6 +450,23 @@ li.task .nx-assign.done{background:#34c759;opacity:1}
       function () { return { error: "Open Nikxel to share." }; });
   }
   function say(t) { msg.textContent = t || ""; }
+  // A meeting page's task boxes are its .md's: a tick here is a tick in the Tasks tab, and the
+  // other way round. Ticks once kept only in this browser are written to the file, once.
+  var boxes = document.querySelectorAll('.task input[id^="task-"]');
+  if (boxes.length) {
+    var tkey = "nikxel:" + location.pathname, old = {};
+    try { old = JSON.parse(localStorage.getItem(tkey) || "{}"); } catch (e) {}
+    boxes.forEach(function (box) {
+      var sendTick = function () {
+        call("mtask", { i: box.id.slice(5), done: box.checked ? "1" : "0" }).then(function (r) {
+          if (r && r.error) { box.checked = !box.checked; box.title = r.error === "Open Nikxel to share." ? "Open Nikxel to tick tasks." : r.error; }
+        });
+      };
+      box.addEventListener("change", sendTick);
+      if (old[box.id] === true && !box.checked) { box.checked = true; sendTick(); }
+    });
+    try { localStorage.removeItem(tkey); } catch (e) {}
+  }
   var timer, asked = 0;
   function load() {
     var n = ++asked; say("Looking…");

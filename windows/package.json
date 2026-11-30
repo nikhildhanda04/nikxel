@@ -1,7 +1,7 @@
 {
   "name": "nikxel",
   "productName": "Nikxel",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "A tiny pixel desktop companion: watches your AI agents, records meetings and writes the notes, and bubbles up reminders.",
   "main": "dist/main/main.js",
   "author": "Nikhil Dhanda",
@@ -17,8 +17,7 @@
   },
   "dependencies": {
     "electron-updater": "6.8.12",
-    "ffmpeg-static": "5.3.0",
-    "uiohook-napi": "1.5.5"
+    "ffmpeg-static": "5.3.0"
   },
   "devDependencies": {
     "@types/node": "24.19.2",
@@ -29,7 +28,6 @@
   "allowScripts": {
     "electron": true,
     "ffmpeg-static": true,
-    "uiohook-napi": true,
     "electron-winstaller": true
   },
   "build": {
@@ -49,8 +47,7 @@
       }
     ],
     "asarUnpack": [
-      "node_modules/ffmpeg-static/**",
-      "node_modules/uiohook-napi/**"
+      "node_modules/ffmpeg-static/**"
     ],
     "win": {
       "target": "nsis",

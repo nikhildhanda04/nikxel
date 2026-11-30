@@ -313,12 +313,11 @@ export class DayLogger {
       try {
         const lines: string[] = [];
         const repos = await this.findRepos();
-        const [edits, week, claude, opencode] = await Promise.all([
-          this.todaysEdits(repos),
-          this.recentWork(repos, 7),
-          this.aggregateClaudeSessions(new Date()),
-          this.aggregateOpencodeSessions(new Date()),
-        ]);
+        // The two git passes one after the other, 3 git processes at a time: side by side they
+        // started up to 12 at once, a CPU and antivirus spike on Windows.
+        const [claude, opencode] = await Promise.all([this.aggregateClaudeSessions(new Date()), this.aggregateOpencodeSessions(new Date())]);
+        const edits = await this.todaysEdits(repos);
+        const week = await this.recentWork(repos, 7);
         if (edits) {
           lines.push("- Code today, most recently touched project first:\n" +
             edits.split("\n").slice(0, 50).map(l => "  " + l).join("\n"));
@@ -882,7 +881,7 @@ ${report}`;
   /// commits. Today's git activity alone can't answer "any update on the
   /// Datacap task?" when that work sat on a branch two days ago.
   private async recentWork(repos: string[], days: number): Promise<string> {
-    const blocks = await mapLimit(repos, 6, async repo => {
+    const blocks = await mapLimit(repos, 3, async repo => {
       const commits = await this.runGit(repo, ["log", "--branches", "--remotes", "-6", `--since=${days}.days`, "--pretty=format:%cr: %s"]);
       if (!commits) return "";
       const branch = await this.runGit(repo, ["branch", "--show-current"]);
@@ -925,7 +924,7 @@ ${report}`;
   private async todaysEdits(repos: string[]): Promise<string> {
     const now = new Date();
     const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-    const blocks = await mapLimit(repos, 6, async repo => {
+    const blocks = await mapLimit(repos, 3, async repo => {
       // Every branch, local and remote: work committed and pushed from a
       // branch other than the checked-out one is still today's work.
       const commits = await this.runGit(repo, ["log", "--branches", "--remotes", "--since=midnight", "--pretty=format:%ct %h %s"]);
@@ -980,7 +979,7 @@ ${report}`;
     const day = dayStamp(date);
     // One block per repo, filled concurrently: serially, ~30 repos of git
     // calls took ~12s, which a WhatsApp reply was waiting on.
-    const blocks = await mapLimit(repoDirs, 6, async repo => {
+    const blocks = await mapLimit(repoDirs, 3, async repo => {
       const lines: string[] = [];
       const commits = await this.runGit(repo, ["log", `--since=${day} 00:00:00`, `--until=${day} 23:59:59`,
         "--shortstat", "--pretty=format:%h %s"]);

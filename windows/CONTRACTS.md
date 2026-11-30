@@ -59,7 +59,7 @@ yours exists. Anything not listed is yours to shape.
 - **No new runtime dependencies** without a strong reason. Already available:
   `electron`, `ffmpeg-static` (bundled ffmpeg binary: `require("ffmpeg-static")`
   returns its path; in a packaged app replace `app.asar` with
-  `app.asar.unpacked` in it), `uiohook-napi` (global keyboard hook), and Node 24
+  `app.asar.unpacked` in it), and Node 24
   built-ins including `node:sqlite`.
 - **Checks.** The Swift repo has `check_*.swift` scripts for pure logic. Port
   the ones for your modules to `src/checks/<name>.test.ts` using `node:test`
@@ -111,8 +111,8 @@ export class InputHandler {
   stopMonitoring(): void;
 }
 ```
-Global key-down hook with `uiohook-napi` (no Accessibility prompt on
-Windows). Each key-down calls `sm.triggerTyping()` and `onKeystroke()`
+Global key-down hook (`avatar/keyHook.ts`: a low-level keyboard hook in its own
+PowerShell process; no Accessibility prompt on Windows, no mouse moves into Nikxel). Each key-down calls `sm.triggerTyping()` and `onKeystroke()`
 (avatarWindow uses it for the WPM overheat).
 
 ## Group B: recording & notes (AudioRecorder, MicRecorder, Transcriber, TranscriptMerger, MOMGenerator, NoteExporter, SummaryTemplates, MeetingCoordinator, UsageLog)

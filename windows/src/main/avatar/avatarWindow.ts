@@ -322,7 +322,15 @@ export function createAvatarWindow(
     lastCursor = key;
     send({ type: "cursor", x, y });
   };
-  const cursorTimer = setInterval(pollCursor, 33);   // the renderer draws at 30 fps
+  // 30 a second while the pointer is over Nikxel (the renderer draws at 30 fps); away from it only the
+  // side matters, so 10 a second; hidden, twice a second.
+  let cursorTimer: NodeJS.Timeout;
+  const cursorLoop = () => {
+    pollCursor();
+    const away = lastCursor === "" || lastCursor.endsWith(",-1");
+    cursorTimer = setTimeout(cursorLoop, win.isDestroyed() || !win.isVisible() ? 500 : away ? 100 : 33);
+  };
+  cursorLoop();
   // No keyboard or mouse for a minute (or locked): a card meant to wait holds its 10 s till they're back.
   const awayTimer = setInterval(() => { if (current) send({ type: "away", away: powerMonitor.getSystemIdleTime() >= 60 }); }, 5000);
   screen.on("display-metrics-changed", applyInteractive);
@@ -478,7 +486,7 @@ export function createAvatarWindow(
 
   win.on("closed", () => {
     stopDrag();
-    clearInterval(cursorTimer);
+    clearTimeout(cursorTimer);
     clearInterval(awayTimer);
     screen.off("display-metrics-changed", applyInteractive);
     screen.off("display-added", applyInteractive);

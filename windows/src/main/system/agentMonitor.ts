@@ -55,7 +55,9 @@ export class AgentMonitor {
     try {
       const found = await this.findAgent();
       const sm = this.stateMachine;
-      this.nextCheck = found ? 0 : Date.now() + 7500;
+      // Every 2 s only while an agent is (or just was) busy: an agent sitting idle in a terminal all
+      // day used to keep a process scan running every 2 s.
+      this.nextCheck = Date.now() + 7500;
       if (!found) {
         this.lastActive = null; this.lastPid = null; this.currentAgent = null;
         if (sm.state === "thinking" || sm.state === "done") sm.setState("idle");
@@ -73,6 +75,7 @@ export class AgentMonitor {
           this.lastActive = null;
         }
       }
+      this.nextCheck = this.lastActive !== null ? 0 : Date.now() + 6000;
     } finally {
       this.busy = false;
     }

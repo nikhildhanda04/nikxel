@@ -272,15 +272,20 @@ export abstract class GoogleSync {
   /// The profile a note's follow-ups and shares go through: the one owning its account, else the active one.
   /// The line lives in the transcript's header, so `transcript` (the .transcript.txt beside the note) is the fallback.
   static profileForNote(md: string, transcript?: string): Profile | undefined {
-    const account = GoogleSync.meetingAccount(md) ?? (transcript ? GoogleSync.meetingAccount(transcript) : null);
+    const account = GoogleSync.meetingAccount(md) ?? (transcript ? GoogleSync.transcriptAccount(transcript) : null);
     return (account ? profileForSource("g:" + account) : undefined) ?? activeProfile();
+  }
+
+  /// The transcript's `account:` line, read only from its header (up to the first blank line), never from what was said.
+  static transcriptAccount(t: string): string | null {
+    return GoogleSync.meetingAccount(t.split("\n\n")[0]);
   }
 
   /// The Google account a saved note was recorded under (note, else its transcript), null when unknown.
   static accountForNoteAt(mdPath: string): string | null {
     const read = (f: string) => { try { return fs.readFileSync(f, "utf8"); } catch { return null; } };
     const note = read(mdPath), tr = read(mdPath.replace(/\.md$/i, ".transcript.txt"));
-    return (note ? GoogleSync.meetingAccount(note) : null) ?? (tr ? GoogleSync.meetingAccount(tr) : null);
+    return (note ? GoogleSync.meetingAccount(note) : null) ?? (tr ? GoogleSync.transcriptAccount(tr) : null);
   }
 
   static profileForNoteAt(mdPath: string): Profile | undefined {

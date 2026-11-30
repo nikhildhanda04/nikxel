@@ -177,6 +177,10 @@ import Foundation
         Profiles.setActive("B")
         CloudSync.orgMoved("B", get: { _, _ in Data(#"{"org":{"id":"o8","name":"Eight"}}"#.utf8) })
         check(Profiles.all().first { $0.id == "B" }?.orgId == "o8" && Profiles.all().first { $0.id == "B" }?.orgName == "Eight", "orgMoved re-reads the org")
+        // The migrated profile, still called "Personal", takes its org's name; a named one keeps its own.
+        var bn = Profiles.all().first { $0.id == "B" }!; bn.name = "Personal"; Profiles.upsert(bn)
+        CloudSync.orgMoved("B", get: { _, _ in Data(#"{"org":{"id":"o8","name":"Eight"}}"#.utf8) })
+        check(Profiles.all().first { $0.id == "B" }?.name == "Eight" && Profiles.all().first { $0.id == "A" }?.name == "A", "fillOrg renames a migrated Personal profile to its org")
         Profiles.setActive("A")
         CloudSync.unpair()
         check(CloudSync.token == nil && CloudSync.token(for: "B") == "tokB5", "unpair clears only the active profile")

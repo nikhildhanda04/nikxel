@@ -70,6 +70,16 @@ enum NikxelView { static func tell(icon: String, title: String, lines: [String],
         let got = GoogleAuth.completeAdd(fresh, email: "r@x.com")
         check(got === old && GoogleAuth.account("r@x.com") === old, "reconnect keeps the instance")
         check((try? String(contentsOfFile: "\(g)/r@x.com.json", encoding: .utf8))?.contains("new") == true, "and its file has the new token")
+        // A reconnect that returns no refresh token keeps the old one.
+        try? "{\"access_token\":\"a2\"}".write(toFile: "\(g)/_pending.json", atomically: true, encoding: .utf8)
+        _ = GoogleAuth.completeAdd(GoogleAuth(email: "_pending"), email: "r@x.com")
+        check((try? String(contentsOfFile: "\(g)/r@x.com.json", encoding: .utf8))?.contains("\"new\"") == true, "adopt keeps the refresh token when the new one is nil")
+        // Disconnect: the cached instance is evicted and inert, so it can't write the file back.
+        let ev = GoogleAuth.account("ev@x.com")
+        try? "{\"refresh_token\":\"e\"}".write(toFile: "\(g)/ev@x.com.json", atomically: true, encoding: .utf8)
+        _ = ev.isAuthorized
+        GoogleAuth.evict("ev@x.com")
+        check(!ev.isAuthorized && GoogleAuth.account("ev@x.com") !== ev && GoogleAuth.account("ev@x.com").isAuthorized, "evict: the old instance is inert; a new one reads the file")
 
         func q(_ sel: Bool, _ hint: String? = nil) -> [String: String] {
             let u = GoogleAuth.authURL(clientId: "cid", redirect: "http://127.0.0.1:1/callback", challenge: "ch", selectAccount: sel, state: "st", loginHint: hint)

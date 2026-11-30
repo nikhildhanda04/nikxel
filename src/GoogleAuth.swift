@@ -27,6 +27,13 @@ final class GoogleAuth {
         let a = GoogleAuth(email: email); cache[email] = a; return a
     }
 
+    /// Disconnecting an account (or removing the last profile that used it): its instance leaves the cache and
+    /// never writes its file again, so a refresh token still in memory can't bring the account back.
+    static func evict(_ email: String) {
+        lock.lock(); let a = cache.removeValue(forKey: email); lock.unlock()
+        a?.gone = true; a?.refreshToken = nil; a?.accessToken = nil
+    }
+
     /// One per google/*.json, `_pending` included.
     static var all: [GoogleAuth] {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: googleDir)) ?? []
@@ -66,6 +73,7 @@ final class GoogleAuth {
 
     private var accessToken: String?
     private var refreshToken: String?
+    private var gone = false
     private var accessTokenExpiry: Date?
     /// The latest ID token from Google, in memory only; identityToken hands it to the org server.
     private var idToken: String?
@@ -223,7 +231,7 @@ final class GoogleAuth {
     }
     private func adopt(_ o: GoogleAuth) {
         _ = o.loadTokens()
-        accessToken = o.accessToken; refreshToken = o.refreshToken; accessTokenExpiry = o.accessTokenExpiry
+        accessToken = o.accessToken; refreshToken = o.refreshToken ?? refreshToken; accessTokenExpiry = o.accessTokenExpiry
         idToken = o.idToken; grantedScopes = o.grantedScopes
     }
     private var addDone: ((String?) -> Void)?
@@ -292,6 +300,7 @@ final class GoogleAuth {
 
     @discardableResult
     private func loadTokens() -> Bool {
+        if gone { return false }
         if refreshToken != nil { return true }
         guard let data = try? Data(contentsOf: tokenPath),
               let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
@@ -308,6 +317,7 @@ final class GoogleAuth {
     }
 
     private func saveTokens() {
+        if gone { return }
         var obj: [String: Any] = [:]
         if let rt = refreshToken { obj["refresh_token"] = rt }
         if let at = accessToken { obj["access_token"] = at }

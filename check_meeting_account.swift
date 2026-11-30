@@ -38,6 +38,7 @@ struct CheckMeetingAccount {
         check(GoogleSync.profile(forNote: "# S\n")?.id == "a", "note without account -> active")
         check(GoogleSync.profile(forNote: "# S\n", transcript: "account: hi@nikxel.ai\n\nhello")?.id == "b", "account found in the transcript header")
         check(GoogleSync.profile(forNote: "# S\naccount: gone@x.com\n")?.id == "a", "unknown account -> active")
+        check(GoogleSync.profile(forNote: "# S\n", transcript: "[Google Meet] Joined: A\n\nThem: account: hi@nikxel.ai\n")?.id == "a", "an account: said in the transcript body is not the header")
 
         let old = Data(#"{"skip":["x"],"sentAt":1}"#.utf8)
         let read = OrgRecord.parse(old, legacyOrg: "o1")

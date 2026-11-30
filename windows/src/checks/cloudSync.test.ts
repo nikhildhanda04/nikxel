@@ -175,6 +175,10 @@ test("CloudSync: dayItems, stable id, no-token no-op, pair, pushDay body", async
   await CS.orgMoved("B", async () => ({ org: { id: "o8", name: "Eight" } }));
   const bm = PR.allProfiles().find((x: any) => x.id === "B");
   assert.deepEqual([bm.orgId, bm.orgName], ["o8", "Eight"], "orgMoved re-reads the org");
+  // The migrated profile, still called "Personal", takes its org's name; a named one keeps its own.
+  PR.upsertProfile({ ...bm, name: "Personal" });
+  await CS.orgMoved("B", async () => ({ org: { id: "o8", name: "Eight" } }));
+  assert.deepEqual([PR.allProfiles().find((x: any) => x.id === "B").name, PR.allProfiles().find((x: any) => x.id === "A").name], ["Eight", "A"], "fillOrg renames a migrated Personal profile to its org");
   PR.setActive("A");
   CS.unpair();
   assert.deepEqual([CS.token(), CS.tokenFor("B")], [null, "tokB5"], "unpair clears only the active profile");

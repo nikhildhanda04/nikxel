@@ -763,7 +763,7 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
             guard !name.isEmpty else { return reply(id, ["error": "Give the profile a name."]) }
             reply(id, ["id": Profiles.create(name).id])
         case "remove":
-            if Profiles.all().count > 1 { Profiles.remove(pid); push() }
+            if Profiles.all().count > 1 { if let g = Profiles.remove(pid) { GoogleAuth.evict(g) }; push() }
         case "link":
             if let email = body["email"] as? String { Profiles.setGoogle(email, for: pid); push() }
         case "googleAdd":
@@ -773,7 +773,7 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
                 self?.push()
             }
         case "googleRemove":
-            if let email = body["email"] as? String { Profiles.unlinkGoogle(email); push() }
+            if let email = body["email"] as? String { Profiles.unlinkGoogle(email); GoogleAuth.evict(email); push() }
         case "erpRemove":
             if let host = body["host"] as? String { ERP.with(host: host) { ERP.disconnect() }; app?.refreshERPMenu(); push() }
         default: break

@@ -106,7 +106,9 @@ export class CloudSync {
     const p = allProfiles().find(x => x.id === profileId), tok = CloudSync.tokenFor(profileId);
     if (!p || p.orgId || !tok) return;
     const o = (await get("/api/org", tok))?.org;
-    if (typeof o?.id === "string") upsertProfile({ ...p, orgId: o.id, orgName: typeof o.name === "string" ? o.name : p.orgName });
+    if (typeof o?.id !== "string") return;
+    const orgName = typeof o.name === "string" ? o.name : p.orgName;
+    upsertProfile({ ...p, orgId: o.id, orgName, name: p.name === "Personal" && orgName ? orgName : p.name }); // the migrated profile takes its org's name
   }
 
   /// The server moved this profile's device token to another org (Leave while in others): the old org id,

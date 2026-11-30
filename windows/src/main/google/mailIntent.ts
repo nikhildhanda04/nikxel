@@ -103,6 +103,17 @@ export function contextBlock(unread: MailMessage[], recent: MailMessage[], tagAc
 }
 
 /// "[a@x.com] " when more than one account is connected, so the model can say whose mail it is.
+/// The account a chat draft goes out from: a reply from the account that got the mail; a new one only from
+/// the active profile's own account, never another company's. null when the profile has none.
+export function draftAccount(replyFrom: string | null | undefined, active: string | null | undefined): string | null {
+  return replyFrom ?? (active && active !== "_pending" ? active : null);
+}
+
+/// That account's Gmail Drafts with the draft open: /u/<email>, since /u/0 is whichever account the browser signed in first.
+export function draftLink(account: string, messageId: string): string {
+  return `https://mail.google.com/mail/u/${encodeURI(account)}/#drafts?compose=${messageId}`;
+}
+
 export function tag(m: MailMessage, on: boolean): string { return on ? `[${m.account}] ` : ""; }
 
 export function searchBlock(query: string, ms: MailMessage[], tagAccounts = false): string {

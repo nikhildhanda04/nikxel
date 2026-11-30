@@ -453,11 +453,11 @@ function profileOp(m: Record<string, any>): void {   // eslint-disable-line @typ
       reply(id, { id: createProfile(name).id });
       break;
     }
-    case "remove": if (allProfiles().length > 1) { removeProfile(pid); push(); } break;
+    case "remove": if (allProfiles().length > 1) { const g = removeProfile(pid); if (g) GoogleAuth.evict(g); push(); } break;
     case "link": if (typeof m.email === "string") { setGoogle(m.email, pid); push(); } break;
     // Add profile's "Add another account" names the profile being set up; Connections' doesn't (the active one).
     case "googleAdd": void GoogleAuth.add(typeof m.pid === "string" ? m.pid : activeProfile()?.id ?? null).then(email => { reply(id, { email }); push(); }); break;
-    case "googleRemove": if (typeof m.email === "string") { unlinkGoogle(m.email); push(); } break;
+    case "googleRemove": if (typeof m.email === "string") { unlinkGoogle(m.email); GoogleAuth.evict(m.email); push(); } break;
     case "erpRemove": if (typeof m.host === "string") { ERP.disconnect(m.host); push(); } break;
   }
 }

@@ -128,6 +128,7 @@ enum CloudSync {
               let o = (get("/api/org", tok).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any])?["org"] as? [String: Any],
               let id = o["id"] as? String else { return }
         p.orgId = id; p.orgName = (o["name"] as? String) ?? p.orgName
+        if p.name == "Personal", let n = p.orgName, !n.isEmpty { p.name = n }   // the migrated profile takes its org's name
         Profiles.upsert(p)
     }
 

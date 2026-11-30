@@ -31,6 +31,14 @@ export class GoogleAuth {
     return a;
   }
 
+  /// Disconnecting an account (or removing the last profile that used it): its instance leaves the cache and
+  /// never writes its file again, so a refresh token still in memory can't bring the account back.
+  static evict(email: string): void {
+    const a = GoogleAuth.cache.get(email);
+    GoogleAuth.cache.delete(email);
+    if (a) { a.gone = true; a.refreshToken = null; a.accessToken = null; }
+  }
+
   /// One per google/*.json, `_pending` included.
   static get all(): GoogleAuth[] {
     let names: string[] = [];
@@ -74,6 +82,7 @@ export class GoogleAuth {
 
   private accessToken: string | null = null;
   private refreshToken: string | null = null;
+  private gone = false;
   /// ms since epoch.
   private accessTokenExpiry: number | null = null;
   /// The latest ID token from Google, in memory only; identityToken hands it to the org server.
@@ -264,7 +273,7 @@ export class GoogleAuth {
   }
   private adopt(o: GoogleAuth): void {
     o.loadTokens();
-    this.accessToken = o.accessToken; this.refreshToken = o.refreshToken; this.accessTokenExpiry = o.accessTokenExpiry;
+    this.accessToken = o.accessToken; this.refreshToken = o.refreshToken ?? this.refreshToken; this.accessTokenExpiry = o.accessTokenExpiry;
     this.idToken = o.idToken; this.grantedScopes = o.grantedScopes;
   }
   private addDone: ((email: string | null) => void) | null = null;
@@ -338,6 +347,7 @@ export class GoogleAuth {
   // MARK: - Persistence
 
   private loadTokens(): boolean {
+    if (this.gone) return false;
     if (this.refreshToken !== null) return true;
     let obj: any;
     try { obj = JSON.parse(fs.readFileSync(this.tokenPath, "utf8")); } catch { return false; }
@@ -351,6 +361,7 @@ export class GoogleAuth {
   }
 
   private saveTokens(): void {
+    if (this.gone) return;
     const obj: Record<string, unknown> = {};
     if (this.refreshToken) obj.refresh_token = this.refreshToken;
     if (this.accessToken) obj.access_token = this.accessToken;

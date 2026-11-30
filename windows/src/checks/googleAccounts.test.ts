@@ -62,6 +62,17 @@ test("GoogleAuth: link to active profile; reconnect keeps the cached instance", 
   GoogleAuth.completeAdd(fresh, "r@x.com");
   assert.equal(GoogleAuth.account("r@x.com"), old);
   assert.equal(JSON.parse(fs.readFileSync(path.join(d, "google", "r@x.com.json"), "utf8")).refresh_token, "new");
+  // A reconnect that returns no refresh token keeps the old one.
+  (GoogleAuth as any).cache.delete("_pending");
+  fs.writeFileSync(path.join(d, "google", "_pending.json"), JSON.stringify({ access_token: "a2" }));
+  GoogleAuth.completeAdd((GoogleAuth as any).account("_pending"), "r@x.com");
+  assert.equal(JSON.parse(fs.readFileSync(path.join(d, "google", "r@x.com.json"), "utf8")).refresh_token, "new", "adopt keeps the refresh token when the new one is nil");
+  // Disconnect: the cached instance is evicted and inert, so it can't write the file back.
+  const ev = GoogleAuth.account("ev@x.com");
+  fs.writeFileSync(path.join(d, "google", "ev@x.com.json"), JSON.stringify({ refresh_token: "e" }));
+  assert.ok(ev.isAuthorized);
+  GoogleAuth.evict("ev@x.com");
+  assert.ok(!ev.isAuthorized && GoogleAuth.account("ev@x.com") !== ev && GoogleAuth.account("ev@x.com").isAuthorized, "evict: the old instance is inert; a new one reads the file");
 });
 
 test("GoogleAuth: a _pending profile is never replaced; its email comes from calendars/primary", async () => {

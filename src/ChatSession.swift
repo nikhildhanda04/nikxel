@@ -198,7 +198,8 @@ final class ChatSession {
         let r = ERP.createTask(draft: draft)
         guard let url = r.url else { return r.error ?? "ERP didn't create the task." }
         if let u = URL(string: url) { DispatchQueue.main.async { NSWorkspace.shared.open(u) } }
-        var line = "Created “\(draft.title)” in ERP"
+        // Names where it went: the profile (when there are several) and the ERP's host.
+        var line = "Created “\(draft.title)” in \(Profiles.all().count > 1 ? (Profiles.active?.name ?? "") + " " : "")ERP (\(ERP.host))"
         if let a = draft.assignee { line += " · for \(a)" }
         if let r = draft.reviewer { line += " · reviewer \(r)" }
         if let p = draft.project { line += " · \(p)" }
@@ -239,14 +240,15 @@ final class ChatSession {
                 if draft.subject.isEmpty { draft.subject = o.subject.lowercased().hasPrefix("re:") ? o.subject : "Re: \(o.subject)" }
             }
             guard !draft.to.isEmpty else { return .reply("Who should it go to? Give me a name from your mail or an address.") }
-            // A reply goes out from the account that got the mail; a new draft from the active one.
-            guard let account = original?.account ?? GoogleAuth.active?.email ?? Gmail.accounts.first,
-                  let made = Gmail.createDraft(draft, replyTo: original, account: account) else { return .reply("Gmail didn't save the draft.") }
+            guard let account = MailIntent.draftAccount(replyFrom: original?.account, active: GoogleAuth.active?.email) else {
+                return .reply("\(Profiles.active?.name ?? "This profile") has no Google account yet. Connect one under Connections to draft new mail from it.")
+            }
+            guard let made = Gmail.createDraft(draft, replyTo: original, account: account) else { return .reply("Gmail didn't save the draft.") }
             lastDraft = (made.draftId, account)
-            if let u = URL(string: "https://mail.google.com/mail/u/0/#drafts?compose=\(made.messageId)") {
+            if let u = MailIntent.draftLink(account: account, messageId: made.messageId) {
                 DispatchQueue.main.async { NSWorkspace.shared.open(u) }
             }
-            return .reply("Draft to \(draft.to) — “\(draft.subject)”. Opened in Gmail; say “send it” to send.")
+            return .reply("Draft from \(account) to \(draft.to) — “\(draft.subject)”. Opened in Gmail; say “send it” to send.")
         case .label(let ids, let op):
             let known = ids.filter { knownMailIds[$0] != nil }
             guard !known.isEmpty else { return .reply("I couldn't tell which emails you meant.") }

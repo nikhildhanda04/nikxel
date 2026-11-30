@@ -37,6 +37,7 @@ test("Profiles: migrate, fill email, remove refcounts, owner", () => {
   assert.equal(P.activeProfile()!.google, "a@x.com");
   assert.ok(ex(path.join(d, "google/a@x.com.json")) && !ex(path.join(d, "google/_pending.json")));
   P.upsertProfile({ ...a, id: "bbbb", name: "B", google: "a@x.com" });
+  assert.deepEqual(fs.readdirSync(d).filter(f => f.startsWith("profiles.json")), ["profiles.json"], "saved atomically: no temp file left");
   P.removeProfile("bbbb");
   assert.ok(ex(path.join(d, "google/a@x.com.json")));
   assert.equal(P.profileForSource("erp:erp.forklyft.in")?.id, a.id);

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import * as assert from "node:assert/strict";
 import { GoogleCalendarWatcher } from "../main/google/googleCalendarWatcher";
 import { parse } from "../main/google/gmail";
-import { searchBlock, tag } from "../main/google/mailIntent";
+import { draftAccount, draftLink, searchBlock, tag } from "../main/google/mailIntent";
 
 const ev = (uid: string | null, id: string, start = "t0") => (uid ? { id, iCalUID: uid, start: { dateTime: start } } : { id, start: { dateTime: start } });
 
@@ -35,4 +35,11 @@ test("Gmail parser tags each message with its account", () => {
   assert.equal(tag(msg, true), "[a@x.com] ");
   assert.equal(tag(msg, false), "");
   assert.ok(searchBlock("q", [msg], true).includes("[a@x.com] [i1]"));
+});
+
+test("chat draft: from the account that got the mail, else only the active profile's own", () => {
+  assert.equal(draftAccount("b@y.com", "a@x.com"), "b@y.com", "reply goes from the account that got the mail");
+  assert.equal(draftAccount(null, "a@x.com"), "a@x.com", "new draft from the active profile's account");
+  assert.deepEqual([draftAccount(null, null), draftAccount(null, "_pending")], [null, null], "no account of its own: no draft (no other company's fallback)");
+  assert.equal(draftLink("a@x.com", "m1"), "https://mail.google.com/mail/u/a@x.com/#drafts?compose=m1", "draft link opens that account, not /u/0");
 });

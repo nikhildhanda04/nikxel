@@ -20,6 +20,7 @@ import { MeetingDetector } from "../whatsapp/meetingDetector";
 import { GoogleAuth } from "../google/googleAuth";
 import * as Gmail from "../google/gmail";
 import * as MailIntent from "../google/mailIntent";
+import { activeProfile, allProfiles } from "./profiles";
 
 /// One conversation with Nikxel: what the avatar's floating chat runs (and, on
 /// the Mac, the Nikxel window's Chat section). It reads the inbox and the project
@@ -162,7 +163,8 @@ export class ChatSession {
     const r = await ERP.createTaskFromDraft(draft);
     if (!r.url) return r.error ?? "ERP didn't create the task.";
     void shell.openExternal(r.url);
-    let line = `Created “${draft.title}” in ERP`;
+    // Names where it went: the profile (when there are several) and the ERP's host.
+    let line = `Created “${draft.title}” in ${allProfiles().length > 1 ? (activeProfile()?.name ?? "") + " " : ""}ERP (${ERP.hostOf()})`;
     if (draft.assignee) line += ` · for ${draft.assignee}`;
     if (draft.reviewer) line += ` · reviewer ${draft.reviewer}`;
     if (draft.project) line += ` · ${draft.project}`;
@@ -204,13 +206,13 @@ export class ChatSession {
           if (!draft.subject) draft.subject = /^re:/i.test(original.subject) ? original.subject : `Re: ${original.subject}`;
         }
         if (!draft.to) return reply("Who should it go to? Give me a name from your mail or an address.");
-        // A reply goes out from the account that got the mail; a new draft from the active one.
-        const account = original?.account ?? GoogleAuth.active?.email ?? Gmail.accounts()[0];
-        const made = account ? await Gmail.createDraft(draft, original, account) : null;
+        const account = MailIntent.draftAccount(original?.account, GoogleAuth.active?.email);
+        if (!account) return reply(`${activeProfile()?.name ?? "This profile"} has no Google account yet. Connect one under Connections to draft new mail from it.`);
+        const made = await Gmail.createDraft(draft, original, account);
         if (!made) return reply("Gmail didn't save the draft.");
         this.lastDraft = { id: made.draftId, account };
-        void shell.openExternal(`https://mail.google.com/mail/u/0/#drafts?compose=${made.messageId}`);
-        return reply(`Draft to ${draft.to} — “${draft.subject}”. Opened in Gmail; say “send it” to send.`);
+        void shell.openExternal(MailIntent.draftLink(account, made.messageId));
+        return reply(`Draft from ${account} to ${draft.to} — “${draft.subject}”. Opened in Gmail; say “send it” to send.`);
       }
       case "label": {
         const known = a.ids.filter(id => this.knownMailIds.has(id));

@@ -23,6 +23,7 @@ test("meetingAccount + profileForNote", () => {
   assert.equal(GoogleSync.profileForNote("# S\n")?.id, "a");
   assert.equal(GoogleSync.profileForNote("# S\n", "account: hi@nikxel.ai\n\nhello")?.id, "b");
   assert.equal(GoogleSync.profileForNote("# S\naccount: gone@x.com\n")?.id, "a");
+  assert.equal(GoogleSync.profileForNote("# S\n", "[Google Meet] Joined: A\n\nThem: account: hi@nikxel.ai\n")?.id, "a", "an account: said in the transcript body is not the header");
 });
 
 test("OrgRecord: old shape belongs to the migrated org; writing keeps the others", () => {

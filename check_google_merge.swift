@@ -33,6 +33,11 @@ class StateMachine { func triggerAlert() {} }
         check(msg.account == "a@x.com" && msg.subject == "S" && msg.id == "i1", "Gmail parser tags the message with its account")
         check(MailIntent.tag(msg, true) == "[a@x.com] " && MailIntent.tag(msg, false) == "", "line prefix only with several accounts")
         check(MailIntent.searchBlock(query: "q", [msg], tagAccounts: true).contains("[a@x.com] [i1]"), "search block carries the prefix")
+        // A chat draft: a reply from the account that got it; a new one only from the active profile's own account.
+        check(MailIntent.draftAccount(replyFrom: "b@y.com", active: "a@x.com") == "b@y.com", "reply goes from the account that got the mail")
+        check(MailIntent.draftAccount(replyFrom: nil, active: "a@x.com") == "a@x.com", "new draft from the active profile's account")
+        check(MailIntent.draftAccount(replyFrom: nil, active: nil) == nil && MailIntent.draftAccount(replyFrom: nil, active: "_pending") == nil, "no account of its own: no draft (no other company's fallback)")
+        check(MailIntent.draftLink(account: "a@x.com", messageId: "m1")?.absoluteString == "https://mail.google.com/mail/u/a@x.com/#drafts?compose=m1", "draft link opens that account, not /u/0")
         print(fails == 0 ? "all ok" : "\(fails) failed")
         exit(fails == 0 ? 0 : 1)
     }

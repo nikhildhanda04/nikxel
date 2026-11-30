@@ -216,13 +216,18 @@ enum GoogleSync {
     /// The profile a note's follow-ups and shares go through: the one owning its account, else the active one.
     /// The line lives in the transcript's header, so `transcript` (the .transcript.txt beside the note) is the fallback.
     static func profile(forNote md: String, transcript: String? = nil) -> Profile? {
-        (meetingAccount(md) ?? transcript.flatMap(meetingAccount)).flatMap { Profiles.owner(source: "g:" + $0) } ?? Profiles.active
+        (meetingAccount(md) ?? transcript.flatMap(transcriptAccount)).flatMap { Profiles.owner(source: "g:" + $0) } ?? Profiles.active
+    }
+
+    /// The transcript's `account:` line, read only from its header (up to the first blank line), never from what was said.
+    static func transcriptAccount(_ t: String) -> String? {
+        meetingAccount(t.components(separatedBy: "\n\n").first ?? "")
     }
 
     /// The Google account a saved note was recorded under (note, else its transcript), nil when unknown.
     static func account(forNoteAt mdURL: URL) -> String? {
         let read = { (u: URL) in try? String(contentsOf: u, encoding: .utf8) }
-        return read(mdURL).flatMap(meetingAccount) ?? read(mdURL.deletingPathExtension().appendingPathExtension("transcript.txt")).flatMap(meetingAccount)
+        return read(mdURL).flatMap(meetingAccount) ?? read(mdURL.deletingPathExtension().appendingPathExtension("transcript.txt")).flatMap(transcriptAccount)
     }
 
     static func profile(forNoteAt mdURL: URL) -> Profile? {

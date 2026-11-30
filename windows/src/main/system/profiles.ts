@@ -2,7 +2,7 @@ import * as crypto from "crypto";
 import * as fs from "fs";
 import * as path from "path";
 import { bus } from "../core/bus";
-import { NIKXEL_DIR } from "../core/paths";
+import { NIKXEL_DIR, writeAtomic } from "../core/paths";
 
 /// One person's set of connections: a Google account, an ERP login, an org membership.
 /// Stored in ~/.nikxel/profiles.json; credentials live under google/<email>.json,
@@ -19,9 +19,9 @@ const p = (...parts: string[]) => path.join(profileHome.dir, ...parts);
 function load(): Store {
   try { return JSON.parse(fs.readFileSync(p("profiles.json"), "utf8")); } catch { return { profiles: [] }; }
 }
+/// Atomic: a torn profiles.json would load as no profiles, and migrate never runs again.
 function save(s: Store): void {
-  fs.mkdirSync(profileHome.dir, { recursive: true });
-  fs.writeFileSync(p("profiles.json"), JSON.stringify(s, null, 2));
+  writeAtomic(p("profiles.json"), JSON.stringify(s, null, 2));
 }
 const rm = (f: string) => fs.rmSync(f, { recursive: true, force: true });
 
@@ -39,16 +39,19 @@ export function upsertProfile(pr: Profile): void {
   save(s);
 }
 
-export function removeProfile(id: string): void {
+/// Returns the Google account whose token went with it (no other profile used it), so its instance can be evicted.
+export function removeProfile(id: string): string | null {
   const s = load(); const pr = s.profiles.find(x => x.id === id);
-  if (!pr) return;
+  if (!pr) return null;
   s.profiles = s.profiles.filter(x => x.id !== id);
   if (s.active === id) s.active = null;
   save(s);
   rm(p("cloud", id));
-  if (pr.google && !s.profiles.some(x => x.google === pr.google)) rm(p("google", `${pr.google}.json`));
+  const gone = pr.google && !s.profiles.some(x => x.google === pr.google) ? pr.google : null;
+  if (gone) rm(p("google", `${gone}.json`));
   if (pr.erp && !s.profiles.some(x => x.erp === pr.erp)) rm(p("erp", pr.erp));
   bus.emit("profile-changed");
+  return gone;
 }
 
 /// A new, empty profile, made active.

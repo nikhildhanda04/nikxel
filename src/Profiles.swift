@@ -41,17 +41,20 @@ enum Profiles {
         store = s
     }
 
-    static func remove(_ id: String) {
+    /// Returns the Google account whose token went with it (no other profile used it), so its instance can be evicted.
+    @discardableResult static func remove(_ id: String) -> String? {
         var s = store
-        guard let p = s.profiles.first(where: { $0.id == id }) else { return }
+        guard let p = s.profiles.first(where: { $0.id == id }) else { return nil }
         s.profiles.removeAll { $0.id == id }
         if s.active == id { s.active = nil }
         store = s
         let fm = FileManager.default
         try? fm.removeItem(atPath: dir + "/cloud/" + id)
-        if let g = p.google, !s.profiles.contains(where: { $0.google == g }) { try? fm.removeItem(atPath: dir + "/google/\(g).json") }
+        let gone = p.google.flatMap { g in s.profiles.contains(where: { $0.google == g }) ? nil : g }
+        if let g = gone { try? fm.removeItem(atPath: dir + "/google/\(g).json") }
         if let e = p.erp, !s.profiles.contains(where: { $0.erp == e }) { try? fm.removeItem(atPath: dir + "/erp/" + e) }
         NotificationCenter.default.post(name: Notification.Name("NikxelProfileChanged"), object: nil)
+        return gone
     }
 
     /// A new, empty profile, made active.

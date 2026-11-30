@@ -110,6 +110,17 @@ enum MailIntent {
         return parts.isEmpty ? "" : "### mail\n" + parts.joined(separator: "\n\n")
     }
 
+    /// The account a chat draft goes out from: a reply from the account that got the mail; a new one only from
+    /// the active profile's own account, never another company's. nil when the profile has none.
+    static func draftAccount(replyFrom: String?, active: String?) -> String? {
+        replyFrom ?? active.flatMap { $0 == "_pending" ? nil : $0 }
+    }
+
+    /// That account's Gmail Drafts with the draft open: /u/<email>, since /u/0 is whichever account the browser signed in first.
+    static func draftLink(account: String, messageId: String) -> URL? {
+        URL(string: "https://mail.google.com/mail/u/\(account.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? account)/#drafts?compose=\(messageId)")
+    }
+
     /// "[a@x.com] " when more than one account is connected, so the model can say whose mail it is.
     static func tag(_ m: MailMessage, _ on: Bool) -> String { on ? "[\(m.account)] " : "" }
 

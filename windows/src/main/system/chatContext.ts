@@ -85,6 +85,11 @@ export const APP_HELP = [
   "- What an update added, and its tour again (Show me): What’s new.",
   "- What I did on WhatsApp today and AI cost: Activity. Folders, logs, updates, setup again and the tour again: Advanced.",
   "- Move me: drag me anywhere. Hide or show me, mute, record: the tray icon.",
+  "- Profiles (one Google account + one ERP + one organization each; your meetings, notes and days are shared by all): switch from Profile at the top of the Nikxel window's sidebar, or the tray icon → Profile. Add one: Add profile… in either place. Delete one: Connections → Profiles → Remove beside it (only shown when you have more than one; it forgets that profile's logins here unless another profile uses them). Extra Google accounts and ERP logins are listed under Connections too, each with Disconnect.",
+  "- Organization (your team space): the Organization button in the sidebar opens it: Overview, Org chart, Projects, Roles, Shared by me, Organizations; Back to my Nikxel returns. Join or start one, or add another: Organizations. Sign in with Google there, or use a pairing code. Bring your ERP projects in: Projects → Bring in your ERP projects.",
+  "- Send your day to your team: open the day in Library → Days, untick what stays private, press Send to <your organization>. Share a meeting to a project: open it, press Share. Undo a share: Organization → Shared by me.",
+  "- A new version: an Update badge appears in the sidebar; press it to install. Or Advanced → Updates.",
+  "- Never answer a question about Nikxel from git commits or code in the notes; if it isn't covered here, say you're not sure and point to What’s new.",
   `- The files themselves, only if they ask for the folder: ${path.join(documentsRoot(), "nikxel")} (meetings, daily, weekly, notes), settings in ${path.join(HOME, ".nikxel")}. Advanced in the Nikxel window opens them.`,
 ].join("\n");
 

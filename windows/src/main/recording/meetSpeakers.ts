@@ -102,18 +102,33 @@ export class MeetSpeakers {
 
   // MARK: - Emails
 
-  /// Name → email from the calendar event whose Meet link has `code`.
-  /// Gives up after ~10s. Empty without a Google connection.
-  static async emails(code: string, around: Date): Promise<Record<string, string>> {
+  /// Name → email from the calendar event whose Meet link has `code`, and the account
+  /// that had it: every connected account is tried, the first hit wins.
+  /// Gives up after ~10s per account. Empty without a Google connection.
+  static async emails(code: string, around: Date): Promise<{ account: string | null; emails: Record<string, string> }> {
+    for (const g of GoogleAuth.all.filter(a => a.isAuthorized).sort((a, b) => (a.email < b.email ? -1 : 1))) {
+      const attendees = await MeetSpeakers.attendees(code, around, g);
+      if (!attendees) continue;
+      const emails: Record<string, string> = {};
+      for (const a of attendees) {
+        if (typeof a?.email !== "string") continue;
+        emails[typeof a.displayName === "string" ? a.displayName : a.email] = a.email;
+      }
+      return { account: g.email, emails };
+    }
+    return { account: null, emails: {} };
+  }
+
+  /// The attendees of the event with Meet `code` in `account`'s calendar; null when it has no such event.
+  private static async attendees(code: string, around: Date, account: GoogleAuth): Promise<any[] | null> {
     let token: string;
-    try { token = await GoogleAuth.activeToken(); } catch { return {}; }
+    try { token = await account.getAccessToken(); } catch { return null; }
     const params = new URLSearchParams({
       timeMin: new Date(around.getTime() - 12 * 3600_000).toISOString(),
       timeMax: new Date(around.getTime() + 12 * 3600_000).toISOString(),
       singleEvents: "true",
       maxResults: "100",
     });
-    let attendees: any[] = [];
     try {
       const res = await fetch(`https://www.googleapis.com/calendar/v3/calendars/primary/events?${params}`, {
         headers: { Authorization: `Bearer ${token}` },
@@ -121,14 +136,8 @@ export class MeetSpeakers {
       });
       const items: any[] = ((await res.json()) as any)?.items ?? [];
       const event = items.find(e => typeof e?.hangoutLink === "string" && e.hangoutLink.endsWith(code));
-      attendees = Array.isArray(event?.attendees) ? event.attendees : [];
-    } catch { return {}; }
-    const out: Record<string, string> = {};
-    for (const a of attendees) {
-      if (typeof a?.email !== "string") continue;
-      out[typeof a.displayName === "string" ? a.displayName : a.email] = a.email;
-    }
-    return out;
+      return event ? (Array.isArray(event.attendees) ? event.attendees : []) : null;
+    } catch { return null; }
   }
 
   /// The email for a name Meet showed: the invite's display name, or an

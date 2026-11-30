@@ -38,8 +38,8 @@ export class ChatSession {
   history: { q: string; a: string }[] = [];
   private waSnapshot = "";   // the latest read of WhatsApp (unread, recent chats, open thread)
   private mailSnapshot = ""; // the inbox at open time, when Gmail is connected
-  private knownMailIds = new Set<string>(); // ids the chat has shown the model; labels only touch these
-  private lastDraftId: string | null = null; // what "send it" sends
+  private knownMailIds = new Map<string, string>(); // id -> account, for what the chat has shown the model; labels only touch these
+  private lastDraft: { id: string; account: string } | null = null; // what "send it" sends
   private files: string[] = [];              // what the user attached in this chat (attachments ids); in every answer's context
   private feed: { feed: any[]; offline: boolean } = { feed: [], offline: true };
   private readonly ready: Promise<void>;
@@ -175,12 +175,12 @@ export class ChatSession {
   private async handleMail(text: string, context: string, history: { q: string; a: string }[], today: Date): Promise<MailOutcome> {
     const reply = (t: string): MailOutcome => ({ kind: "reply", text: t });
     if (MailIntent.isSendCommand(text)) {
-      if (!this.lastDraftId) return reply("There's no draft from this chat to send.");
-      if (!(await Gmail.sendDraft(this.lastDraftId))) return reply("Gmail didn't send it. The draft is still in your Drafts.");
-      this.lastDraftId = null;
+      if (!this.lastDraft) return reply("There's no draft from this chat to send.");
+      if (!(await Gmail.sendDraft(this.lastDraft.id, this.lastDraft.account))) return reply("Gmail didn't send it. The draft is still in your Drafts.");
+      this.lastDraft = null;
       return reply("Sent.");
     }
-    if (!MailIntent.looksLikeMail(text) || !GoogleAuth.active?.isAuthorized) return { kind: "none" };
+    if (!MailIntent.looksLikeMail(text) || !GoogleAuth.all.some(g => g.isAuthorized)) return { kind: "none" };
     if (!Gmail.isReady()) return reply("Reconnect Google from the Nikxel menu to give me your mail.");
     let routed: string;
     try {
@@ -192,27 +192,34 @@ export class ChatSession {
         return { kind: "none" };
       case "search": {
         const found = await Gmail.search(a.query);
-        for (const m of found) this.knownMailIds.add(m.id);
-        return { kind: "context", text: MailIntent.searchBlock(a.query, found) };
+        for (const m of found) this.knownMailIds.set(m.id, m.account);
+        return { kind: "context", text: MailIntent.searchBlock(a.query, found, Gmail.accounts().length > 1) };
       }
       case "draft": {
-        const original = a.draft.replyTo && this.knownMailIds.has(a.draft.replyTo) ? await Gmail.message(a.draft.replyTo) : null;
+        const replyAccount = a.draft.replyTo ? this.knownMailIds.get(a.draft.replyTo) : undefined;
+        const original = a.draft.replyTo && replyAccount ? await Gmail.message(a.draft.replyTo, replyAccount) : null;
         const draft = { ...a.draft };
         if (original) {
           if (!draft.to) draft.to = original.from;
           if (!draft.subject) draft.subject = /^re:/i.test(original.subject) ? original.subject : `Re: ${original.subject}`;
         }
         if (!draft.to) return reply("Who should it go to? Give me a name from your mail or an address.");
-        const made = await Gmail.createDraft(draft, original);
+        // A reply goes out from the account that got the mail; a new draft from the active one.
+        const account = original?.account ?? GoogleAuth.active?.email ?? Gmail.accounts()[0];
+        const made = account ? await Gmail.createDraft(draft, original, account) : null;
         if (!made) return reply("Gmail didn't save the draft.");
-        this.lastDraftId = made.draftId;
+        this.lastDraft = { id: made.draftId, account };
         void shell.openExternal(`https://mail.google.com/mail/u/0/#drafts?compose=${made.messageId}`);
         return reply(`Draft to ${draft.to} — “${draft.subject}”. Opened in Gmail; say “send it” to send.`);
       }
       case "label": {
         const known = a.ids.filter(id => this.knownMailIds.has(id));
         if (!known.length) return reply("I couldn't tell which emails you meant.");
-        if (!(await Gmail.modify(known, a.op))) return reply("Gmail didn't make that change.");
+        const byAccount = new Map<string, string[]>();
+        for (const id of known) { const acc = this.knownMailIds.get(id)!; byAccount.set(acc, [...(byAccount.get(acc) ?? []), id]); }
+        for (const [acc, list] of byAccount) {
+          if (!(await Gmail.modify(list, a.op, acc))) return reply("Gmail didn't make that change.");
+        }
         const verb = { archive: "Archived", read: "Marked read:", unread: "Marked unread:", star: "Starred" }[a.op];
         return reply(`${verb} ${known.length} email${known.length === 1 ? "" : "s"}.`);
       }
@@ -224,8 +231,8 @@ export class ChatSession {
     if (!Gmail.isReady()) return "";
     try {
       const { unread, recent } = await Gmail.inbox();
-      for (const m of [...unread, ...recent]) this.knownMailIds.add(m.id);
-      return MailIntent.contextBlock(unread, recent);
+      for (const m of [...unread, ...recent]) this.knownMailIds.set(m.id, m.account);
+      return MailIntent.contextBlock(unread, recent, Gmail.accounts().length > 1);
     } catch { return ""; }
   }
 

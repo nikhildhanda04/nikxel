@@ -17,6 +17,7 @@ struct MailMessage {
     var id = "", threadId = "", from = "", to = "", subject = "", date = "", snippet = "", body = ""
     var messageId = ""      // RFC Message-ID header, for In-Reply-To
     var references = ""
+    var account = ""        // the Google account it was read from
 }
 
 enum MailLabelOp: String { case archive, read, unread, star }
@@ -101,17 +102,20 @@ enum MailIntent {
             .replacingOccurrences(of: "=", with: "")
     }
 
-    static func contextBlock(unread: [MailMessage], recent: [MailMessage]) -> String {
-        func line(_ m: MailMessage) -> String { "- [\(m.id)] \(m.from) · \(m.subject) · \(m.date): \(m.snippet.prefix(160))" }
+    static func contextBlock(unread: [MailMessage], recent: [MailMessage], tagAccounts: Bool = false) -> String {
+        func line(_ m: MailMessage) -> String { "- \(tag(m, tagAccounts))[\(m.id)] \(m.from) · \(m.subject) · \(m.date): \(m.snippet.prefix(160))" }
         var parts: [String] = []
         if !unread.isEmpty { parts.append("Unread in the inbox:\n" + unread.map(line).joined(separator: "\n")) }
         if !recent.isEmpty { parts.append("Latest in the inbox (newest first):\n" + recent.map(line).joined(separator: "\n")) }
         return parts.isEmpty ? "" : "### mail\n" + parts.joined(separator: "\n\n")
     }
 
-    static func searchBlock(query: String, _ ms: [MailMessage]) -> String {
+    /// "[a@x.com] " when more than one account is connected, so the model can say whose mail it is.
+    static func tag(_ m: MailMessage, _ on: Bool) -> String { on ? "[\(m.account)] " : "" }
+
+    static func searchBlock(query: String, _ ms: [MailMessage], tagAccounts: Bool = false) -> String {
         "### mail search: \(query)\n" + (ms.isEmpty ? "(no matches)" : ms.map {
-            "[\($0.id)] From \($0.from) to \($0.to) · \($0.subject) · \($0.date)\n\($0.body.isEmpty ? $0.snippet : $0.body)"
+            "\(tag($0, tagAccounts))[\($0.id)] From \($0.from) to \($0.to) · \($0.subject) · \($0.date)\n\($0.body.isEmpty ? $0.snippet : $0.body)"
         }.joined(separator: "\n\n"))
     }
 }

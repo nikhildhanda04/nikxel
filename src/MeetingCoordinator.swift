@@ -224,7 +224,7 @@ class MeetingCoordinator: AudioRecorderDelegate {
     /// The summary prompt treats them as fact. Empty when no Meet was read.
     static func meetHeader(_ meet: MeetSpeakers.Result, at date: Date) -> String {
         guard let code = meet.code, !meet.names.isEmpty else { return "" }
-        let emails = MeetSpeakers.emails(code: code, around: date)
+        let emails = MeetSpeakers.emails(code: code, around: date).emails  // .account goes into the note in a later change
         let people = meet.names.map { name -> String in
             if isMe(name) { return "\(name) (Me)" }
             return MeetSpeakers.email(for: name, in: emails).map { "\(name) <\($0)>" } ?? name

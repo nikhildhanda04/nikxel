@@ -252,7 +252,7 @@ export class MeetingCoordinator implements AudioRecorderDelegate {
   /// The summary prompt treats them as fact. Empty when no Meet was read.
   static async meetHeader(meet: MeetResult, date: Date): Promise<string> {
     if (meet.code === null || meet.names.length === 0) return "";
-    const emails = await MeetSpeakers.emails(meet.code, date);
+    const { emails } = await MeetSpeakers.emails(meet.code, date); // .account goes into the note in a later change
     const people = meet.names.map(name => {
       if (MeetingCoordinator.isMe(name)) return `${name} (Me)`;
       const email = MeetSpeakers.email(name, emails);

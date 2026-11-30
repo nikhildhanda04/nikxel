@@ -143,12 +143,27 @@ final class MeetSpeakers {
 
     // MARK: - Emails
 
-    /// Name → email from the calendar event whose Meet link has `code`.
-    /// Blocks up to ~10s; call off main. Empty without a Google connection.
-    static func emails(code: String, around date: Date) -> [String: String] {
+    /// Name → email from the calendar event whose Meet link has `code`, and the account
+    /// that had it: every connected account is tried, the first hit wins.
+    /// Blocks up to ~10s per account; call off main. Empty without a Google connection.
+    static func emails(code: String, around date: Date) -> (account: String?, emails: [String: String]) {
+        for g in GoogleAuth.all.filter(\.isAuthorized).sorted(by: { $0.email < $1.email }) {
+            guard let attendees = attendees(code: code, around: date, account: g) else { continue }
+            var out: [String: String] = [:]
+            for a in attendees {
+                guard let email = a["email"] as? String else { continue }
+                out[(a["displayName"] as? String) ?? email] = email
+            }
+            return (g.email, out)
+        }
+        return (nil, [:])
+    }
+
+    /// The attendees of the event with Meet `code` in `account`'s calendar; nil when it has no such event.
+    private static func attendees(code: String, around date: Date, account: GoogleAuth) -> [[String: Any]]? {
         let done = DispatchSemaphore(value: 0)
-        var attendees: [[String: Any]] = []
-        GoogleAuth.withActiveToken { token in
+        var found: [[String: Any]]?
+        account.withAccessToken { token in
             guard let token = token else { done.signal(); return }
             let iso = ISO8601DateFormatter()
             var c = URLComponents(string: "https://www.googleapis.com/calendar/v3/calendars/primary/events")!
@@ -163,17 +178,12 @@ final class MeetSpeakers {
             URLSession.shared.dataTask(with: req) { data, _, _ in
                 let items = (data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any])?["items"] as? [[String: Any]] ?? []
                 let event = items.first { ($0["hangoutLink"] as? String)?.hasSuffix(code) == true }
-                attendees = event?["attendees"] as? [[String: Any]] ?? []
+                found = event.map { $0["attendees"] as? [[String: Any]] ?? [] }
                 done.signal()
             }.resume()
         }
         _ = done.wait(timeout: .now() + 10)
-        var out: [String: String] = [:]
-        for a in attendees {
-            guard let email = a["email"] as? String else { continue }
-            out[(a["displayName"] as? String) ?? email] = email
-        }
-        return out
+        return found
     }
 
     /// The email for a name Meet showed: the invite's display name, or an

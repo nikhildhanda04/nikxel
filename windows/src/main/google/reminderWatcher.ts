@@ -78,6 +78,8 @@ export class ReminderWatcher {
   private running = false;
   private fetching = false;
   private didShowDeniedAlert = false;
+  /// The account the authorized listener is on; `remove` must hit this one, not whichever is active now.
+  private attached: GoogleAuth | null = null;
 
   /// EventKit is local and free to poll every minute; this is a network API
   /// on a quota shared by everyone using the bundled client. Wake refetches
@@ -98,6 +100,14 @@ export class ReminderWatcher {
     if (GoogleAuth.active?.hasScope(TASKS_SCOPE)) this.beginPolling();
   };
 
+  /// A profile switch: listen on the new active account and poll its tasks (or stop polling).
+  private readonly profileHandler = () => {
+    if (!this.running) return;
+    this.attach();
+    if (GoogleAuth.active?.isAuthorized && GoogleAuth.active.hasScope(TASKS_SCOPE)) this.beginPolling();
+    else if (this.timer) { clearInterval(this.timer); this.timer = null; }
+  };
+
   // MARK: - Lifecycle
 
   start(): void {
@@ -111,9 +121,13 @@ export class ReminderWatcher {
 
   private attach(): void {
     this.running = true;
-    GoogleAuth.active?.addAuthorizedListener(this.authorizedHandler);
+    this.attached?.removeAuthorizedListener(this.authorizedHandler);
+    this.attached = GoogleAuth.active;
+    this.attached?.addAuthorizedListener(this.authorizedHandler);
     bus.off("wake", this.wakeHandler);
     bus.on("wake", this.wakeHandler);
+    bus.off("profile-changed", this.profileHandler);
+    bus.on("profile-changed", this.profileHandler);
   }
 
   stop(): void {
@@ -121,7 +135,9 @@ export class ReminderWatcher {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     bus.off("wake", this.wakeHandler);
-    GoogleAuth.active?.removeAuthorizedListener(this.authorizedHandler);
+    bus.off("profile-changed", this.profileHandler);
+    this.attached?.removeAuthorizedListener(this.authorizedHandler);
+    this.attached = null;
   }
 
   /// "Connect Google Tasks…": runs Google's consent again if the grant is

@@ -14,6 +14,7 @@ export interface MailMessage {
   id: string; threadId: string; from: string; to: string; subject: string; date: string; snippet: string; body: string;
   messageId: string; // RFC Message-ID header, for In-Reply-To
   references: string;
+  account: string; // the Google account it was read from
 }
 
 export type MailLabelOp = "archive" | "read" | "unread" | "star";
@@ -93,16 +94,19 @@ export function rawMessage(d: MailDraft, inReplyTo: string | null, references: s
   return Buffer.from(lines.join("\r\n"), "utf8").toString("base64url");
 }
 
-export function contextBlock(unread: MailMessage[], recent: MailMessage[]): string {
-  const line = (m: MailMessage) => `- [${m.id}] ${m.from} · ${m.subject} · ${m.date}: ${m.snippet.slice(0, 160)}`;
+export function contextBlock(unread: MailMessage[], recent: MailMessage[], tagAccounts = false): string {
+  const line = (m: MailMessage) => `- ${tag(m, tagAccounts)}[${m.id}] ${m.from} · ${m.subject} · ${m.date}: ${m.snippet.slice(0, 160)}`;
   const parts: string[] = [];
   if (unread.length) parts.push("Unread in the inbox:\n" + unread.map(line).join("\n"));
   if (recent.length) parts.push("Latest in the inbox (newest first):\n" + recent.map(line).join("\n"));
   return parts.length ? "### mail\n" + parts.join("\n\n") : "";
 }
 
-export function searchBlock(query: string, ms: MailMessage[]): string {
+/// "[a@x.com] " when more than one account is connected, so the model can say whose mail it is.
+export function tag(m: MailMessage, on: boolean): string { return on ? `[${m.account}] ` : ""; }
+
+export function searchBlock(query: string, ms: MailMessage[], tagAccounts = false): string {
   return `### mail search: ${query}\n` + (ms.length
-    ? ms.map(m => `[${m.id}] From ${m.from} to ${m.to} · ${m.subject} · ${m.date}\n${m.body || m.snippet}`).join("\n\n")
+    ? ms.map(m => `${tag(m, tagAccounts)}[${m.id}] From ${m.from} to ${m.to} · ${m.subject} · ${m.date}\n${m.body || m.snippet}`).join("\n\n")
     : "(no matches)");
 }

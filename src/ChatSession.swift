@@ -17,8 +17,8 @@ final class ChatSession {
     private var feed: (feed: [[String: Any]], offline: Bool) = ([], true)
     private var waSnapshot = ""   // the latest read of WhatsApp (unread, recent chats, open thread)
     private var mailSnapshot = "" // the inbox at open time, when Gmail is connected
-    private var knownMailIds: Set<String> = []  // ids the chat has shown the model; labels only touch these
-    private var lastDraftId: String?            // what "send it" sends
+    private var knownMailIds: [String: String] = [:]  // id -> account, for what the chat has shown the model; labels only touch these
+    private var lastDraft: (id: String, account: String)?  // what "send it" sends
     private var files: [String] = []            // what the user attached in this chat (Attachments ids); in every answer's context
     private let feedReady = DispatchGroup()
     private var recorder: AVAudioRecorder?
@@ -33,8 +33,8 @@ final class ChatSession {
             self.waSnapshot = ChatSession.waContextBlock() ?? ""
             if Gmail.isReady {
                 let (unread, recent) = Gmail.inbox()
-                self.mailSnapshot = MailIntent.contextBlock(unread: unread, recent: recent)
-                self.knownMailIds = Set((unread + recent).map(\.id))
+                self.mailSnapshot = MailIntent.contextBlock(unread: unread, recent: recent, tagAccounts: Gmail.accounts.count > 1)
+                for m in unread + recent { self.knownMailIds[m.id] = m.account }
             }
             self.feedReady.leave()
         }
@@ -212,12 +212,12 @@ final class ChatSession {
     /// for the draft this chat made. Everything else mail-like goes through the router.
     private func handleMail(text: String, context: String, history: [(q: String, a: String)], today: Date) -> MailOutcome {
         if MailIntent.isSendCommand(text) {
-            guard let d = lastDraftId else { return .reply("There's no draft from this chat to send.") }
-            guard Gmail.sendDraft(d) else { return .reply("Gmail didn't send it. The draft is still in your Drafts.") }
-            lastDraftId = nil
+            guard let d = lastDraft else { return .reply("There's no draft from this chat to send.") }
+            guard Gmail.sendDraft(d.id, account: d.account) else { return .reply("Gmail didn't send it. The draft is still in your Drafts.") }
+            lastDraft = nil
             return .reply("Sent.")
         }
-        guard MailIntent.looksLikeMail(text), (GoogleAuth.active?.isAuthorized ?? false) else { return .none }
+        guard MailIntent.looksLikeMail(text), GoogleAuth.all.contains(where: \.isAuthorized) else { return .none }
         guard Gmail.isReady else { return .reply("Reconnect Google from the Nikxel menu to give me your mail.") }
         let routed: String
         do {
@@ -229,26 +229,29 @@ final class ChatSession {
             return .none
         case .search(let q):
             let found = Gmail.search(q)
-            knownMailIds.formUnion(found.map(\.id))
-            return .context(MailIntent.searchBlock(query: q, found))
+            for m in found { knownMailIds[m.id] = m.account }
+            return .context(MailIntent.searchBlock(query: q, found, tagAccounts: Gmail.accounts.count > 1))
         case .draft(let d):
-            let original = d.replyTo.flatMap { knownMailIds.contains($0) ? Gmail.message($0) : nil }
+            let original = d.replyTo.flatMap { id in knownMailIds[id].flatMap { Gmail.message(id, account: $0) } }
             var draft = d
             if let o = original {
                 if draft.to.isEmpty { draft.to = o.from }
                 if draft.subject.isEmpty { draft.subject = o.subject.lowercased().hasPrefix("re:") ? o.subject : "Re: \(o.subject)" }
             }
             guard !draft.to.isEmpty else { return .reply("Who should it go to? Give me a name from your mail or an address.") }
-            guard let made = Gmail.createDraft(draft, replyTo: original) else { return .reply("Gmail didn't save the draft.") }
-            lastDraftId = made.draftId
+            // A reply goes out from the account that got the mail; a new draft from the active one.
+            guard let account = original?.account ?? GoogleAuth.active?.email ?? Gmail.accounts.first,
+                  let made = Gmail.createDraft(draft, replyTo: original, account: account) else { return .reply("Gmail didn't save the draft.") }
+            lastDraft = (made.draftId, account)
             if let u = URL(string: "https://mail.google.com/mail/u/0/#drafts?compose=\(made.messageId)") {
                 DispatchQueue.main.async { NSWorkspace.shared.open(u) }
             }
             return .reply("Draft to \(draft.to) — “\(draft.subject)”. Opened in Gmail; say “send it” to send.")
         case .label(let ids, let op):
-            let known = ids.filter(knownMailIds.contains)
+            let known = ids.filter { knownMailIds[$0] != nil }
             guard !known.isEmpty else { return .reply("I couldn't tell which emails you meant.") }
-            guard Gmail.modify(known, op) else { return .reply("Gmail didn't make that change.") }
+            let byAccount = Dictionary(grouping: known) { knownMailIds[$0]! }
+            guard byAccount.allSatisfy({ Gmail.modify($0.value, op, account: $0.key) }) else { return .reply("Gmail didn't make that change.") }
             let verb = switch op { case .archive: "Archived"; case .read: "Marked read:"; case .unread: "Marked unread:"; case .star: "Starred" }
             return .reply("\(verb) \(known.count) email\(known.count == 1 ? "" : "s").")
         }

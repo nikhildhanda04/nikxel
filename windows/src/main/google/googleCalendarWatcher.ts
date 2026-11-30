@@ -12,6 +12,9 @@ import { GoogleAuth } from "./googleAuth";
 /// still lands on time; this used to be a fetch every 30 seconds.
 const POLL_MS = 300_000;
 
+/// An event and the Google account it came from.
+export interface AccountEvent { account: string; event: any }
+
 export class GoogleCalendarWatcher {
   readonly stateMachine: StateMachine;
   private timer: NodeJS.Timeout | null = null;
@@ -57,13 +60,20 @@ export class GoogleCalendarWatcher {
     void this.checkUpcoming();
   }
 
+  /// Every authorized account's upcoming events, fetched in parallel, merged, then the reminder logic.
   private async checkUpcoming(): Promise<void> {
-    let token: string;
-    try { token = await GoogleAuth.activeToken(); } catch { return; }
-    await this.fetchEvents(token);
+    const accounts = GoogleAuth.all.filter(g => g.isAuthorized);
+    if (!accounts.length) return;
+    const perAccount: Record<string, any[]> = {};
+    await Promise.all(accounts.map(async g => {
+      let token: string;
+      try { token = await g.getAccessToken(); } catch { return; }
+      perAccount[g.email] = await this.fetchEvents(g, token);
+    }));
+    this.remind(GoogleCalendarWatcher.merge(perAccount));
   }
 
-  private async fetchEvents(accessToken: string): Promise<void> {
+  private async fetchEvents(account: GoogleAuth, accessToken: string): Promise<any[]> {
     const now = new Date();
     const windowEnd = new Date(now.getTime() + (this.leadMinutes * 60 + 60) * 1000 + POLL_MS);
     const params = new URLSearchParams({
@@ -82,17 +92,36 @@ export class GoogleCalendarWatcher {
       obj = await res.json();
     } catch (e) {
       diag("GoogleCalendar", `fetch failed: ${(e as Error).message}`);
-      return;
+      return [];
     }
     // 401 -> force a refresh on the next tick
     if (res.status === 401) {
-      GoogleAuth.active?.invalidateAccessToken();
-      return;
+      account.invalidateAccessToken();
+      return [];
     }
-    const items = obj?.items;
-    if (!Array.isArray(items)) return;
-    for (const item of items) {
-      const id = item?.id;
+    return Array.isArray(obj?.items) ? obj.items : [];
+  }
+
+  /// One event per iCalUID across accounts: the first account (sorted) keeps it.
+  /// Events without an iCalUID can't be matched, so they are all kept.
+  static merge(perAccount: Record<string, any[]>): AccountEvent[] {
+    const seen = new Set<string>();
+    const out: AccountEvent[] = [];
+    for (const account of Object.keys(perAccount).sort()) {
+      for (const event of perAccount[account] ?? []) {
+        if (typeof event?.iCalUID === "string") {
+          if (seen.has(event.iCalUID)) continue;
+          seen.add(event.iCalUID);
+        }
+        out.push({ account, event });
+      }
+    }
+    return out;
+  }
+
+  private remind(events: AccountEvent[]): void {
+    for (const { event: item } of events) {
+      const id = typeof item?.iCalUID === "string" ? item.iCalUID : item?.id;
       if (typeof id !== "string") continue;
       if (this.firedEventIds.has(id)) continue;
       const title: string = typeof item.summary === "string" ? item.summary : "Meeting";

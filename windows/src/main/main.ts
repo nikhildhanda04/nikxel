@@ -130,8 +130,7 @@ class NikxelApp {
     if (this.meetingCoordinator.isRecording || Date.now() - (this.promptedAt.get(title) ?? 0) < 30 * 60_000) return;
     this.promptedAt.set(title, Date.now());
     if (autoRecord) {
-      this.meetingCoordinator.toggleRecording(false);
-      ui.tell({ icon: "🎙️", title: recording, lines: ["Double-click me to stop."] });
+      if (this.meetingCoordinator.toggleRecording()) ui.tell({ icon: "🎙️", title: recording, lines: ["Double-click me to stop."], lifetime: 6 });
       return;
     }
     this.recordPromptUp = true;
@@ -139,7 +138,7 @@ class NikxelApp {
       { title: "Record", action: () => {
         this.recordPromptUp = false;
         Learning.count("call.record");
-        if (!this.meetingCoordinator.isRecording) this.meetingCoordinator.toggleRecording(false);
+        if (!this.meetingCoordinator.isRecording) this.meetingCoordinator.toggleRecording();
       } },
       { title: "Not now", action: () => { this.recordPromptUp = false; Learning.count("call.skip"); } },
     ] });
@@ -158,7 +157,7 @@ class NikxelApp {
     this.meetingCoordinator = new MeetingCoordinator(sm);
     this.startUpdatePolling();
     this.avatar = createAvatarWindow(sm, {
-      onDoubleClick: () => { if (!CoachTour.gesture?.("double")) this.meetingCoordinator.toggleRecording(false); },
+      onDoubleClick: () => { if (!CoachTour.gesture?.("double")) this.meetingCoordinator.toggleRecording(); },
       onDrag: () => { CoachTour.gesture?.("drag"); },
       onClick: avatar => CoachTour.gesture?.("click") || AvatarChat.toggle(avatar, this.avatar.window, this.meetingCoordinator.momGen, () => this.meetingCoordinator.isRecording),
     });
@@ -379,7 +378,7 @@ class NikxelApp {
       { type: "separator" },
       // The tray is the deliberate path, so it isn't blocked while a summary
       // is still being written.
-      { label: `Start/Stop Recording (${CAPTURE_MODE_NAMES[Settings.captureMode]})`, click: () => this.meetingCoordinator.toggleRecording(true) },
+      { label: `Start/Stop Recording (${CAPTURE_MODE_NAMES[Settings.captureMode]})`, click: () => this.meetingCoordinator.toggleRecording() },
       { label: recorder.isMicMuted ? "Unmute Mic" : "Mute Mic", type: "checkbox", checked: recorder.isMicMuted,
         click: () => { recorder.isMicMuted = !recorder.isMicMuted; } },
       { label: forced ? "Stop Forcing Meeting Mode" : "Force Meeting Mode (offline)", type: "checkbox", checked: forced, click: () => {
@@ -420,7 +419,7 @@ class NikxelApp {
       installUpdate: () => this.installAvailableUpdate(),
       setupWizard: () => this.showOnboarding(),
       replayTour: () => CoachTour.replay(this.tourHost),
-      toggleRecording: () => this.meetingCoordinator.toggleRecording(true),
+      toggleRecording: () => this.meetingCoordinator.toggleRecording(),
       toggleMicMute: () => { this.meetingCoordinator.recorder.isMicMuted = !this.meetingCoordinator.recorder.isMicMuted; },
       toggleVisibility: () => this.toggleVisibility(),
       quit: () => app.quit(),

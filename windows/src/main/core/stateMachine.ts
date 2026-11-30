@@ -38,7 +38,8 @@ export class StateMachine extends EventEmitter {
 
   private later(timer: NodeJS.Timeout | undefined, ms: number): NodeJS.Timeout {
     if (timer) clearTimeout(timer);
-    return setTimeout(() => this.setState("idle"), ms);
+    // Never cuts a recording's pose short (a typing or notes-ready timer from just before it started).
+    return setTimeout(() => { if (this._state !== "recording") this.setState("idle"); }, ms);
   }
 
   triggerTyping(): void {
@@ -73,7 +74,9 @@ export class StateMachine extends EventEmitter {
   startWritingMOM(): void { this.state = "writingMOM"; }
   endWritingMOM(): void { if (this._state === "writingMOM") this.state = "idle"; }
 
+  /// Notes ready: a short cheer, unless the next call is already recording.
   triggerMomReady(): void {
+    if (this._state === "recording") return;
     this.setState("momReady");
     this.momReadyTimer = this.later(this.momReadyTimer, 2000);
   }

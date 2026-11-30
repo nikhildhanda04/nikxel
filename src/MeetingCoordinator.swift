@@ -14,7 +14,10 @@ class MeetingCoordinator: AudioRecorderDelegate {
     /// progress: the .writingMOM animation got clobbered by .recording, the new
     /// (near-empty) recording raised its own "generation failed" alert, and the
     /// two runs overwrote each other's logs.
-    private(set) var isProcessing = false
+    /// Meetings whose notes are still being written. A new call can record meanwhile: each recording
+    /// has its own files and each summary its own folder, so they don't collide.
+    private var processing = 0
+    var isProcessing: Bool { processing > 0 }
 
     var isRecording: Bool { recorder.isRecording }
 
@@ -32,18 +35,16 @@ class MeetingCoordinator: AudioRecorderDelegate {
     /// (teardown + mix), so the avatar switches at once and further toggles are
     /// ignored until the recorder catches up -- otherwise the double-click meant
     /// to stop it landed in that gap and started a second recording.
-    func toggleRecording(force: Bool = false) {
-        guard !switching else { return }
+    /// Starts or stops recording. False when ignored (the recorder hasn't caught up with the last toggle).
+    @discardableResult
+    func toggleRecording() -> Bool {
+        guard !switching else { return false }
         if recorder.isRecording {
             switching = true
             stateMachine.stopRecording()
             nikxelView?.recordingStartedAt = nil
             recorder.stop()
-            return
-        }
-        if isProcessing && !force {
-            nikxelView?.pushReminder(id: "nikxel.busy", title: "Still writing your notes…")
-            return
+            return true
         }
         switching = true
         stateMachine.startRecording()
@@ -51,6 +52,7 @@ class MeetingCoordinator: AudioRecorderDelegate {
         MeetSpeakers.shared.start()
         recorder.captureMode = CaptureMode.current
         recorder.start()
+        return true
     }
 
     /// Between a toggle and the recorder confirming it.
@@ -86,7 +88,6 @@ class MeetingCoordinator: AudioRecorderDelegate {
 
         guard let artifacts = artifacts else {
             cblog("MeetingCoordinator: recording produced no audio file")
-            isProcessing = false
             notify(title: "Recording failed", body: "No audio file produced.")
             return
         }
@@ -94,8 +95,8 @@ class MeetingCoordinator: AudioRecorderDelegate {
         let startedAt = recorder.startedAt ?? Date()
         let durationSec = max(1, Int(Date().timeIntervalSince(startedAt)))
 
-        isProcessing = true
-        stateMachine.startWritingMOM()
+        processing += 1
+        if !recorder.isRecording { stateMachine.startWritingMOM() }
         switch artifacts {
         case .merged(let audioURL):
             runNotesPipeline(audioURL: audioURL, startedAt: startedAt, durationSec: durationSec)
@@ -252,7 +253,7 @@ class MeetingCoordinator: AudioRecorderDelegate {
             DispatchQueue.main.async {
                 switch result {
                 case .failure(let err):
-                    self.isProcessing = false
+                    self.processing = max(0, self.processing - 1)
                     self.stateMachine.endWritingMOM()
                     // A card rather than a modal: a failure here costs nothing
                     // -- the transcript was written before generation ran and
@@ -264,7 +265,7 @@ class MeetingCoordinator: AudioRecorderDelegate {
                         error: err,
                         hint: "Your transcript is saved — menu bar → Regenerate Unfinished Summary.")
                 case .success(let outURL):
-                    self.isProcessing = false
+                    self.processing = max(0, self.processing - 1)
                     // endWritingMOM first: .writingMOM is sticky in setState,
                     // so triggerMomReady would be swallowed while it's held.
                     self.stateMachine.endWritingMOM()
@@ -293,7 +294,7 @@ class MeetingCoordinator: AudioRecorderDelegate {
 
     private func reportTranscribeFailure(_ err: Error) {
         DispatchQueue.main.async {
-            self.isProcessing = false
+            self.processing = max(0, self.processing - 1)
             self.stateMachine.endWritingMOM()
             self.showFailureCard(title: "Couldn't transcribe the recording",
                                  error: err,

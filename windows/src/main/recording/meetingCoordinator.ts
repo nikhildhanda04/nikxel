@@ -30,8 +30,10 @@ export class MeetingCoordinator implements AudioRecorderDelegate {
   /// progress: the writingMOM animation got clobbered by recording, the new
   /// (near-empty) recording raised its own "generation failed" alert, and the
   /// two runs overwrote each other's logs.
-  private _isProcessing = false;
-  get isProcessing(): boolean { return this._isProcessing; }
+  /// Meetings whose notes are still being written. A new call can record meanwhile: each recording
+  /// has its own files and each summary its own folder, so they don't collide.
+  private processing = 0;
+  get isProcessing(): boolean { return this.processing > 0; }
 
   get isRecording(): boolean { return this.recorder.isRecording; }
 
@@ -55,19 +57,16 @@ export class MeetingCoordinator implements AudioRecorderDelegate {
   /// further toggles are ignored until the recorder catches up -- otherwise
   /// the double-click meant to stop it landed in that gap and started a
   /// second recording.
-  toggleRecording(force = false): void {
-    if (this.switching) return;
+  /// Starts or stops recording. False when ignored (the recorder hasn't caught up with the last toggle).
+  toggleRecording(): boolean {
+    if (this.switching) return false;
     if (this.recorder.isRecording) {
       this.switching = true;
       this.stateMachine.stopRecording();
       ui.setRecordingStartedAt(null);
       this.recorder.stop();
       bus.emit("menuChanged");
-      return;
-    }
-    if (this._isProcessing && !force) {
-      ui.pushReminder("nikxel.busy", "Still writing your notes…");
-      return;
+      return true;
     }
     this.switching = true;
     this.stateMachine.startRecording();
@@ -75,6 +74,7 @@ export class MeetingCoordinator implements AudioRecorderDelegate {
     MeetSpeakers.shared.start();
     this.recorder.captureMode = Settings.captureMode;
     this.recorder.start();
+    return true;
   }
 
   recorderDidStart(): void {
@@ -157,7 +157,6 @@ export class MeetingCoordinator implements AudioRecorderDelegate {
 
     if (!artifacts) {
       diag("MeetingCoordinator", "recording produced no audio file");
-      this._isProcessing = false;
       this.notify("Recording failed", "No audio file produced.");
       return;
     }
@@ -165,8 +164,8 @@ export class MeetingCoordinator implements AudioRecorderDelegate {
     const startedAt = this.recorder.startedAt ?? new Date();
     const durationSec = Math.max(1, Math.trunc((Date.now() - startedAt.getTime()) / 1000));
 
-    this._isProcessing = true;
-    this.stateMachine.startWritingMOM();
+    this.processing++;
+    if (!this.recorder.isRecording) this.stateMachine.startWritingMOM();
     if (artifacts.kind === "merged") {
       void this.runNotesPipeline(artifacts.path, startedAt, durationSec);
     } else {
@@ -280,7 +279,7 @@ export class MeetingCoordinator implements AudioRecorderDelegate {
     try {
       outPath = await this.momGen.generate(transcript, mode, startedAt, durationSec);
     } catch (err) {
-      this._isProcessing = false;
+      this.processing = Math.max(0, this.processing - 1);
       this.stateMachine.endWritingMOM();
       // A card rather than a modal: a failure here costs nothing -- the
       // transcript was written before generation ran and "Regenerate
@@ -293,7 +292,7 @@ export class MeetingCoordinator implements AudioRecorderDelegate {
         "Your transcript is saved — tray menu → Regenerate Unfinished Summary.");
       return;
     }
-    this._isProcessing = false;
+    this.processing = Math.max(0, this.processing - 1);
     // endWritingMOM first: writingMOM is sticky in setState, so
     // triggerMomReady would be swallowed while it's held.
     this.stateMachine.endWritingMOM();
@@ -314,7 +313,7 @@ export class MeetingCoordinator implements AudioRecorderDelegate {
   }
 
   private reportTranscribeFailure(err: unknown): void {
-    this._isProcessing = false;
+    this.processing = Math.max(0, this.processing - 1);
     this.stateMachine.endWritingMOM();
     this.showFailureCard("Couldn't transcribe the recording", err,
       "Check that whisper is installed — Setup → Transcription tools.");

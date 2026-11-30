@@ -71,7 +71,7 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         startUpdatePolling()
         window.onDoubleClick = { [weak self] in
             if CoachTour.gesture?("double") == true { return }
-            self?.meetingCoordinator.toggleRecording(force: false)
+            self?.meetingCoordinator.toggleRecording()
         }
         window.onSingleClick = { [weak self] in
             if CoachTour.gesture?("click") == true { return }
@@ -417,9 +417,7 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     @objc func toggleRecording() {
-        // Menu bar is the deliberate path, so it isn't blocked while a summary
-        // is still being written.
-        meetingCoordinator.toggleRecording(force: true)
+        meetingCoordinator.toggleRecording()
     }
 
     @objc func toggleForceMeeting() {
@@ -678,8 +676,9 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
               Date().timeIntervalSince(promptedAt[title] ?? .distantPast) > 30 * 60 else { return }
         promptedAt[title] = Date()
         if autoRecord {
-            meetingCoordinator.toggleRecording()
-            NikxelView.tell(icon: "🎙️", title: recording, lines: ["Double-click me to stop."])
+            if meetingCoordinator.toggleRecording() {
+                NikxelView.tell(icon: "🎙️", title: recording, lines: ["Double-click me to stop."], lifetime: 6)
+            }
             return
         }
         recordPrompt = title

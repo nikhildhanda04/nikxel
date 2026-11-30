@@ -82,9 +82,13 @@ class StateMachine {
     func startWritingMOM() { state = .writingMOM }
     func endWritingMOM() { if state == .writingMOM { state = .idle } }
 
+    /// Notes ready: a short cheer, unless the next call is already recording.
     func triggerMomReady() {
+        guard state != .recording else { return }
         setState(.momReady)
         momReadyTimer?.invalidate()
-        momReadyTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: false) { [weak self] _ in self?.setState(.idle) }
+        momReadyTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: false) { [weak self] _ in
+            if self?.state == .momReady { self?.setState(.idle) }
+        }
     }
 }

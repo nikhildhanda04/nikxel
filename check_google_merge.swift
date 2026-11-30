@@ -12,8 +12,8 @@ class StateMachine { func triggerAlert() {} }
 @main struct Check {
     static var fails = 0
     static func check(_ ok: Bool, _ what: String) { if !ok { fails += 1; print("FAIL: \(what)") } else { print("ok: \(what)") } }
-    static func ev(_ uid: String?, _ id: String) -> [String: Any] {
-        var e: [String: Any] = ["id": id]; if let uid { e["iCalUID"] = uid }; return e
+    static func ev(_ uid: String?, _ id: String, start: String = "t0") -> [String: Any] {
+        var e: [String: Any] = ["id": id, "start": ["dateTime": start]]; if let uid { e["iCalUID"] = uid }; return e
     }
     static func main() {
         let m = GoogleCalendarWatcher.merge(["b@y.com": [ev("1", "b1"), ev("2", "b2")], "a@x.com": [ev("1", "a1")]])
@@ -22,6 +22,11 @@ class StateMachine { func triggerAlert() {} }
         check(m.first { $0.event["iCalUID"] as? String == "2" }?.account == "b@y.com", "unique event keeps its account")
         let n = GoogleCalendarWatcher.merge(["a@x.com": [ev(nil, "x"), ev(nil, "y")]])
         check(n.count == 2, "events without iCalUID are both kept")
+
+        let rec = GoogleCalendarWatcher.merge(["a@x.com": [ev("s", "d1", start: "mon"), ev("s", "d2", start: "tue")]])
+        check(rec.count == 2, "recurring instances (same uid, different start) are both kept")
+        let dup = GoogleCalendarWatcher.merge(["b@y.com": [ev("s", "b", start: "mon")], "a@x.com": [ev("s", "a", start: "mon")]])
+        check(dup.count == 1 && dup[0].account == "a@x.com", "same uid and start across accounts collapse to the first account")
 
         let raw: [String: Any] = ["threadId": "t", "snippet": "hi", "payload": ["headers": [["name": "Subject", "value": "S"]]]]
         let msg = Gmail.parse(raw, id: "i1", account: "a@x.com", full: false)

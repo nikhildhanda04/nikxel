@@ -34,23 +34,21 @@ class GoogleCalendarWatcher {
         self.stateMachine = stateMachine
     }
 
+    /// Polls while ANY connected account is authorized, not just the active one: a call on
+    /// one profile's calendar must still be seen while another profile is active.
     func start() {
-        GoogleAuth.active?.onAuthorized = { [weak self] in self?.scheduleTimer() }
-        GoogleAuth.active?.start()
+        GoogleAuth.onAnyAuthorized = { [weak self] in self?.scheduleTimer() }
+        if GoogleAuth.all.contains(where: \.isAuthorized) { scheduleTimer() }
     }
 
     func stop() {
         timer?.invalidate(); timer = nil
-        GoogleAuth.active?.stop()
+        GoogleAuth.onAnyAuthorized = nil
+        GoogleAuth.all.forEach { $0.stop() }
     }
 
     func reauthenticate() {
-        if let g = GoogleAuth.active {
-            g.onAuthorized = { [weak self] in self?.scheduleTimer() }
-            g.reauthenticate()
-        } else {
-            GoogleAuth.add { [weak self] email in if email != nil { self?.scheduleTimer() } }
-        }
+        if let g = GoogleAuth.active { g.reauthenticate() } else { GoogleAuth.add { _ in } }
     }
 
     func setLeadMinutes(_ m: Int) { leadMinutes = max(0, m) }
@@ -66,7 +64,7 @@ class GoogleCalendarWatcher {
     /// Every authorized account's upcoming events, fetched in parallel, merged, then the reminder logic.
     private func checkUpcoming() {
         let accounts = GoogleAuth.all.filter(\.isAuthorized)
-        guard !accounts.isEmpty else { return }
+        guard !accounts.isEmpty else { timer?.invalidate(); timer = nil; return }  // nobody left to poll
         let group = DispatchGroup()
         let lock = NSLock()
         var perAccount: [String: [[String: Any]]] = [:]
@@ -115,16 +113,24 @@ class GoogleCalendarWatcher {
         var seen = Set<String>(), out: [AccountEvent] = []
         for account in perAccount.keys.sorted() {
             for e in perAccount[account] ?? [] {
-                if let uid = e["iCalUID"] as? String { guard seen.insert(uid).inserted else { continue } }
+                if let k = eventKey(e) { guard seen.insert(k).inserted else { continue } }
                 out.append(AccountEvent(account: account, event: e))
             }
         }
         return out
     }
 
+    /// iCalUID + start: with singleEvents every instance of a recurring event shares the
+    /// master's iCalUID, so the start tells today's standup from tomorrow's. nil without an iCalUID.
+    static func eventKey(_ e: [String: Any]) -> String? {
+        guard let uid = e["iCalUID"] as? String else { return nil }
+        let s = e["start"] as? [String: Any]
+        return uid + "|" + ((s?["dateTime"] as? String) ?? (s?["date"] as? String) ?? "")
+    }
+
     private func remind(_ events: [AccountEvent]) {
         for item in events.map(\.event) {
-            guard let eventId = (item["iCalUID"] as? String) ?? (item["id"] as? String) else { continue }
+            guard let eventId = Self.eventKey(item) ?? (item["id"] as? String) else { continue }
             if firedEventIds.contains(eventId) { continue }
             let title = (item["summary"] as? String) ?? "Meeting"
             guard let start = item["start"] as? [String: Any] else { continue }

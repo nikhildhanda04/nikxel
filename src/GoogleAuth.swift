@@ -79,6 +79,10 @@ final class GoogleAuth {
     /// Fired after a successful authorization, so the calendar watcher can
     /// start polling without GoogleAuth knowing it exists.
     var onAuthorized: (() -> Void)?
+    /// Fires with every instance's `onAuthorized`, including accounts added later, so the
+    /// calendar watcher hears all of them without hooking each one.
+    static var onAnyAuthorized: (() -> Void)?
+    private func fireAuthorized() { onAuthorized?(); Self.onAnyAuthorized?() }
 
     init(email: String) { self.email = email }
 
@@ -164,7 +168,7 @@ final class GoogleAuth {
     /// Google Account…" (`reauthenticate`).
     func start() {
         guard loadTokens() else { return }
-        DispatchQueue.main.async { [weak self] in self?.onAuthorized?() }
+        DispatchQueue.main.async { [weak self] in self?.fireAuthorized() }
     }
 
     /// Re-run consent from scratch -- the menu's "Connect Google Account", and
@@ -447,7 +451,7 @@ final class GoogleAuth {
                     self.addDone = nil
                     let target = Self.completeAdd(self, email: email)
                     Profiles.linkGoogle(email)
-                    DispatchQueue.main.async { target.onAuthorized?(); done(email) }
+                    DispatchQueue.main.async { target.fireAuthorized(); done(email) }
                 } else {
                     self.rekeyIfPending()
                     self.saveTokens()
@@ -456,7 +460,7 @@ final class GoogleAuth {
                 let pending = self.pendingIdentity
                 self.pendingIdentity = nil
                 DispatchQueue.main.async {
-                    self.onAuthorized?()
+                    self.fireAuthorized()
                     // Signing in to the organization: its page says how that went.
                     if let pending { pending(self.idToken); if missing.isEmpty { return } }
                     if missing.isEmpty {

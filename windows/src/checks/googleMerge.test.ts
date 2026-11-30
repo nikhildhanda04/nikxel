@@ -5,7 +5,7 @@ import { GoogleCalendarWatcher } from "../main/google/googleCalendarWatcher";
 import { parse } from "../main/google/gmail";
 import { searchBlock, tag } from "../main/google/mailIntent";
 
-const ev = (uid: string | null, id: string) => (uid ? { id, iCalUID: uid } : { id });
+const ev = (uid: string | null, id: string, start = "t0") => (uid ? { id, iCalUID: uid, start: { dateTime: start } } : { id, start: { dateTime: start } });
 
 test("merge: same iCalUID across accounts keeps the first account (sorted)", () => {
   const m = GoogleCalendarWatcher.merge({ "b@y.com": [ev("1", "b1"), ev("2", "b2")], "a@x.com": [ev("1", "a1")] });
@@ -16,6 +16,16 @@ test("merge: same iCalUID across accounts keeps the first account (sorted)", () 
 
 test("merge: events without an iCalUID are all kept", () => {
   assert.equal(GoogleCalendarWatcher.merge({ "a@x.com": [ev(null, "x"), ev(null, "y")] }).length, 2);
+});
+
+test("merge: recurring instances (same uid, different start) are both kept", () => {
+  assert.equal(GoogleCalendarWatcher.merge({ "a@x.com": [ev("s", "d1", "mon"), ev("s", "d2", "tue")] }).length, 2);
+});
+
+test("merge: same uid and start across accounts collapse to the first account", () => {
+  const m = GoogleCalendarWatcher.merge({ "b@y.com": [ev("s", "b", "mon")], "a@x.com": [ev("s", "a", "mon")] });
+  assert.equal(m.length, 1);
+  assert.equal(m[0].account, "a@x.com");
 });
 
 test("Gmail parser tags each message with its account", () => {

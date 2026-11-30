@@ -93,6 +93,9 @@ export class GoogleAuth {
   /// Extra listeners for the same moment. onAuthorized is a single slot the
   /// calendar watcher owns; the Google Tasks watcher needs to hear it too.
   private authorizedListeners: Array<() => void> = [];
+  /// Fires with every instance's `onAuthorized`, including accounts added later, so the
+  /// calendar watcher hears all of them without hooking each one.
+  static onAnyAuthorized: (() => void) | null = null;
 
   private constructor(email: string) { this.email = email; }
 
@@ -124,6 +127,7 @@ export class GoogleAuth {
   private fireAuthorized(): void {
     bus.emit("menuChanged");
     try { this.onAuthorized?.(); } catch (e) { diag("GoogleAuth", `onAuthorized threw: ${e}`); }
+    try { GoogleAuth.onAnyAuthorized?.(); } catch (e) { diag("GoogleAuth", `onAnyAuthorized threw: ${e}`); }
     for (const fn of this.authorizedListeners) {
       try { fn(); } catch (e) { diag("GoogleAuth", `authorized listener threw: ${e}`); }
     }

@@ -27,27 +27,23 @@ export class GoogleCalendarWatcher {
     this.stateMachine = sm;
   }
 
+  /// Polls while ANY connected account is authorized, not just the active one: a call on
+  /// one profile's calendar must still be seen while another profile is active.
   start(): void {
-    const g = GoogleAuth.active;
-    if (!g) return;
-    g.onAuthorized = () => this.scheduleTimer();
-    g.start();
+    GoogleAuth.onAnyAuthorized = () => this.scheduleTimer();
+    if (GoogleAuth.all.some(g => g.isAuthorized)) this.scheduleTimer();
   }
 
   stop(): void {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
-    GoogleAuth.active?.stop();
+    GoogleAuth.onAnyAuthorized = null;
+    GoogleAuth.all.forEach(g => g.stop());
   }
 
   reauthenticate(): void {
     const g = GoogleAuth.active;
-    if (g) {
-      g.onAuthorized = () => this.scheduleTimer();
-      g.reauthenticate();
-    } else {
-      void GoogleAuth.add().then(email => { if (email) this.scheduleTimer(); });
-    }
+    if (g) g.reauthenticate(); else void GoogleAuth.add();
   }
 
   setLeadMinutes(m: number): void { this.leadMinutes = Math.max(0, Math.floor(m)); }
@@ -63,7 +59,11 @@ export class GoogleCalendarWatcher {
   /// Every authorized account's upcoming events, fetched in parallel, merged, then the reminder logic.
   private async checkUpcoming(): Promise<void> {
     const accounts = GoogleAuth.all.filter(g => g.isAuthorized);
-    if (!accounts.length) return;
+    if (!accounts.length) { // nobody left to poll
+      if (this.timer) clearInterval(this.timer);
+      this.timer = null;
+      return;
+    }
     const perAccount: Record<string, any[]> = {};
     await Promise.all(accounts.map(async g => {
       let token: string;
@@ -109,9 +109,10 @@ export class GoogleCalendarWatcher {
     const out: AccountEvent[] = [];
     for (const account of Object.keys(perAccount).sort()) {
       for (const event of perAccount[account] ?? []) {
-        if (typeof event?.iCalUID === "string") {
-          if (seen.has(event.iCalUID)) continue;
-          seen.add(event.iCalUID);
+        const k = GoogleCalendarWatcher.eventKey(event);
+        if (k !== null) {
+          if (seen.has(k)) continue;
+          seen.add(k);
         }
         out.push({ account, event });
       }
@@ -119,9 +120,16 @@ export class GoogleCalendarWatcher {
     return out;
   }
 
+  /// iCalUID + start: with singleEvents every instance of a recurring event shares the
+  /// master's iCalUID, so the start tells today's standup from tomorrow's. null without an iCalUID.
+  static eventKey(e: any): string | null {
+    if (typeof e?.iCalUID !== "string") return null;
+    return `${e.iCalUID}|${e.start?.dateTime ?? e.start?.date ?? ""}`;
+  }
+
   private remind(events: AccountEvent[]): void {
     for (const { event: item } of events) {
-      const id = typeof item?.iCalUID === "string" ? item.iCalUID : item?.id;
+      const id = GoogleCalendarWatcher.eventKey(item) ?? item?.id;
       if (typeof id !== "string") continue;
       if (this.firedEventIds.has(id)) continue;
       const title: string = typeof item.summary === "string" ? item.summary : "Meeting";

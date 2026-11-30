@@ -35,3 +35,27 @@ test("GoogleAuth: auth URL prompt and login_hint", () => {
   assert.equal(q(false, "a@x.com").get("login_hint"), "a@x.com");
   assert.deepEqual([q(true).get("client_id"), q(true).get("code_challenge"), q(true).get("state")], ["cid", "ch", "st"]);
 });
+
+test("GoogleAuth: link to active profile; reconnect keeps the cached instance", () => {
+  const d = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "nikxel-ga-")), ".nikxel");
+  fs.mkdirSync(path.join(d, "google"), { recursive: true });
+  P.profileHome.dir = d;
+  P.upsertProfile({ id: "p1", name: "Personal", google: null });
+  P.setActive("p1");
+  const act = () => GoogleAuth.active;
+  assert.equal(act(), null);
+  P.linkGoogle("n@x.com");
+  assert.equal(act()?.email, "n@x.com");
+  P.linkGoogle("other@x.com");
+  assert.equal(act()?.email, "n@x.com", "an already linked profile is left alone");
+
+  const old = GoogleAuth.account("r@x.com");
+  fs.writeFileSync(path.join(d, "google", "r@x.com.json"), JSON.stringify({ refresh_token: "old" }));
+  assert.ok(old.isAuthorized);
+  fs.writeFileSync(path.join(d, "google", "_pending.json"), JSON.stringify({ refresh_token: "new" }));
+  const fresh = (GoogleAuth as any).account("_pending") as GoogleAuth;
+  assert.ok(fresh.isAuthorized);
+  GoogleAuth.completeAdd(fresh, "r@x.com");
+  assert.equal(GoogleAuth.account("r@x.com"), old);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(d, "google", "r@x.com.json"), "utf8")).refresh_token, "new");
+});

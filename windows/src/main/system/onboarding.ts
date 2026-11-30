@@ -348,7 +348,7 @@ export class OnboardingWindowController {
     // the moment consent finishes; this page just watches for the token.
     try {
       if (this.onConnectGoogle) this.onConnectGoogle();
-      else GoogleAuth.active?.reauthenticate();
+      else GoogleAuth.connect();
     } catch (e) {
       diag("onboarding", `connect Google failed: ${e}`);
     }

@@ -291,7 +291,7 @@ export abstract class GoogleSync {
           `This summary has ${plural(tasks.length, "task")}${events.length === 0 ? "" : ` and ${plural(events.length, "follow-up meeting")}`}.`,
           "Google was connected before Nikxel could write to it. One click re-grants.",
         ], buttons: [
-          { title: "Reconnect", action: () => GoogleAuth.active?.reauthenticate() },
+          { title: "Reconnect", action: () => GoogleAuth.connect() },
           { title: "Not now", action: () => {} },
         ],
       });

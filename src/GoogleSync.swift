@@ -235,7 +235,7 @@ enum GoogleSync {
             NikxelView.ask(icon: "🔑", title: "Reconnect Google to send these to Tasks", lines: [
                 "This summary has \(tasks.count) task\(tasks.count == 1 ? "" : "s")\(events.isEmpty ? "" : " and \(events.count) follow-up meeting\(events.count == 1 ? "" : "s")").",
                 "Google was connected before Nikxel could write to it. One click re-grants.",
-            ], buttons: [("Reconnect", { GoogleAuth.active?.reauthenticate() }), ("Not now", {})])
+            ], buttons: [("Reconnect", { GoogleAuth.connect() }), ("Not now", {})])
             return
         }
 

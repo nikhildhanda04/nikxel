@@ -132,8 +132,18 @@ export class ReminderWatcher {
     if (GoogleAuth.active?.isAuthorized && GoogleAuth.active?.hasScope(TASKS_SCOPE)) {
       this.beginPolling();
     } else {
-      GoogleAuth.active?.reauthenticate();
+      this.connect();
     }
+  }
+
+  /// Reconnect the active account, or add one when there is none; polling resumes once it has the Tasks grant.
+  private connect(): void {
+    if (GoogleAuth.active) { GoogleAuth.active.reauthenticate(); return; }
+    void GoogleAuth.add().then(email => {
+      if (!email) return;
+      this.attach();
+      if (GoogleAuth.active?.hasScope(TASKS_SCOPE)) this.beginPolling();
+    });
   }
 
   // MARK: - Access
@@ -150,7 +160,7 @@ export class ReminderWatcher {
       lines: ["Nikxel shows tasks you added on other devices. Reconnect Google and leave the Tasks box ticked."],
       kind: "warning",
       buttons: [
-        { title: "Reconnect", action: () => GoogleAuth.active?.reauthenticate() },
+        { title: "Reconnect", action: () => this.connect() },
         { title: "Later", action: () => {} },
       ],
     });

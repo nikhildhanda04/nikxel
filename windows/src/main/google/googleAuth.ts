@@ -3,7 +3,7 @@ import * as fs from "fs";
 import * as http from "http";
 import * as path from "path";
 import { writeAtomic, ensureDir } from "../core/paths";
-import { profileHome, fillGoogleEmail, activeProfile } from "../system/profiles";
+import { profileHome, fillGoogleEmail, linkGoogle, activeProfile } from "../system/profiles";
 import { CloudSync } from "../system/cloudSync";
 import { diag } from "../core/diag";
 import { openUrl } from "../core/open";
@@ -228,6 +228,27 @@ export class GoogleAuth {
       setTimeout(() => a.failAdd(), 5 * 60_000);
     });
   }
+  /// Connect, wherever the button is: re-consent the active account, or add one when there is none.
+  static connect(): void {
+    const a = GoogleAuth.active;
+    if (a) a.reauthenticate(); else void GoogleAuth.add();
+  }
+
+  /// Files an added account under `email`. An instance already cached for that email (held by
+  /// the watchers) keeps its identity and takes the new tokens; otherwise `a` becomes it.
+  static completeAdd(a: GoogleAuth, email: string): GoogleAuth {
+    const existing = GoogleAuth.cache.get(email);
+    const target = existing ?? a;
+    if (target === a) { a.email = email; GoogleAuth.cache.set(email, a); } else target.adopt(a);
+    if (GoogleAuth.adding === a) GoogleAuth.adding = null;
+    target.saveTokens();
+    return target;
+  }
+  private adopt(o: GoogleAuth): void {
+    o.loadTokens();
+    this.accessToken = o.accessToken; this.refreshToken = o.refreshToken; this.accessTokenExpiry = o.accessTokenExpiry;
+    this.idToken = o.idToken; this.grantedScopes = o.grantedScopes;
+  }
   private addDone: ((email: string | null) => void) | null = null;
   private failAdd(): void {
     const done = this.addDone;
@@ -255,6 +276,7 @@ export class GoogleAuth {
     const e = this.email === "_pending" && this.idToken ? GoogleAuth.emailFromIDToken(this.idToken) : null;
     if (!e) return;
     fillGoogleEmail(e);
+    linkGoogle(e);
     const old = this.tokenPath;
     GoogleAuth.cache.delete("_pending");
     GoogleAuth.cache.set(e, this);
@@ -445,13 +467,13 @@ export class GoogleAuth {
       }
       if (this.addDone) {
         // add: the account is whoever signed in; no openid means it waits as _pending.
-        this.email = (this.idToken && GoogleAuth.emailFromIDToken(this.idToken)) || "_pending";
-        GoogleAuth.cache.set(this.email, this);
-        GoogleAuth.adding = null;
+        const email = (this.idToken && GoogleAuth.emailFromIDToken(this.idToken)) || "_pending";
         const done = this.addDone;
         this.addDone = null;
-        this.saveTokens();
-        done(this.email);
+        const target = GoogleAuth.completeAdd(this, email);
+        linkGoogle(email);
+        target.fireAuthorized();
+        done(email);
       } else {
         this.rekeyIfPending();
         this.saveTokens();

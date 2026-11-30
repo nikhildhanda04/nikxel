@@ -28,6 +28,26 @@ enum NikxelView { static func tell(icon: String, title: String, lines: [String],
         check(GoogleAuth.account("a@x.com") === GoogleAuth.account("a@x.com"), "account is cached")
         check(GoogleAuth.account("a@x.com").isAuthorized && !GoogleAuth.account("c@z.com").isAuthorized, "each reads its own file")
 
+        // A profile with no Google gets the added account; a linked one is left alone.
+        Profiles.upsert(Profile(id: "p1", name: "Personal", google: nil, erp: nil, orgId: nil, orgName: nil))
+        Profiles.setActive("p1")
+        check(GoogleAuth.active == nil, "no google, no active account")
+        Profiles.linkGoogle("n@x.com")
+        check(GoogleAuth.active?.email == "n@x.com", "link makes it the active account")
+        Profiles.linkGoogle("other@x.com")
+        check(GoogleAuth.active?.email == "n@x.com", "linked profile left alone")
+
+        // Reconnect through add keeps the cached instance and gives it the new tokens.
+        let old = GoogleAuth.account("r@x.com")
+        try? "{\"refresh_token\":\"old\"}".write(toFile: "\(g)/r@x.com.json", atomically: true, encoding: .utf8)
+        _ = old.isAuthorized
+        try? "{\"refresh_token\":\"new\"}".write(toFile: "\(g)/_pending.json", atomically: true, encoding: .utf8)
+        let fresh = GoogleAuth(email: "_pending")
+        _ = fresh.isAuthorized
+        let got = GoogleAuth.completeAdd(fresh, email: "r@x.com")
+        check(got === old && GoogleAuth.account("r@x.com") === old, "reconnect keeps the instance")
+        check((try? String(contentsOfFile: "\(g)/r@x.com.json", encoding: .utf8))?.contains("new") == true, "and its file has the new token")
+
         func q(_ sel: Bool, _ hint: String? = nil) -> [String: String] {
             let u = GoogleAuth.authURL(clientId: "cid", redirect: "http://127.0.0.1:1/callback", challenge: "ch", selectAccount: sel, state: "st", loginHint: hint)
             var out: [String: String] = [:]

@@ -80,7 +80,7 @@ final class GoogleAuth {
     /// start polling without GoogleAuth knowing it exists.
     var onAuthorized: (() -> Void)?
 
-    private init(email: String) { self.email = email }
+    init(email: String) { self.email = email }
 
     // MARK: - State
 
@@ -184,6 +184,27 @@ final class GoogleAuth {
         // ponytail: an add abandoned in the browser never answers; give up after 5 minutes.
         DispatchQueue.main.asyncAfter(deadline: .now() + 300) { [weak a] in a?.failAdd() }
     }
+    /// Connect, wherever the button is: re-consent the active account, or add one when there is none.
+    static func connect() {
+        if let a = active { a.reauthenticate() } else { add { _ in } }
+    }
+
+    /// Files an added account under `email`. An instance already cached for that email (held by
+    /// the watchers) keeps its identity and takes the new tokens; otherwise `a` becomes it.
+    static func completeAdd(_ a: GoogleAuth, email: String) -> GoogleAuth {
+        lock.lock()
+        let target = cache[email] ?? a
+        if target === a { a.email = email; cache[email] = a } else { target.adopt(a) }
+        if adding === a { adding = nil }
+        lock.unlock()
+        target.saveTokens()
+        return target
+    }
+    private func adopt(_ o: GoogleAuth) {
+        _ = o.loadTokens()
+        accessToken = o.accessToken; refreshToken = o.refreshToken; accessTokenExpiry = o.accessTokenExpiry
+        idToken = o.idToken; grantedScopes = o.grantedScopes
+    }
     private var addDone: ((String?) -> Void)?
     private func failAdd() {
         guard let done = addDone else { return }
@@ -211,6 +232,7 @@ final class GoogleAuth {
     private func rekeyIfPending() {
         guard email == "_pending", let e = idToken.flatMap(Self.emailFromIDToken) else { return }
         Profiles.fillGoogleEmail(e)
+        Profiles.linkGoogle(e)
         let old = tokenPath
         Self.lock.lock(); Self.cache["_pending"] = nil; Self.cache[e] = self; Self.lock.unlock()
         email = e
@@ -421,11 +443,11 @@ final class GoogleAuth {
                 }
                 if let done = self.addDone {
                     // add: the account is whoever signed in; no openid means it waits as _pending.
-                    self.email = self.idToken.flatMap(Self.emailFromIDToken) ?? "_pending"
-                    Self.lock.lock(); Self.cache[self.email] = self; Self.adding = nil; Self.lock.unlock()
+                    let email = self.idToken.flatMap(Self.emailFromIDToken) ?? "_pending"
                     self.addDone = nil
-                    self.saveTokens()
-                    DispatchQueue.main.async { done(self.email) }
+                    let target = Self.completeAdd(self, email: email)
+                    Profiles.linkGoogle(email)
+                    DispatchQueue.main.async { target.onAuthorized?(); done(email) }
                 } else {
                     self.rekeyIfPending()
                     self.saveTokens()

@@ -58,6 +58,17 @@ export function profileForSource(source: string): Profile | undefined {
   return undefined;
 }
 
+/// Gives the active profile this Google account when it has none (or only `_pending`),
+/// so a freshly added account becomes `GoogleAuth.active`.
+export function linkGoogle(email: string): void {
+  const s = load();
+  const pr = s.profiles.find(x => x.id === s.active) ?? s.profiles[0];
+  if (!pr || (pr.google && pr.google !== "_pending")) return;
+  if (pr.google === "_pending" && email !== "_pending") rm(p("google", "_pending.json"));
+  pr.google = email;
+  save(s);
+}
+
 export function fillGoogleEmail(email: string): void {
   const s = load();
   if (!s.profiles.some(x => x.google === "_pending")) return;

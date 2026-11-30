@@ -1,7 +1,7 @@
 {
   "name": "nikxel",
   "productName": "Nikxel",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "description": "A tiny pixel desktop companion: watches your AI agents, records meetings and writes the notes, and bubbles up reminders.",
   "main": "dist/main/main.js",
   "author": "Nikhil Dhanda",
@@ -35,12 +35,37 @@
   "build": {
     "appId": "com.nikxel.Nikxel",
     "productName": "Nikxel",
-    "directories": { "output": "release" },
-    "files": ["dist/**/*", "package.json"],
-    "extraResources": [{ "from": "resources", "to": "resources" }],
-    "asarUnpack": ["node_modules/ffmpeg-static/**", "node_modules/uiohook-napi/**"],
-    "win": { "target": "nsis", "icon": "resources/icon.ico" },
-    "nsis": { "oneClick": true, "perMachine": false, "runAfterFinish": true },
-    "publish": { "provider": "github", "owner": "nikhildhanda04", "repo": "nikxel", "releaseType": "release" }
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "resources",
+        "to": "resources"
+      }
+    ],
+    "asarUnpack": [
+      "node_modules/ffmpeg-static/**",
+      "node_modules/uiohook-napi/**"
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "resources/icon.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "runAfterFinish": true
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "nikhildhanda04",
+      "repo": "nikxel",
+      "releaseType": "release"
+    }
   }
 }

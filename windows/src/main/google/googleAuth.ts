@@ -3,7 +3,7 @@ import * as fs from "fs";
 import * as http from "http";
 import * as path from "path";
 import { writeAtomic, ensureDir } from "../core/paths";
-import { profileHome, fillGoogleEmail, linkGoogle, activeProfile } from "../system/profiles";
+import { profileHome, fillGoogleEmail, linkGoogle, activeProfile, allProfiles } from "../system/profiles";
 import { CloudSync } from "../system/cloudSync";
 import { diag } from "../core/diag";
 import { openUrl } from "../core/open";
@@ -136,9 +136,10 @@ export class GoogleAuth {
   /// A valid access token, refreshing first if the current one has expired.
   /// Rejects when there is nothing to refresh from, or the refresh failed.
   /// (Swift: withAccessToken, which handed back nil in those cases.)
+  /// A `_pending` account always refreshes, so it learns its email on first use (launch's calendar poll).
   getAccessToken(): Promise<string> {
     const at = this.accessToken;
-    if (at && this.accessTokenExpiry !== null && this.accessTokenExpiry > Date.now()) {
+    if (this.email !== "_pending" && at && this.accessTokenExpiry !== null && this.accessTokenExpiry > Date.now()) {
       return Promise.resolve(at);
     }
     if (!this.loadTokens() || !this.refreshToken) {
@@ -168,6 +169,7 @@ export class GoogleAuth {
           this.grantedScopes = new Set(obj!.scope.split(" ").filter(Boolean));
         }
         this.saveTokens();
+        void this.resolvePendingEmail(token);
         return token;
       } finally {
         this.refreshing = null;
@@ -222,9 +224,11 @@ export class GoogleAuth {
   /// Connect another Google account: the sign-in asks which one, and the token lands in
   /// google/<email>.json (overwriting that account's old one, a reconnect). Resolves with the
   /// email, or null if it didn't finish.
-  static add(): Promise<string | null> {
+  /// The account goes to profile `profileId` (the one that asked, captured now) when that profile has none.
+  static add(profileId: string | null = activeProfile()?.id ?? null): Promise<string | null> {
     const a = new GoogleAuth("_pending");
     GoogleAuth.adding = a;
+    a.addFor = profileId;
     return new Promise(resolve => {
       a.addDone = resolve;
       void a.startOAuthFlow(true);
@@ -236,6 +240,16 @@ export class GoogleAuth {
   static connect(): void {
     const a = GoogleAuth.active;
     if (a) a.reauthenticate(); else void GoogleAuth.add();
+  }
+
+  /// Who profile `profileId` is, for signing it in to an organization: its own account's ID token, or,
+  /// when it has no real account yet, one picked in the browser (and given to it). Never `_pending`,
+  /// which may be another profile's old account.
+  static async identityFor(profileId: string): Promise<string | null> {
+    const g = allProfiles().find(x => x.id === profileId)?.google;
+    if (g && g !== "_pending") return GoogleAuth.account(g).identityToken();
+    const email = await GoogleAuth.add(profileId);
+    return email && email !== "_pending" ? GoogleAuth.account(email).identityToken() : null;
   }
 
   /// Files an added account under `email`. An instance already cached for that email (held by
@@ -254,6 +268,7 @@ export class GoogleAuth {
     this.idToken = o.idToken; this.grantedScopes = o.grantedScopes;
   }
   private addDone: ((email: string | null) => void) | null = null;
+  private addFor: string | null = null;
   private failAdd(): void {
     const done = this.addDone;
     if (!done) return;
@@ -274,13 +289,33 @@ export class GoogleAuth {
     } catch { return null; }
   }
 
-  /// A `_pending` account learns its email from the first ID token: the profile and the
-  /// file move to it, and this instance moves in the cache.
+  /// A `_pending` account learns its email from the first ID token.
   private rekeyIfPending(): void {
     const e = this.email === "_pending" && this.idToken ? GoogleAuth.emailFromIDToken(this.idToken) : null;
-    if (!e) return;
+    if (e) this.rekey(e);
+  }
+
+  /// GET calendars/primary with an access token; its `id` is the account's email. Swapped out by the check.
+  static primaryCalendar = async (accessToken: string): Promise<{ id?: unknown } | null> => {
+    try {
+      const res = await fetch("https://www.googleapis.com/calendar/v3/calendars/primary", { headers: { Authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(20_000) });
+      return res.ok ? await res.json() as { id?: unknown } : null;
+    } catch { return null; }
+  };
+
+  /// A `_pending` account still without an email after a refresh (its grant predates openid, so no ID
+  /// token ever comes) takes it from the primary calendar: calendar.readonly is the oldest scope it has.
+  async resolvePendingEmail(accessToken: string): Promise<void> {
+    if (this.email !== "_pending") return;
+    const id = (await GoogleAuth.primaryCalendar(accessToken))?.id;
+    if (this.email !== "_pending" || typeof id !== "string" || !id.includes("@")) return;
+    this.rekey(id.toLowerCase());
+    this.saveTokens();
+  }
+
+  /// The profiles and the file move to the account's email, and this instance moves in the cache.
+  private rekey(e: string): void {
     fillGoogleEmail(e);
-    linkGoogle(e);
     const old = this.tokenPath;
     GoogleAuth.cache.delete("_pending");
     GoogleAuth.cache.set(e, this);
@@ -475,7 +510,7 @@ export class GoogleAuth {
         const done = this.addDone;
         this.addDone = null;
         const target = GoogleAuth.completeAdd(this, email);
-        linkGoogle(email);
+        linkGoogle(email, this.addFor);
         target.fireAuthorized();
         done(email);
       } else {

@@ -32,10 +32,29 @@ enum NikxelView { static func tell(icon: String, title: String, lines: [String],
         Profiles.upsert(Profile(id: "p1", name: "Personal", google: nil, erp: nil, orgId: nil, orgName: nil))
         Profiles.setActive("p1")
         check(GoogleAuth.active == nil, "no google, no active account")
-        Profiles.linkGoogle("n@x.com")
+        Profiles.linkGoogle("n@x.com", to: "p1")
         check(GoogleAuth.active?.email == "n@x.com", "link makes it the active account")
-        Profiles.linkGoogle("other@x.com")
+        Profiles.linkGoogle("other@x.com", to: "p1")
         check(GoogleAuth.active?.email == "n@x.com", "linked profile left alone")
+
+        // A `_pending` profile (migrated, email not known yet) keeps its account and token file.
+        Profiles.upsert(Profile(id: "pm", name: "Migrated", google: "_pending", erp: nil, orgId: nil, orgName: nil))
+        try? "{\"refresh_token\":\"mig\"}".write(toFile: "\(g)/_pending.json", atomically: true, encoding: .utf8)
+        Profiles.linkGoogle("new@x.com", to: "pm")
+        check(Profiles.all().first { $0.id == "pm" }?.google == "_pending" && FileManager.default.fileExists(atPath: "\(g)/_pending.json"), "linkGoogle leaves a _pending profile and its token alone")
+
+        // A pre-openid token never gets an id_token: the email comes from calendars/primary.
+        GoogleAuth.primaryCalendar = { _, done in done(Data(#"{"id":"Mig@X.com","summary":"Mig"}"#.utf8)) }
+        let pend = GoogleAuth.account("_pending")
+        _ = pend.isAuthorized
+        pend.resolvePendingEmail(accessToken: "at")
+        check(pend.email == "mig@x.com" && Profiles.all().first { $0.id == "pm" }?.google == "mig@x.com", "rekey from calendars/primary fills the profile")
+        check(GoogleAuth.account("mig@x.com") === pend && (try? String(contentsOfFile: "\(g)/mig@x.com.json", encoding: .utf8))?.contains("mig") == true
+              && !FileManager.default.fileExists(atPath: "\(g)/_pending.json"), "and moves the instance and the token file")
+        GoogleAuth.primaryCalendar = { _, done in done(Data(#"{"id":"primary"}"#.utf8)) }
+        let pend2 = GoogleAuth.account("_pending")
+        pend2.resolvePendingEmail(accessToken: "at")
+        check(pend2.email == "_pending", "a calendar id that isn't an email leaves it pending")
 
         // Reconnect through add keeps the cached instance and gives it the new tokens.
         let old = GoogleAuth.account("r@x.com")

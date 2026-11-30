@@ -295,7 +295,7 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
         case "orgSignIn":
             // One Google sign-in: Gmail and Calendar for this computer, and who you are for your organization.
             let id = body["id"] as? Int ?? 0
-            (GoogleAuth.active ?? GoogleAuth.account("_pending")).identityToken { [weak self] idToken in
+            GoogleAuth.identity(for: Profiles.active?.id ?? "") { [weak self] idToken in
                 guard let idToken else { self?.reply(id, ["error": "Google sign-in didn’t finish. Try again."]); return }
                 DispatchQueue.global(qos: .userInitiated).async {
                     let extra = ["org_name": body["orgName"], "invite": body["invite"]].compactMapValues { ($0 as? String).flatMap { $0.isEmpty ? nil : $0 } }

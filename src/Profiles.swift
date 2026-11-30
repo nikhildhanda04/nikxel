@@ -80,14 +80,12 @@ enum Profiles {
         return nil
     }
 
-    /// Gives the active profile this Google account when it has none (or only `_pending`),
-    /// so a freshly added account becomes `GoogleAuth.active`.
-    static func linkGoogle(_ email: String) {
+    /// Gives profile `id` (the one that started the sign-in) this Google account when it has none, so a
+    /// freshly added account becomes its account. A `_pending` profile is left alone: that is its own
+    /// account still learning its email, and replacing it would drop the token.
+    static func linkGoogle(_ email: String, to id: String?) {
         var s = store
-        guard let id = (s.profiles.first { $0.id == s.active } ?? s.profiles.first)?.id,
-              let i = s.profiles.firstIndex(where: { $0.id == id }),
-              s.profiles[i].google == nil || s.profiles[i].google == "_pending" else { return }
-        if s.profiles[i].google == "_pending" && email != "_pending" { try? FileManager.default.removeItem(atPath: dir + "/google/_pending.json") }
+        guard let i = s.profiles.firstIndex(where: { $0.id == id }), s.profiles[i].google == nil else { return }
         s.profiles[i].google = email
         store = s
     }

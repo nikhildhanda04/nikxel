@@ -80,13 +80,13 @@ export function profileForSource(source: string): Profile | undefined {
   return undefined;
 }
 
-/// Gives the active profile this Google account when it has none (or only `_pending`),
-/// so a freshly added account becomes `GoogleAuth.active`.
-export function linkGoogle(email: string): void {
+/// Gives profile `id` (the one that started the sign-in) this Google account when it has none, so a
+/// freshly added account becomes its account. A `_pending` profile is left alone: that is its own
+/// account still learning its email, and replacing it would drop the token.
+export function linkGoogle(email: string, id: string | null | undefined): void {
   const s = load();
-  const pr = s.profiles.find(x => x.id === s.active) ?? s.profiles[0];
-  if (!pr || (pr.google && pr.google !== "_pending")) return;
-  if (pr.google === "_pending" && email !== "_pending") rm(p("google", "_pending.json"));
+  const pr = s.profiles.find(x => x.id === id);
+  if (!pr || pr.google) return;
   pr.google = email;
   save(s);
 }

@@ -309,7 +309,7 @@ function handle(m: Record<string, any>): void {   // eslint-disable-line @typesc
     case "orgSignIn": {
       // One Google sign-in: Gmail and Calendar for this computer, and who you are for your organization.
       const id = m.id;
-      void (GoogleAuth.active ?? GoogleAuth.account("_pending")).identityToken().then(async t => {
+      void GoogleAuth.identityFor(activeProfile()?.id ?? "").then(async t => {
         const extra = Object.fromEntries(([["org_name", m.orgName], ["invite", m.invite]] as const).filter(([, v]) => typeof v === "string" && v)) as Record<string, string>;
         const error = t ? await CloudSync.signIn(t, extra) : "Google sign-in didn’t finish. Try again.";
         cblog(`Dashboard: organization sign-in with Google ${error ? "failed" : "connected"}`);

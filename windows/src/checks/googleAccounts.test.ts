@@ -44,9 +44,9 @@ test("GoogleAuth: link to active profile; reconnect keeps the cached instance", 
   P.setActive("p1");
   const act = () => GoogleAuth.active;
   assert.equal(act(), null);
-  P.linkGoogle("n@x.com");
+  P.linkGoogle("n@x.com", "p1");
   assert.equal(act()?.email, "n@x.com");
-  P.linkGoogle("other@x.com");
+  P.linkGoogle("other@x.com", "p1");
   assert.equal(act()?.email, "n@x.com", "an already linked profile is left alone");
 
   const old = GoogleAuth.account("r@x.com");
@@ -58,4 +58,32 @@ test("GoogleAuth: link to active profile; reconnect keeps the cached instance", 
   GoogleAuth.completeAdd(fresh, "r@x.com");
   assert.equal(GoogleAuth.account("r@x.com"), old);
   assert.equal(JSON.parse(fs.readFileSync(path.join(d, "google", "r@x.com.json"), "utf8")).refresh_token, "new");
+});
+
+test("GoogleAuth: a _pending profile is never replaced; its email comes from calendars/primary", async () => {
+  const d = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "nikxel-ga-")), ".nikxel");
+  fs.mkdirSync(path.join(d, "google"), { recursive: true });
+  P.profileHome.dir = d;
+  P.upsertProfile({ id: "pm", name: "Migrated", google: "_pending" });
+  fs.writeFileSync(path.join(d, "google", "_pending.json"), JSON.stringify({ refresh_token: "mig" }));
+  P.linkGoogle("new@x.com", "pm");
+  assert.equal(P.allProfiles().find(x => x.id === "pm")?.google, "_pending", "linkGoogle leaves a _pending profile alone");
+  assert.ok(fs.existsSync(path.join(d, "google", "_pending.json")), "and its token file");
+
+  (GoogleAuth as any).cache.delete("_pending"); // the earlier test's instance
+  const real = GoogleAuth.primaryCalendar;
+  GoogleAuth.primaryCalendar = async () => ({ id: "Mig@X.com", summary: "Mig" });
+  const pend = GoogleAuth.account("_pending");
+  assert.ok(pend.isAuthorized);
+  await pend.resolvePendingEmail("at");
+  assert.equal(pend.email, "mig@x.com");
+  assert.equal(P.allProfiles().find(x => x.id === "pm")?.google, "mig@x.com", "rekey from calendars/primary fills the profile");
+  assert.equal(GoogleAuth.account("mig@x.com"), pend);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(d, "google", "mig@x.com.json"), "utf8")).refresh_token, "mig");
+  assert.ok(!fs.existsSync(path.join(d, "google", "_pending.json")));
+  GoogleAuth.primaryCalendar = async () => ({ id: "primary" });
+  const pend2 = GoogleAuth.account("_pending");
+  await pend2.resolvePendingEmail("at");
+  assert.equal(pend2.email, "_pending", "a calendar id that isn't an email leaves it pending");
+  GoogleAuth.primaryCalendar = real;
 });

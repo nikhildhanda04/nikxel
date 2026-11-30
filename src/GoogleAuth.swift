@@ -104,8 +104,9 @@ final class GoogleAuth {
 
     /// Runs `body` with a valid access token, refreshing first if the current
     /// one has expired. Hands back nil when there is nothing to refresh from.
+    /// A `_pending` account always refreshes, so it learns its email on first use (launch's calendar poll).
     func withAccessToken(_ body: @escaping (String?) -> Void) {
-        if let at = accessToken, !at.isEmpty, let exp = accessTokenExpiry, exp > Date() {
+        if email != "_pending", let at = accessToken, !at.isEmpty, let exp = accessTokenExpiry, exp > Date() {
             body(at); return
         }
         guard loadTokens(), let rt = refreshToken else { body(nil); return }
@@ -129,6 +130,7 @@ final class GoogleAuth {
                 self.grantedScopes = Set(s.split(separator: " ").map(String.init))
             }
             self.saveTokens()
+            self.resolvePendingEmail(accessToken: at)
             body(at)
         }.resume()
     }
@@ -179,10 +181,12 @@ final class GoogleAuth {
 
     /// Connect another Google account: the sign-in asks which one, and the token lands in
     /// google/<email>.json (overwriting that account's old one, a reconnect). `done` gets the
-    /// email on the main thread, or nil if it didn't finish.
-    static func add(done: @escaping (String?) -> Void) {
+    /// email on the main thread, or nil if it didn't finish. The account goes to profile `profileId` (the one
+    /// that asked, captured now) when that profile has none.
+    static func add(for profileId: String? = Profiles.active?.id, done: @escaping (String?) -> Void) {
         let a = GoogleAuth(email: "_pending")
         a.addDone = done
+        a.addFor = profileId
         lock.lock(); adding = a; lock.unlock()
         a.startOAuthFlow(selectAccount: true)
         // ponytail: an add abandoned in the browser never answers; give up after 5 minutes.
@@ -191,6 +195,19 @@ final class GoogleAuth {
     /// Connect, wherever the button is: re-consent the active account, or add one when there is none.
     static func connect() {
         if let a = active { a.reauthenticate() } else { add { _ in } }
+    }
+
+    /// Who profile `profileId` is, for signing it in to an organization: its own account's ID token, or,
+    /// when it has no real account yet, one picked in the browser (and given to it). Never `_pending`,
+    /// which may be another profile's old account. `done` runs on the main thread.
+    static func identity(for profileId: String, done: @escaping (String?) -> Void) {
+        if let g = Profiles.all().first(where: { $0.id == profileId })?.google, g != "_pending" {
+            return account(g).identityToken(done)
+        }
+        add(for: profileId) { email in
+            guard let email, email != "_pending" else { return done(nil) }
+            account(email).identityToken(done)
+        }
     }
 
     /// Files an added account under `email`. An instance already cached for that email (held by
@@ -210,6 +227,7 @@ final class GoogleAuth {
         idToken = o.idToken; grantedScopes = o.grantedScopes
     }
     private var addDone: ((String?) -> Void)?
+    private var addFor: String?
     private func failAdd() {
         guard let done = addDone else { return }
         addDone = nil
@@ -231,12 +249,35 @@ final class GoogleAuth {
         return e.lowercased()
     }
 
-    /// A `_pending` account learns its email from the first ID token: the profile and the
-    /// file move to it, and this instance moves in the cache.
+    /// A `_pending` account learns its email from the first ID token.
     private func rekeyIfPending() {
         guard email == "_pending", let e = idToken.flatMap(Self.emailFromIDToken) else { return }
+        rekey(to: e)
+    }
+
+    /// GET calendars/primary with an access token; its `id` is the account's email. Swapped out by the check.
+    static var primaryCalendar: (_ accessToken: String, _ done: @escaping (Data?) -> Void) -> Void = { at, done in
+        var req = URLRequest(url: URL(string: "https://www.googleapis.com/calendar/v3/calendars/primary")!, timeoutInterval: 20)
+        req.setValue("Bearer \(at)", forHTTPHeaderField: "Authorization")
+        URLSession.shared.dataTask(with: req) { d, r, _ in done((r as? HTTPURLResponse)?.statusCode == 200 ? d : nil) }.resume()
+    }
+
+    /// A `_pending` account still without an email after a refresh (its grant predates openid, so no ID
+    /// token ever comes) takes it from the primary calendar: calendar.readonly is the oldest scope it has.
+    func resolvePendingEmail(accessToken at: String) {
+        guard email == "_pending" else { return }
+        Self.primaryCalendar(at) { [weak self] data in
+            guard let self, self.email == "_pending",
+                  let id = (data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any])?["id"] as? String,
+                  id.contains("@") else { return }
+            self.rekey(to: id.lowercased())
+            self.saveTokens()
+        }
+    }
+
+    /// The profiles and the file move to the account's email, and this instance moves in the cache.
+    private func rekey(to e: String) {
         Profiles.fillGoogleEmail(e)
-        Profiles.linkGoogle(e)
         let old = tokenPath
         Self.lock.lock(); Self.cache["_pending"] = nil; Self.cache[e] = self; Self.lock.unlock()
         email = e
@@ -450,7 +491,7 @@ final class GoogleAuth {
                     let email = self.idToken.flatMap(Self.emailFromIDToken) ?? "_pending"
                     self.addDone = nil
                     let target = Self.completeAdd(self, email: email)
-                    Profiles.linkGoogle(email)
+                    Profiles.linkGoogle(email, to: self.addFor)
                     DispatchQueue.main.async { target.fireAuthorized(); done(email) }
                 } else {
                     self.rekeyIfPending()

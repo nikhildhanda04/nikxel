@@ -38,6 +38,7 @@ import { OnboardingWindowController } from "./system/onboarding";
 import { Permissions } from "./system/permissions";
 import { SupportLogs } from "./system/supportLogs";
 import { UpdateError, UpdateStatus, Updater } from "./system/updater";
+import * as ReleaseUpdater from "./system/releaseUpdater";
 import { ChatbotEngine, Delivered } from "./whatsapp/chatbotEngine";
 import { ChromeWhatsApp } from "./whatsapp/chromeWhatsApp";
 import { MeetingDetector } from "./whatsapp/meetingDetector";
@@ -595,7 +596,7 @@ class NikxelApp {
     if (this.checkingForUpdates) return;
     this.checkingForUpdates = true;
     try {
-      const status = await Updater.check();
+      const status = await this.checkUpdate();
       this.noteUpdate(status);
       this.presentUpdate(status);
     } catch (e) {
@@ -611,6 +612,11 @@ class NikxelApp {
     }
   }
 
+  /// The installed .exe updates from GitHub Releases; a clone pulls and rebuilds.
+  private checkUpdate(): Promise<UpdateStatus> {
+    return app.isPackaged ? ReleaseUpdater.check() : Updater.check();
+  }
+
   /// Checks for updates a minute after launch, then every 6 hours, quietly: failures and
   /// "up to date" say nothing. A new update shows the sidebar badge and, once, the card.
   private startUpdatePolling(): void {
@@ -621,7 +627,7 @@ class NikxelApp {
   private async pollForUpdates(): Promise<void> {
     if (this.checkingForUpdates) return;
     let status: UpdateStatus;
-    try { status = await Updater.check(); } catch { return; }
+    try { status = await this.checkUpdate(); } catch { return; }
     this.noteUpdate(status);
     const key = `${status.currentCommit}+${status.behind}`;
     if (!status.isUpToDate && status.canAutoUpdate && key !== this.announcedUpdate) {
@@ -673,6 +679,13 @@ class NikxelApp {
   }
 
   private startUpdate(status: UpdateStatus): void {
+    if (status.release) {
+      this.presentCard({ icon: "⬇️", title: "Updating…",
+        lines: ["Downloading the new version.", "Nikxel restarts by itself when it's ready."], kind: "info", lifetime: 10 });
+      ReleaseUpdater.install(message => this.presentCard({ icon: "⚠️", title: "Couldn't update",
+        lines: [message.slice(0, 160)], kind: "error", lifetime: 30 }));
+      return;
+    }
     if (!Updater.updateAndRestart(status.repo)) {
       this.presentCard({ icon: "⚠️", title: "Couldn't start the update",
         lines: ["Nikxel couldn't write its update script.", "Tap to open the update log."],

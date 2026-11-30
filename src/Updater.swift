@@ -13,6 +13,10 @@ import AppKit
 ///
 /// That script keeps a copy of the previous binary and puts it back if the pull
 /// or the build fails. A failed update must never leave somebody with no app.
+///
+/// A copy installed from the .dmg has no clone, so it updates from GitHub
+/// Releases instead: release.sh attaches Nikxel-mac.zip to `v<version>`, and a
+/// newer CFBundleShortVersionString there is swapped in by the same kind of script.
 enum Updater {
 
     struct Status {
@@ -26,6 +30,8 @@ enum Updater {
         let branch: String
         /// Uncommitted changes to tracked files, which would stop a pull.
         let dirty: Bool
+        /// An installed copy's update: the newer release's Nikxel-mac.zip.
+        var release: URL? = nil
 
         var isUpToDate: Bool { behind == 0 }
         /// A fast-forward pull only works from main with a clean tree.
@@ -33,7 +39,6 @@ enum Updater {
     }
 
     enum Failure: LocalizedError {
-        case notAClone
         /// The clone is in Desktop/Documents/Downloads and macOS hasn't let
         /// this signature in: a new signing identity starts with no grants.
         case noFolderAccess(URL)
@@ -41,13 +46,6 @@ enum Updater {
 
         var errorDescription: String? {
             switch self {
-            case .notAClone:
-                return """
-                Nikxel isn't running from a git clone, so it can't update itself.
-
-                Clone the repo and run ./setup.command from there:
-                git clone https://github.com/nikhildhanda04/nikxel.git
-                """
             case .noFolderAccess(let dir):
                 return """
                 macOS is keeping Nikxel out of its own folder (\(dir.lastPathComponent)), so it can't see the update.
@@ -114,7 +112,7 @@ enum Updater {
         guard let repo = repoRoot else {
             let dir = Bundle.main.bundleURL.resolvingSymlinksInPath().deletingLastPathComponent()
             let blocked = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) == nil
-            return .failure(blocked ? .noFolderAccess(dir) : .notAClone)
+            return blocked ? .failure(.noFolderAccess(dir)) : checkRelease()
         }
 
         let fetch = git(repo, ["fetch", "origin", "main"])
@@ -155,11 +153,64 @@ enum Updater {
             dirty: !git(repo, ["status", "--porcelain", "-uno"]).output.isEmpty))
     }
 
+    // MARK: - Releases
+
+    static let latestRelease = URL(string: "https://api.github.com/repos/nikhildhanda04/nikxel/releases/latest")!
+    static let releaseAsset = "Nikxel-mac.zip"
+
+    /// "1.10" is newer than "1.9", and "1.1" is the same as "1.1.0".
+    static func isNewer(_ a: String, than b: String) -> Bool {
+        let x = a.split(separator: ".").map { Int($0) ?? 0 }, y = b.split(separator: ".").map { Int($0) ?? 0 }
+        for i in 0..<max(x.count, y.count) {
+            let p = i < x.count ? x[i] : 0, q = i < y.count ? y[i] : 0
+            if p != q { return p > q }
+        }
+        return false
+    }
+
+    private static func checkRelease() -> Result<Status, Failure> {
+        let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+        var req = URLRequest(url: latestRelease, timeoutInterval: 30)
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        guard let data = fetch(req),
+              let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let tag = json["tag_name"] as? String else {
+            return .failure(.git("Couldn't reach GitHub to check for a new version."))
+        }
+        let latest = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
+        // A release without the Mac zip (Windows-only) isn't an update here.
+        let zip = (json["assets"] as? [[String: Any]])?
+            .first { $0["name"] as? String == releaseAsset }
+            .flatMap { $0["browser_download_url"] as? String }
+            .flatMap(URL.init(string:))
+        let newer = zip != nil && isNewer(latest, than: current)
+        return .success(Status(repo: Bundle.main.bundleURL, behind: newer ? 1 : 0,
+                               subjects: newer ? ["Nikxel \(latest)"] : [], currentCommit: current,
+                               branch: "main", dirty: false, release: newer ? zip : nil))
+    }
+
+    /// Off the main thread: a 200's body, or nil.
+    private static func fetch(_ req: URLRequest) -> Data? {
+        var out: Data?
+        let done = DispatchSemaphore(value: 0)
+        URLSession.shared.dataTask(with: req) { data, response, _ in
+            if (response as? HTTPURLResponse)?.statusCode == 200 { out = data }
+            done.signal()
+        }.resume()
+        done.wait()
+        return out
+    }
+
     @discardableResult
     private static func git(_ repo: URL, _ args: [String]) -> (ok: Bool, output: String) {
+        run("/usr/bin/git", ["-C", repo.path] + args)
+    }
+
+    @discardableResult
+    private static func run(_ tool: String, _ args: [String]) -> (ok: Bool, output: String) {
         let task = Process()
-        task.launchPath = "/usr/bin/git"
-        task.arguments = ["-C", repo.path] + args
+        task.launchPath = tool
+        task.arguments = args
         let pipe = Pipe()
         task.standardOutput = pipe
         task.standardError = pipe
@@ -231,7 +282,70 @@ enum Updater {
         echo "=== update complete"
         open Nikxel.app
         """
+        return launch(script)
+    }
 
+    /// Downloads and checks the release, then hands the swap to a detached
+    /// script. Completion is on main: nil means quit now, else what went wrong.
+    static func installRelease(_ zip: URL, completion: @escaping (String?) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let error = stageRelease(zip)
+            DispatchQueue.main.async { completion(error) }
+        }
+    }
+
+    private static func stageRelease(_ zip: URL) -> String? {
+        let app = Bundle.main.bundleURL.resolvingSymlinksInPath()
+        let folder = app.deletingLastPathComponent()
+        guard FileManager.default.isWritableFile(atPath: folder.path) else {
+            return "Nikxel can't replace itself in \(folder.path). Download the new version from GitHub instead."
+        }
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("nikxel-release-\(UUID().uuidString)")
+        let archive = dir.appendingPathComponent(releaseAsset)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        guard let data = fetch(URLRequest(url: zip, timeoutInterval: 300)),
+              (try? data.write(to: archive)) != nil else { return "Couldn't download the update." }
+        guard run("/usr/bin/ditto", ["-x", "-k", archive.path, dir.path]).ok else { return "Couldn't unpack the update." }
+        let new = dir.appendingPathComponent("Nikxel.app")
+
+        // Only a bundle signed by the same certificate as this one goes in: that's
+        // what stops a tampered download, and what keeps macOS's permissions.
+        let requirement = run("/usr/bin/codesign", ["-d", "-r-", app.path]).output
+            .components(separatedBy: .newlines)
+            .first { $0.hasPrefix("designated => ") }
+            .map { String($0.dropFirst("designated => ".count)) }
+        guard let requirement,
+              run("/usr/bin/codesign", ["--verify", "--deep", "--strict", "-R", "=" + requirement, new.path]).ok else {
+            return "The update isn't signed like this copy of Nikxel, so it wasn't installed."
+        }
+
+        let script = """
+        #!/bin/zsh
+        # Written by Nikxel's "Check for Updates": swaps in a downloaded release
+        # once Nikxel has quit, and puts the old one back if the copy fails.
+        exec >> "\(logURL.path)" 2>&1
+        echo ""
+        echo "=== release update started $(date)"
+        for i in {1..60}; do
+            kill -0 \(ProcessInfo.processInfo.processIdentifier) 2>/dev/null || break
+            sleep 0.5
+        done
+        mv "\(app.path)" "\(dir.path)/previous.app" || { echo "--- couldn't move the old app"; open "\(app.path)"; exit 1; }
+        if ditto "\(new.path)" "\(app.path)"; then
+            echo "=== update complete"
+        else
+            echo "--- copy failed; restoring the previous version"
+            rm -rf "\(app.path)"
+            mv "\(dir.path)/previous.app" "\(app.path)"
+        fi
+        open "\(app.path)"
+        rm -rf "\(dir.path)"
+        """
+        return launch(script) ? nil : "Nikxel couldn't write its update script."
+    }
+
+    /// Runs `script` detached, so it outlives this process quitting.
+    private static func launch(_ script: String) -> Bool {
         let url = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("nikxel-update-\(UUID().uuidString).sh")
         guard (try? script.write(to: url, atomically: true, encoding: .utf8)) != nil else {

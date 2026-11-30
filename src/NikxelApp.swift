@@ -1038,6 +1038,16 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     private func startUpdate(_ status: Updater.Status) {
+        if let zip = status.release {
+            presentCard(icon: "⬇️", title: "Updating…",
+                        lines: ["Downloading the new version.", "Nikxel restarts by itself when it's ready."],
+                        kind: .info, lifetime: 10)
+            Updater.installRelease(zip) { [weak self] error in
+                guard let error else { NSApp.terminate(nil); return }
+                self?.presentCard(icon: "⚠️", title: "Couldn't update", lines: [error], kind: .error, lifetime: 30)
+            }
+            return
+        }
         guard Updater.updateAndRestart(repo: status.repo) else {
             presentCard(icon: "⚠️", title: "Couldn't start the update",
                         lines: ["Nikxel couldn't write its update script.",

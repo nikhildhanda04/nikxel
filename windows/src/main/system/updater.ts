@@ -35,6 +35,8 @@ export interface UpdateStatus {
   canAutoUpdate: boolean;
   /// Their subject lines, newest first.
   subjects: string[];
+  /// An installed build updating from GitHub Releases (releaseUpdater.ts), not a clone.
+  release?: boolean;
 }
 
 export class UpdateError extends Error {

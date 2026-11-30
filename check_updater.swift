@@ -60,6 +60,13 @@ struct CheckUpdater {
         // Leading/trailing whitespace is trimmed, not counted.
         assert(Updater.shortSubject("   padded   ") == "padded")
 
+        // --- Comparing release versions ------------------------------------
+        assert(Updater.isNewer("1.2", than: "1.1"))
+        assert(Updater.isNewer("1.10", than: "1.9"), "numeric, not alphabetical")
+        assert(!Updater.isNewer("1.1.0", than: "1.1"), "a trailing .0 is the same version")
+        assert(!Updater.isNewer("1.1", than: "1.1"))
+        assert(!Updater.isNewer("1.0.9", than: "1.1"))
+
         print("check_updater: OK")
     }
 }

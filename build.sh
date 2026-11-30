@@ -103,6 +103,9 @@ codesign --force --deep --sign "$SIGN_ID" Nikxel.app
 # every build in case the clone moved. A dragged-in copy of Nikxel is stale
 # and can't update, so it's swapped for the link; any other app is left alone.
 # ~/Applications when /Applications isn't writable (non-admin user).
+#
+# Not for a release build (release.sh), which ships as a .dmg instead.
+[ -n "$RELEASE" ] && { echo "Build complete: Nikxel.app"; exit 0; }
 APPS=/Applications; [ -w "$APPS" ] || { APPS="$HOME/Applications"; mkdir -p "$APPS"; }
 if [ "$PWD" != "$APPS" ] && [ -d "$APPS/Nikxel.app" ] && [ ! -L "$APPS/Nikxel.app" ] && [ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APPS/Nikxel.app/Contents/Info.plist" 2>/dev/null)" = com.nikxel.Nikxel ]; then
   rm -rf "$APPS/Nikxel.app" && echo "Replaced the old copy in $APPS"

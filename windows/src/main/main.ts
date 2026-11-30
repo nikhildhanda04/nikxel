@@ -10,6 +10,7 @@ import { promptText } from "./core/prompt";
 import { powershell } from "./core/proc";
 import { CAPTURE_MODE_NAMES, Settings } from "./core/settings";
 import { StateMachine } from "./core/stateMachine";
+import { migrateProfiles } from "./system/profiles";
 import { CardKind, ui } from "./core/ui";
 import { createAvatarWindow } from "./avatar/avatarWindow";
 import * as AvatarChat from "./system/avatarChat";
@@ -144,6 +145,7 @@ class NikxelApp {
 
 
   launch(): void {
+    migrateProfiles();
     // Auto-replies became off by default; someone already set up had them on, so pin that.
     if (Settings.onboardingCompleted && Settings.botEnabledUnset) Settings.botEnabled = true;
     const sm = this.stateMachine;

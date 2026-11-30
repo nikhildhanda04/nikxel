@@ -12,6 +12,8 @@ export interface BusEvents {
   menuChanged: [];
   /// The system woke from sleep / the session was unlocked.
   wake: [];
+  /// The active profile changed (switch, add, remove).
+  "profile-changed": [];
 }
 
 class Bus extends EventEmitter {

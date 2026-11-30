@@ -44,6 +44,7 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private var templateMenu: NSMenu?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Profiles.migrate()
         // Auto-replies became off by default; someone already set up had them on, so pin that.
         if UserDefaults.standard.object(forKey: "nikxel.botEnabled") == nil, NikxelSettings.onboardingCompleted {
             UserDefaults.standard.set(true, forKey: "nikxel.botEnabled")

@@ -1,0 +1,108 @@
+import * as crypto from "crypto";
+import * as fs from "fs";
+import * as path from "path";
+import { bus } from "../core/bus";
+import { NIKXEL_DIR } from "../core/paths";
+
+/// One person's set of connections: a Google account, an ERP login, an org membership.
+/// Stored in ~/.nikxel/profiles.json; credentials live under google/<email>.json,
+/// erp/<host>/session and cloud/<id>. The Mac equivalent is src/Profiles.swift.
+export interface Profile { id: string; name: string; google?: string | null; erp?: string | null; orgId?: string | null; orgName?: string | null }
+
+/// Where ~/.nikxel is; checks point it at a temp dir.
+export const profileHome = { dir: NIKXEL_DIR };
+
+interface Store { active?: string | null; profiles: Profile[] }
+const OUR_GOOGLE_CLIENT = "565089263477-94ghbjslgfp64b7pvgh69vcascqob8os";
+const p = (...parts: string[]) => path.join(profileHome.dir, ...parts);
+
+function load(): Store {
+  try { return JSON.parse(fs.readFileSync(p("profiles.json"), "utf8")); } catch { return { profiles: [] }; }
+}
+function save(s: Store): void {
+  fs.mkdirSync(profileHome.dir, { recursive: true });
+  fs.writeFileSync(p("profiles.json"), JSON.stringify(s, null, 2));
+}
+const rm = (f: string) => fs.rmSync(f, { recursive: true, force: true });
+
+export function allProfiles(): Profile[] { return load().profiles; }
+export function activeProfile(): Profile | undefined { const s = load(); return s.profiles.find(x => x.id === s.active) ?? s.profiles[0]; }
+
+export function setActive(id: string): void {
+  const s = load(); s.active = id; save(s);
+  bus.emit("profile-changed");
+}
+
+export function upsertProfile(pr: Profile): void {
+  const s = load(); const i = s.profiles.findIndex(x => x.id === pr.id);
+  if (i >= 0) s.profiles[i] = pr; else s.profiles.push(pr);
+  save(s);
+}
+
+export function removeProfile(id: string): void {
+  const s = load(); const pr = s.profiles.find(x => x.id === id);
+  if (!pr) return;
+  s.profiles = s.profiles.filter(x => x.id !== id);
+  if (s.active === id) s.active = null;
+  save(s);
+  rm(p("cloud", id));
+  if (pr.google && !s.profiles.some(x => x.google === pr.google)) rm(p("google", `${pr.google}.json`));
+  if (pr.erp && !s.profiles.some(x => x.erp === pr.erp)) rm(p("erp", pr.erp));
+}
+
+/// "g:<email>" / "erp:<host>" -> the first profile using it.
+export function profileForSource(source: string): Profile | undefined {
+  const all = allProfiles();
+  if (source.startsWith("g:")) return all.find(x => x.google === source.slice(2));
+  if (source.startsWith("erp:")) return all.find(x => x.erp === source.slice(4));
+  return undefined;
+}
+
+export function fillGoogleEmail(email: string): void {
+  const s = load();
+  if (!s.profiles.some(x => x.google === "_pending")) return;
+  for (const x of s.profiles) if (x.google === "_pending") x.google = email;
+  save(s);
+  if (fs.existsSync(p("google", "_pending.json"))) { rm(p("google", `${email}.json`)); fs.renameSync(p("google", "_pending.json"), p("google", `${email}.json`)); }
+}
+
+/// "https://erp.forklyft.in/odoo" -> "erp.forklyft.in" (same rule as erp.ts origin()).
+function erpHost(input: string): string | null {
+  let s = input.trim();
+  if (!s || s.includes(" ")) return null;
+  if (!s.includes("://")) s = "https://" + s;
+  try {
+    const u = new URL(s); const h = u.hostname.toLowerCase();
+    return /^https?:$/.test(u.protocol) && (h.includes(".") || h === "localhost") ? h : null;
+  } catch { return null; }
+}
+
+/// Turns the old single-account files into one profile. No-op once profiles.json exists.
+export function migrateProfiles(): void {
+  if (fs.existsSync(p("profiles.json"))) return;
+  const move = (from: string, to: string): boolean => {
+    if (!fs.existsSync(p(from))) return false;
+    try {
+      fs.mkdirSync(path.dirname(p(to)), { recursive: true });
+      rm(p(to));
+      fs.renameSync(p(from), p(to));
+      try { fs.chmodSync(p(to), 0o600); } catch { /* Windows ignores modes */ }
+      return true;
+    } catch { return false; }
+  };
+  let settings: any = {};
+  try { settings = JSON.parse(fs.readFileSync(p("settings.json"), "utf8")); } catch { /* none yet */ }
+  const host = typeof settings.erpURL === "string" ? erpHost(settings.erpURL) : null;
+  const id = crypto.randomBytes(4).toString("hex");
+  const pr: Profile = { id, name: typeof settings.orgName === "string" && settings.orgName ? settings.orgName : "Personal", google: null, erp: host, orgId: null, orgName: null };
+
+  // A leftover bring-your-own Google client: its token only works with that client.
+  if (fs.existsSync(p("google_creds.json"))) {
+    if (!fs.readFileSync(p("google_creds.json"), "utf8").includes(OUR_GOOGLE_CLIENT)) rm(p("google_token.json"));
+    rm(p("google_creds.json"));
+  }
+  if (move("google_token.json", path.join("google", "_pending.json"))) pr.google = "_pending";
+  if (host) { move("erp_session", path.join("erp", host, "session")); move(path.join("twin", "erp.md"), path.join("twin", `erp-${host}.md`)); }
+  move("cloud-token", path.join("cloud", id));
+  save({ active: id, profiles: [pr] });
+}

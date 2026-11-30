@@ -1,0 +1,111 @@
+import Foundation
+
+/// One person's set of connections: a Google account, an ERP login, an org membership.
+/// Stored in ~/.nikxel/profiles.json; credentials live under google/<email>.json,
+/// erp/<host>/session and cloud/<id>. Mirrors windows/src/main/system/profiles.ts.
+struct Profile: Codable, Equatable {
+    var id: String
+    var name: String
+    var google: String?
+    var erp: String?
+    var orgId: String?
+    var orgName: String?
+}
+
+enum Profiles {
+    static var home: String = NSHomeDirectory()
+    private static var dir: String { home + "/.nikxel" }
+    private static var file: String { dir + "/profiles.json" }
+    private static let ourGoogleClient = "565089263477-94ghbjslgfp64b7pvgh69vcascqob8os"
+
+    private struct Store: Codable { var active: String?; var profiles: [Profile] }
+    private static var store: Store {
+        get { (try? JSONDecoder().decode(Store.self, from: Data(contentsOf: URL(fileURLWithPath: file)))) ?? Store(active: nil, profiles: []) }
+        set {
+            try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+            if let d = try? JSONEncoder().encode(newValue) { try? d.write(to: URL(fileURLWithPath: file), options: .atomic) }
+        }
+    }
+
+    static func all() -> [Profile] { store.profiles }
+    static var active: Profile? { let s = store; return s.profiles.first { $0.id == s.active } ?? s.profiles.first }
+
+    static func setActive(_ id: String) {
+        var s = store; s.active = id; store = s
+        NotificationCenter.default.post(name: Notification.Name("NikxelProfileChanged"), object: nil)
+    }
+
+    static func upsert(_ p: Profile) {
+        var s = store
+        if let i = s.profiles.firstIndex(where: { $0.id == p.id }) { s.profiles[i] = p } else { s.profiles.append(p) }
+        store = s
+    }
+
+    static func remove(_ id: String) {
+        var s = store
+        guard let p = s.profiles.first(where: { $0.id == id }) else { return }
+        s.profiles.removeAll { $0.id == id }
+        if s.active == id { s.active = nil }
+        store = s
+        let fm = FileManager.default
+        try? fm.removeItem(atPath: dir + "/cloud/" + id)
+        if let g = p.google, !s.profiles.contains(where: { $0.google == g }) { try? fm.removeItem(atPath: dir + "/google/\(g).json") }
+        if let e = p.erp, !s.profiles.contains(where: { $0.erp == e }) { try? fm.removeItem(atPath: dir + "/erp/" + e) }
+    }
+
+    static func owner(source: String) -> Profile? {
+        if source.hasPrefix("g:") { let g = String(source.dropFirst(2)); return all().first { $0.google == g } }
+        if source.hasPrefix("erp:") { let e = String(source.dropFirst(4)); return all().first { $0.erp == e } }
+        return nil
+    }
+
+    static func fillGoogleEmail(_ email: String) {
+        var s = store
+        guard s.profiles.contains(where: { $0.google == "_pending" }) else { return }
+        for i in s.profiles.indices where s.profiles[i].google == "_pending" { s.profiles[i].google = email }
+        store = s
+        let fm = FileManager.default, from = dir + "/google/_pending.json", to = dir + "/google/\(email).json"
+        if fm.fileExists(atPath: from) { try? fm.removeItem(atPath: to); try? fm.moveItem(atPath: from, toPath: to) }
+    }
+
+    /// Turns the old single-account files into one profile. No-op once profiles.json exists.
+    static func migrate() {
+        let fm = FileManager.default
+        guard !fm.fileExists(atPath: file) else { return }
+        func move(_ from: String, _ to: String) -> Bool {
+            guard fm.fileExists(atPath: dir + "/" + from) else { return false }
+            try? fm.createDirectory(atPath: (dir + "/" + to as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            try? fm.removeItem(atPath: dir + "/" + to)
+            guard (try? fm.moveItem(atPath: dir + "/" + from, toPath: dir + "/" + to)) != nil else { return false }
+            chmod(dir + "/" + to, 0o600)
+            return true
+        }
+        let settings = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: dir + "/settings.json")))) as? [String: Any]
+        let host = (settings?["erpURL"] as? String).flatMap { ERPAddress.host($0) }
+        let id = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(8)).lowercased()
+        var p = Profile(id: id, name: (settings?["orgName"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Personal",
+                        google: nil, erp: host, orgId: nil, orgName: nil)
+
+        // A leftover bring-your-own Google client: its token only works with that client.
+        if let creds = try? String(contentsOfFile: dir + "/google_creds.json", encoding: .utf8) {
+            if !creds.contains(ourGoogleClient) { try? fm.removeItem(atPath: dir + "/google_token.json") }
+            try? fm.removeItem(atPath: dir + "/google_creds.json")
+        }
+        if move("google_token.json", "google/_pending.json") { p.google = "_pending" }
+        if let h = host { _ = move("erp_session", "erp/\(h)/session"); _ = move("twin/erp.md", "twin/erp-\(h).md") }
+        _ = move("cloud-token", "cloud/\(id)")
+        store = Store(active: id, profiles: [p])
+    }
+}
+
+/// Same host rule as ERP.origin: "https://erp.forklyft.in/odoo" -> "erp.forklyft.in".
+/// Kept here so this file stands alone; ERP.address is the source of truth.
+private enum ERPAddress {
+    static func host(_ input: String) -> String? {
+        var s = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.isEmpty || s.contains(" ") { return nil }
+        if !s.contains("://") { s = "https://" + s }
+        guard let u = URL(string: s), let h = u.host?.lowercased(), h.contains(".") || h == "localhost" else { return nil }
+        return h
+    }
+}

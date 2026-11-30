@@ -96,6 +96,12 @@ html{caret-color:var(--color-accent);scrollbar-color:var(--color-line-2) transpa
 .rec.on .dot{border-radius:2px;animation:pulse 1.6s ease-in-out infinite}
 @keyframes pulse{50%{opacity:.35}}
 .side-foot .link{padding:4px 14px;text-align:left;font-weight:500;color:var(--color-ink-2)}
+.upd{display:flex;align-items:center;gap:10px;width:100%;padding:12px 14px;border-radius:14px;border:1px solid var(--color-accent);background:var(--color-card);cursor:pointer;font:600 14px/1.2 var(--font-body);color:var(--color-accent-text);text-align:left}
+.upd:hover{background:var(--color-paper-2)}
+.upd svg{flex:none;width:18px;height:18px}
+.upd .n{margin-left:auto;min-width:20px;padding:2px 6px;border-radius:999px;background:var(--color-accent);color:var(--color-card);font:600 12px/16px var(--font-body);text-align:center}
+body.folded .upd{justify-content:center;padding:12px 0}
+body.folded .upd .lbl,body.folded .upd .n{display:none}
 
 /* main */
 main{position:relative;z-index:1;overflow-y:auto;overflow-x:clip}
@@ -576,7 +582,8 @@ var ICON = {
   advanced: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
   doc: '<path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4M9 13h6M9 17h4"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
-  mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5"/>'
+  mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5"/>',
+  update: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>'
 };
 function icon(name) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICON[name] || ICON.doc) + '</svg>'; }
 var KINDS = [['meetings', 'Meetings'], ['notes', 'Notes'], ['daily', 'Days'], ['weekly', 'Weeks']];
@@ -1189,7 +1196,9 @@ function drawTabs(s) {
   if (on && on.scrollIntoView) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 function drawFoot(s) {
-  var h = '<button type="button" class="rec' + (s.recording ? ' on' : '') + '" data-act="toggleRecording"><span class="dot"></span><span class="lbl">' + (s.recording ? 'Stop recording <span class="clock" data-since="' + s.recordingSince + '" style="margin-left:auto;font:500 13px var(--font-code)">' + clock(s.recordingSince) + '</span>' : 'Start recording') + '</span></button>' +
+  var u = s.update, h = (u ? '<button type="button" class="upd" data-act="installUpdate" title="' + (u.canUpdate ? 'Update and restart Nikxel' : 'See what’s stopping the update') + '">' + icon('update') +
+    '<span class="lbl">Update available</span><span class="n">' + u.count + '</span></button>' : '') +
+    '<button type="button" class="rec' + (s.recording ? ' on' : '') + '" data-act="toggleRecording"><span class="dot"></span><span class="lbl">' + (s.recording ? 'Stop recording <span class="clock" data-since="' + s.recordingSince + '" style="margin-left:auto;font:500 13px var(--font-code)">' + clock(s.recordingSince) + '</span>' : 'Start recording') + '</span></button>' +
     '<button type="button" class="link" data-act="toggleMicMute" title="' + (s.micMuted ? 'Unmute mic' : 'Mute mic') + '">' + icon('mic') + '<span class="lbl">' + (s.micMuted ? 'Unmute mic' : 'Mute mic') + '</span></button>';
   if (foot._h !== h) { foot.innerHTML = h; foot._h = h; }
 }

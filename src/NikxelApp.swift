@@ -35,6 +35,11 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private var erpConnectItem: NSMenuItem?
     private var updateMenuItem: NSMenuItem?
     private var checkingForUpdates = false
+    /// What the background check last found, while there's something to install: the sidebar's
+    /// Update badge reads it. nil when up to date or not checked yet.
+    private(set) var availableUpdate: Updater.Status?
+    /// The update the "available" card was last shown for, so each one is announced once.
+    private var announcedUpdate = ""
     private var googleSyncMenuItem: NSMenuItem?
     private var templateMenu: NSMenu?
 
@@ -59,6 +64,7 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
         meetingCoordinator = MeetingCoordinator(stateMachine: stateMachine)
         meetingCoordinator.nikxelView = window.nikxelView
+        startUpdatePolling()
         window.onDoubleClick = { [weak self] in
             if CoachTour.gesture?("double") == true { return }
             self?.meetingCoordinator.toggleRecording(force: false)
@@ -932,7 +938,7 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         Updater.check { [weak self] result in
             guard let self = self else { return }
             self.checkingForUpdates = false
-            self.updateMenuItem?.title = "Check for Updates…"
+            self.updateMenuItem?.title = self.availableUpdate == nil ? "Check for Updates…" : "Update Available…"
             self.updateMenuItem?.isEnabled = true
             switch result {
             case .failure(let err):
@@ -951,9 +957,43 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                                      self?.checkForUpdates()
                                  })
             case .success(let status):
+                self.noteUpdate(status)
                 self.presentUpdate(status)
             }
         }
+    }
+
+    /// Checks for updates a minute after launch, then every 6 hours, quietly: failures and
+    /// "up to date" say nothing. A new update shows the sidebar badge and, once, the card.
+    private func startUpdatePolling() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in self?.pollForUpdates() }
+        Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in self?.pollForUpdates() }
+    }
+
+    private func pollForUpdates() {
+        guard !checkingForUpdates else { return }
+        Updater.check { [weak self] result in
+            guard let self, case .success(let status) = result else { return }
+            self.noteUpdate(status)
+            let key = "\(status.currentCommit)+\(status.behind)"
+            if !status.isUpToDate, status.canAutoUpdate, key != self.announcedUpdate {
+                self.announcedUpdate = key
+                self.presentUpdate(status)
+            }
+        }
+    }
+
+    /// Keeps the badge and the menu item in step with the latest check.
+    private func noteUpdate(_ status: Updater.Status) {
+        availableUpdate = status.isUpToDate ? nil : status
+        updateMenuItem?.title = availableUpdate == nil ? "Check for Updates…" : "Update Available…"
+        DashboardWindowController.refresh()
+    }
+
+    /// The sidebar's Update badge: installs what the last check found, or checks again
+    /// (which also says what's in the way when it can't update by itself).
+    func installAvailableUpdate() {
+        if let s = availableUpdate, s.canAutoUpdate { startUpdate(s) } else { checkForUpdates() }
     }
 
     private func presentUpdate(_ status: Updater.Status) {

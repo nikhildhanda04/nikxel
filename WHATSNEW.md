@@ -16,6 +16,14 @@ the first time someone opens Nikxel after updating (and again from Show me).
   meeting summary, pointing at its Push to dashboard bar.
 -->
 
+## 2026-11-30
+
+### I tell you when there's an update
+I check for a new version on my own now, a minute after I start and every few hours after that. When there is one, **Update available** shows at the bottom of the sidebar with how many changes are waiting. Click it to update and restart, whenever suits you.
+
+### Connect Google in one click, for everyone
+Connect Google is now a single click on every computer, with no Google Cloud setup. If you set up your own Google client before, connect once more and that's it.
+
 ## 2026-11-27.3
 
 ### Push a meeting to your dashboard in one click

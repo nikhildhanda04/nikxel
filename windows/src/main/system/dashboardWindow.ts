@@ -53,6 +53,8 @@ export interface DashboardHost {
   isMicMuted(): boolean;
   isAvatarVisible(): boolean;
   applyAvatarSize(): void;
+  /// What the background update check found, for the sidebar's Update badge.
+  availableUpdate(): { count: number; canUpdate: boolean } | null;
   action(name: string): void;
 }
 
@@ -178,6 +180,9 @@ function create(): void {
   });
   void win.loadFile(rendererPath("dashboard"));
 }
+
+/// Sends the open window fresh state (an update was found, say). No-op while it's closed.
+export function refresh(): void { push(); }
 
 function push(): void {
   if (!win || !pageLoaded) return;
@@ -712,6 +717,7 @@ function state(): Record<string, unknown> {
     tour: !Settings.dashboardTourDone,
     whatsNew: WhatsNew.forPage(),
     whatsNewUnseen: WhatsNew.pending(),
+    update: host?.availableUpdate() ?? null,
     erp: { connected: ERP.isConnected(), waiting: erpWaiting, problem: erpProblem, url: Settings.erpURL || (ERP.isConnected() ? ERP.base() : "") },
     templateEditor: template ? {
       slug: template, name: SummaryTemplates.displayName(template), shipped: SummaryTemplates.isShipped(template),

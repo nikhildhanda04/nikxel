@@ -84,6 +84,11 @@ class NikxelApp {
   private onboarding: OnboardingWindowController | null = null;
   private reminderDismissTimer?: NodeJS.Timeout;
   private checkingForUpdates = false;
+  /// What the background check last found, while there's something to install: the sidebar's
+  /// Update badge reads it. null when up to date or not checked yet.
+  private availableUpdate: UpdateStatus | null = null;
+  /// The update the "available" card was last shown for, so each one is announced once.
+  private announcedUpdate = "";
   private terminated = false;
 
   /// A call or Meet just started and nothing is recording: ask once. At most every 30 min, since a
@@ -145,6 +150,7 @@ class NikxelApp {
     this.agentMonitor = new AgentMonitor(sm);
 
     this.meetingCoordinator = new MeetingCoordinator(sm);
+    this.startUpdatePolling();
     this.avatar = createAvatarWindow(sm, {
       onDoubleClick: () => { if (!CoachTour.gesture?.("double")) this.meetingCoordinator.toggleRecording(false); },
       onDrag: () => { CoachTour.gesture?.("drag"); },
@@ -397,6 +403,7 @@ class NikxelApp {
       editSettings: () => this.editSettings(),
       copyLogs: () => this.copyLogs(),
       checkUpdates: () => this.checkForUpdates(),
+      installUpdate: () => this.installAvailableUpdate(),
       setupWizard: () => this.showOnboarding(),
       replayTour: () => CoachTour.replay(this.tourHost),
       toggleRecording: () => this.meetingCoordinator.toggleRecording(true),
@@ -412,6 +419,7 @@ class NikxelApp {
       isMicMuted: () => this.meetingCoordinator.recorder.isMicMuted,
       isAvatarVisible: () => this.avatar.isVisible(),
       applyAvatarSize: () => this.avatar.applyAvatarSize(),
+      availableUpdate: () => this.availableUpdate ? { count: this.availableUpdate.behind, canUpdate: this.availableUpdate.canAutoUpdate } : null,
       action: name => { void actions[name]?.(); },
     });
   }
@@ -587,7 +595,9 @@ class NikxelApp {
     if (this.checkingForUpdates) return;
     this.checkingForUpdates = true;
     try {
-      this.presentUpdate(await Updater.check());
+      const status = await Updater.check();
+      this.noteUpdate(status);
+      this.presentUpdate(status);
     } catch (e) {
       const err = e as UpdateError;
       this.presentCard({
@@ -599,6 +609,38 @@ class NikxelApp {
     } finally {
       this.checkingForUpdates = false;
     }
+  }
+
+  /// Checks for updates a minute after launch, then every 6 hours, quietly: failures and
+  /// "up to date" say nothing. A new update shows the sidebar badge and, once, the card.
+  private startUpdatePolling(): void {
+    setTimeout(() => void this.pollForUpdates(), 60_000);
+    setInterval(() => void this.pollForUpdates(), 6 * 3600_000);
+  }
+
+  private async pollForUpdates(): Promise<void> {
+    if (this.checkingForUpdates) return;
+    let status: UpdateStatus;
+    try { status = await Updater.check(); } catch { return; }
+    this.noteUpdate(status);
+    const key = `${status.currentCommit}+${status.behind}`;
+    if (!status.isUpToDate && status.canAutoUpdate && key !== this.announcedUpdate) {
+      this.announcedUpdate = key;
+      this.presentUpdate(status);
+    }
+  }
+
+  /// Keeps the badge in step with the latest check.
+  private noteUpdate(status: UpdateStatus): void {
+    this.availableUpdate = status.isUpToDate ? null : status;
+    Dashboard.refresh();
+  }
+
+  /// The sidebar's Update badge: installs what the last check found, or checks again
+  /// (which also says what's in the way when it can't update by itself).
+  private installAvailableUpdate(): void {
+    const s = this.availableUpdate;
+    if (s && s.canAutoUpdate) this.startUpdate(s); else void this.checkForUpdates();
   }
 
   private presentUpdate(status: UpdateStatus): void {

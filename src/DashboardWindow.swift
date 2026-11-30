@@ -25,6 +25,9 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
         shared?.web.evaluateJavaScript("nx.go(\(PageAssets.json([section]) ?? "[]")[0])")
     }
 
+    /// Sends the open window fresh state (an update was found, say). No-op while it's closed.
+    static func refresh() { shared?.push() }
+
     /// Opens the template dialog on Recording & notes: the menu bar's Edit and New.
     static func editTemplate(creating: Bool = false) {
         show(section: "meetings")
@@ -566,6 +569,7 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
             "tour": !NikxelSettings.dashboardTourDone,
             "whatsNew": WhatsNew.dicts(WhatsNew.releases),
             "whatsNewUnseen": WhatsNew.pending,
+            "update": app?.availableUpdate.map { ["count": $0.behind, "canUpdate": $0.canAutoUpdate] as [String: Any] } ?? NSNull(),
             "tasks": tasks,
             "people": people,
             "today": self.today(library),
@@ -714,6 +718,7 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
         case "editSettings": app.editSettings()
         case "copyLogs": app.copyLogs()
         case "checkUpdates": app.checkForUpdates()
+        case "installUpdate": app.installAvailableUpdate()
         case "setupWizard": app.openOnboarding()
         case "chooseProjects": chooseProjectsFolder()
         case "toggleRecording": app.toggleRecording()

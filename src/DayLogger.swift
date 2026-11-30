@@ -657,6 +657,7 @@ DAILY SUMMARIES:
                 let prompt = self.summaryPrompt(report: report, date: date, projects: projects)
                 let output = TwinProfile.correct(try self.momGenerator.runPrompt(prompt, kind: "daily-summary"))
                     + Self.erpTasksSection(ERP.tasksTouchedAll(on: date))
+                    + CloudSync.meetingSourcesMarker(self.meetingSources(for: date))
                 let fileURL = self.summaryFileURL(for: date)
                 try output.write(to: fileURL, atomically: true, encoding: .utf8)
                 // The .md stays: it's what the WhatsApp bot's memory reads back.
@@ -788,6 +789,15 @@ DAILY SUMMARIES:
             }
         }
         return lines.joined(separator: "\n")
+    }
+
+    /// "g:<email>" for each of the day's meetings with a known Google account, for the Send preview's
+    /// fail-closed check (CloudSync.defaultSkip): written by the app, so it can't be lost by the model.
+    private func meetingSources(for date: Date) -> [String] {
+        let prefix = Self.dayKey(date)
+        let files = (try? FileManager.default.contentsOfDirectory(at: meetingsDir, includingPropertiesForKeys: nil)) ?? []
+        return files.filter { $0.pathExtension == "md" && NoteName.stamp($0.deletingPathExtension().lastPathComponent).hasPrefix(prefix) }
+            .compactMap { GoogleSync.account(forNoteAt: $0).map { "g:" + $0 } }
     }
 
     private func extractSection(_ markdown: String, heading: String) -> String? {

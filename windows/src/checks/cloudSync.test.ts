@@ -44,7 +44,7 @@ test("CloudSync: dayItems, stable id, no-token no-op, pair, pushDay body", async
   const PR = require("../main/system/profiles");
   PR.upsertProfile({ id: "A", name: "A", google: "a@x.com", erp: null, orgId: null, orgName: null }); PR.setActive("A");
   let calls = 0;
-  assert.equal(await CS.pushDay(md, "2026-11-20", new Set(), null, async () => { calls++; return null; }), false);
+  assert.equal(await CS.pushDay(CS.token(), md, "2026-11-20", new Set(), null, async () => { calls++; return null; }), false);
   assert.equal(calls, 0); // no token: no-op
 
   assert.equal(await CS.pair("123456", async () => null), false);
@@ -60,7 +60,7 @@ test("CloudSync: dayItems, stable id, no-token no-op, pair, pushDay body", async
   assert.ok(!fs.existsSync(CS.projectsFile()), "pair clears this profile's previous project cache");
 
   let sent: any, bearer: any;
-  const r = await CS.pushDay(md, "2026-11-20", new Set([items[0].id]), null, async (_p: string, b: any, t: any) => { sent = b; bearer = t; return {}; });
+  const r = await CS.pushDay(CS.token(), md, "2026-11-20", new Set([items[0].id]), null, async (_p: string, b: any, t: any) => { sent = b; bearer = t; return {}; });
   assert.equal(r, true);
   assert.equal(bearer, "tok123");
   assert.deepEqual(Object.keys(sent).sort(), ["date", "headline", "items", "kind"]);
@@ -68,13 +68,13 @@ test("CloudSync: dayItems, stable id, no-token no-op, pair, pushDay body", async
   assert.equal(sent.items.length, 2);
   assert.ok(!sent.items.some((i: any) => i.id === items[0].id));
   assert.deepEqual(Object.keys(sent.items[0]).sort(), ["details", "id", "minutes", "project", "section", "type", "what"]);
-  assert.equal(await CS.pushDay(md, "2026-11-20", new Set(), null, async () => null), false);
+  assert.equal(await CS.pushDay(CS.token(), md, "2026-11-20", new Set(), null, async () => null), false);
   const all = new Set(items.map((i: any) => i.id));
-  assert.equal(await CS.pushDay(md, "d", all, null, async () => ({})), false, "all skipped, never sent");
+  assert.equal(await CS.pushDay(CS.token(), md, "d", all, null, async () => ({})), false, "all skipped, never sent");
   let e: any, h: any;
-  assert.equal(await CS.pushDay(md, "d", all, null, async (_p: string, b: any) => { e = b; return {}; }, true), true);
+  assert.equal(await CS.pushDay(CS.token(), md, "d", all, null, async (_p: string, b: any) => { e = b; return {}; }, true), true);
   assert.deepEqual(e.items, []);
-  await CS.pushDay(md, "d", new Set(["headline"]), null, async (_p: string, b: any) => { h = b; return {}; });
+  await CS.pushDay(CS.token(), md, "d", new Set(["headline"]), null, async (_p: string, b: any) => { h = b; return {}; });
   assert.equal(h.headline, "");
   assert.equal(h.items.length, 3);
 
@@ -83,9 +83,12 @@ test("CloudSync: dayItems, stable id, no-token no-op, pair, pushDay body", async
   assert.deepEqual(sm, { computer: 1026, coding: 842, meetings: 3 });
   assert.deepEqual([CS.statMinutes("45m"), CS.statMinutes("2h"), CS.statMinutes("9h 7m split")], [45, 120, 547]);
   let ws: any;
-  await CS.pushDay(md, "d", new Set(), { coding: 842 }, async (_p: string, b: any) => { ws = b; return {}; });
+  await CS.pushDay(CS.token(), md, "d", new Set(), { coding: 842 }, async (_p: string, b: any) => { ws = b; return {}; });
   assert.deepEqual(ws.stats, { coding: 842 });
   assert.equal(sent.stats, undefined); // earlier push had no stats
+  let capBearer: any;
+  await CS.pushDay("captured", md, "d", new Set(), null, async (_p: string, _b: any, t: any) => { capBearer = t; return {}; });
+  assert.deepEqual([capBearer, CS.token()], ["captured", "tok123"], "pushDay sends with the token it was handed, not the live one");
 
   const mom = "# Meeting — 21 Nov\n\n## Summary\nShipped it.\n\n## Client Summary\nDear client, all good.\n### Next\n- more\n\n## Action Items\n- [ ] Ravi: fix login";
   const sb = CS.meetingShareBody(mom);
@@ -167,6 +170,27 @@ test("CloudSync: dayItems, stable id, no-token no-op, pair, pushDay body", async
   PR.setActive("PA");
   assert.deepEqual(CS.defaultSkip(tagged), [tagged[1].id], "defaultSkip: only the other profile's item");
   assert.deepEqual(CS.defaultSkip([{ id: "gh", section: "meetings", what: "Ghost", type: "meeting", minutes: 5, details: [], project: "", source: "g:nobody@x.com" }]), [], "a source no profile owns is not skipped");
+  // A tag the model moved mid-line is still the source, and never shows in what.
+  const mid = CS.dayItems("## Meetings\n- Standup {@g:hi@nikxel.ai} with Ravi (30m)\n").items;
+  assert.deepEqual([mid[0].source, mid[0].what], ["g:hi@nikxel.ai", "Standup with Ravi"], "mid-line tag: source kept, stripped from what");
+  // The app's meeting-sources line fails closed when the model dropped a meeting's tag.
+  const marker = CS.meetingSourcesMarker(["g:hi@nikxel.ai", "g:hi@nikxel.ai", "g:me@a.com"]);
+  assert.equal(marker, "\n<!--meeting-sources g:hi@nikxel.ai,g:me@a.com-->\n");
+  assert.deepEqual(CS.meetingSources("# D\n" + marker), ["g:hi@nikxel.ai", "g:me@a.com"], "meeting-sources marker round-trips, deduped");
+  assert.deepEqual([CS.meetingSourcesMarker([]), CS.meetingSources("# D\n")], ["", []], "no meetings with an account: no marker");
+  const dropped = CS.dayItems("## Meetings\n- Vizion sync (30m)\n## What you worked on\n- Coding 1h\n").items;
+  assert.deepEqual(CS.defaultSkip(dropped, ["g:hi@nikxel.ai"]), [dropped[0].id], "another profile's meeting that day: untagged meeting unticked, other work stays");
+  assert.deepEqual([CS.defaultSkip(dropped, ["g:nobody@x.com"]), CS.defaultSkip(dropped)], [[], []], "unowned or no sources: nothing unticked");
+  assert.equal(CS.keepMeetingSources("# D\n" + marker, "# D edited\n"), "# D edited\n" + marker, "an edit keeps the marker the model dropped");
+  assert.equal(CS.keepMeetingSources("# D\n" + marker, "# D\n" + marker), "# D\n" + marker);
+  // Two profiles on one Google account: the active one owns its meetings.
+  PR.upsertProfile({ id: "PB2", name: "PB2", google: "hi@nikxel.ai", erp: null, orgId: null, orgName: null });
+  PR.setActive("PB2");
+  assert.equal(PR.profileForSource("g:hi@nikxel.ai")?.id, "PB2");
+  assert.ok(!CS.defaultSkip(tagged).includes(tagged[1].id), "shared account: active profile owns it, its meeting stays ticked");
+  assert.deepEqual(CS.defaultSkip(dropped, ["g:hi@nikxel.ai"]), [], "shared account: its untagged meeting stays ticked");
+  PR.setActive("PA");
+  assert.equal(PR.profileForSource("g:hi@nikxel.ai")?.id, "PB", "not the active one's: first profile using it");
   const meetIds = tagged.filter((i: any) => i.section === "meetings").map((i: any) => i.id);
   const today = { coding: 30, computer: 90, messages: 4 };
   assert.deepEqual(CS.sentStats({}, tagged, new Set(), today), { meetings: 2, meetingMinutes: 90, coding: 30, computer: 90, messages: 4 });

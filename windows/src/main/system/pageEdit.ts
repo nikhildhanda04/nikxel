@@ -8,6 +8,7 @@ import { favicon } from "../recording/markdown";
 import { NotePage } from "../recording/notePage";
 import { Transcriber } from "../recording/transcriber";
 import { wavHeader } from "../recording/wavWriter";
+import { CloudSync } from "./cloudSync";
 import * as Learning from "./learning";
 import * as NoteName from "./noteName";
 
@@ -76,6 +77,7 @@ export async function apply(instruction: string, page: string): Promise<string> 
   agent ??= new MOMGenerator();
   const reply = parseReply(await agent.runPrompt(prompt(instruction, current, transcript), "summary-edit", "sonnet"));
   if (!reply) throw new Error("The agent's reply wasn't a summary. Nothing changed.");
+  reply.markdown = CloudSync.keepMeetingSources(current, reply.markdown);
   if (reply.markdown === current) return reply.note;
 
   // Every edit keeps what it replaced, so Undo can step back one at a time.

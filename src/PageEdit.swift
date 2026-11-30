@@ -46,8 +46,8 @@ enum PageEdit {
         let transcript = (try? String(contentsOf: transcriptURL, encoding: .utf8)) ?? ""
         let out = try agent.runPrompt(prompt(instruction, current, transcript), kind: "summary-edit", claudeModel: "sonnet")
         guard let split = out.range(of: "\n---\n") else { throw edit("The agent's reply wasn't a summary. Nothing changed.") }
-        let head = out[..<split.lowerBound], updated = String(out[split.upperBound...])
-            .trimmingCharacters(in: .whitespacesAndNewlines) + "\n"
+        let head = out[..<split.lowerBound], updated = CloudSync.keepMeetingSources(from: current, in: String(out[split.upperBound...])
+            .trimmingCharacters(in: .whitespacesAndNewlines) + "\n")
         guard updated.hasPrefix("# ") else { throw edit("The agent's reply wasn't a summary. Nothing changed.") }
 
         var note = "Updated.", renames: [(String, String)] = []

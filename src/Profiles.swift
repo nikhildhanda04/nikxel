@@ -74,10 +74,16 @@ enum Profiles {
         try? FileManager.default.removeItem(atPath: dir + "/google/\(email).json")
     }
 
+    /// "g:<email>" / "erp:<host>" -> the active profile when it uses it (two profiles can share one Google
+    /// account or ERP), else the first profile that does.
     static func owner(source: String) -> Profile? {
-        if source.hasPrefix("g:") { let g = String(source.dropFirst(2)); return all().first { $0.google == g } }
-        if source.hasPrefix("erp:") { let e = String(source.dropFirst(4)); return all().first { $0.erp == e } }
-        return nil
+        func uses(_ p: Profile) -> Bool {
+            if source.hasPrefix("g:") { return p.google == String(source.dropFirst(2)) }
+            if source.hasPrefix("erp:") { return p.erp == String(source.dropFirst(4)) }
+            return false
+        }
+        if let a = active, uses(a) { return a }
+        return all().first(where: uses)
     }
 
     /// Gives profile `id` (the one that started the sign-in) this Google account when it has none, so a

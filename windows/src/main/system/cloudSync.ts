@@ -153,9 +153,9 @@ export class CloudSync {
     return crypto.createHash("sha256").update(section + "\n" + what.toLowerCase()).digest("hex").slice(0, 12);
   }
 
-  /// Sends the day (minus `skip` ids; "headline" drops the headline) as kind "day". False on no token, no items (unless allowEmpty: retracts a sent day) or failed POST.
-  static async pushDay(summary: string, day: string, skip: Set<string>, stats: Record<string, number> | null = null, post: Poster = CloudSync.httpPost, allowEmpty = false): Promise<boolean> {
-    const tok = CloudSync.token();
+  /// Sends the day (minus `skip` ids; "headline" drops the headline) as kind "day" with `tok`: the device token of the
+  /// org it was opened for, taken when the request started. False on no token, no items (unless allowEmpty: retracts a sent day) or failed POST.
+  static async pushDay(tok: string | null, summary: string, day: string, skip: Set<string>, stats: Record<string, number> | null = null, post: Poster = CloudSync.httpPost, allowEmpty = false): Promise<boolean> {
     if (!tok) return false;
     const { headline, items: all } = CloudSync.dayItems(summary);
     const items = all.filter((i) => !skip.has(i.id)).map(({ source: _s, ...rest }) => rest); // source is local, never sent
@@ -297,9 +297,9 @@ export class CloudSync {
       if (line.startsWith("- ") || line.startsWith("* ")) {
         open = false;
         let text = line.slice(2).replace(/\*\*/g, "");
-        const tg = / \{@([^}]*)\}\s*$/.exec(text); // the source tag is kept as `source`, not part of what
+        const tg = /\{@([^}]*)\}/.exec(text); // a {@…} tag, wherever the model left it, is kept as `source`, not part of what
         const source = tg ? tg[1] : "";
-        if (tg) text = text.slice(0, tg.index);
+        text = text.replace(/[ \t]*\{@[^}]*\}/g, "");
         let type = base;
         // Any [word] tag is hidden on the daily page, so strip it here; unknown ones keep the default type.
         const tag = /^\[([a-z]+)\]\s*/.exec(text);
@@ -327,11 +327,32 @@ export class CloudSync {
     return { headline, items: out };
   }
 
-  /// Items whose source belongs to a profile other than the active one: unticked the first time a day is sent to this org.
-  /// Untagged items, and sources no profile owns, stay ticked.
-  static defaultSkip(items: DayItem[]): string[] {
+  /// Items whose source the active profile doesn't own but another profile does: unticked the first time a day is sent to
+  /// this org. `meetingSources` (the day's `<!--meeting-sources-->` marker) fails closed: when any of the day's meetings
+  /// was another profile's, untagged meeting items start unticked too (the model may have dropped their tag).
+  /// Other untagged items, and sources no profile owns, stay ticked.
+  static defaultSkip(items: DayItem[], meetingSources: string[] = []): string[] {
     const me = activeProfile()?.id;
-    return items.filter(i => i.source && profileForSource(i.source) && profileForSource(i.source)!.id !== me).map(i => i.id);
+    const other = (s: string) => { const o = s ? profileForSource(s) : undefined; return !!o && o.id !== me; };
+    const unsure = meetingSources.some(other);
+    return items.filter(i => other(i.source) || (unsure && i.section === "meetings" && !i.source)).map(i => i.id);
+  }
+
+  /// The hidden line DayLogger adds to a day's .md: every Google account the day's meetings came from
+  /// ("g:<email>"), written by the app, not the model. Empty when no meeting had one.
+  static meetingSourcesMarker(sources: string[]): string {
+    const u = [...new Set(sources)];
+    return u.length ? `\n<!--meeting-sources ${u.join(",")}-->\n` : "";
+  }
+
+  /// An edited day keeps the meeting-sources line the model may have dropped.
+  static keepMeetingSources(old: string, edited: string): string {
+    return CloudSync.meetingSources(edited).length ? edited : edited + CloudSync.meetingSourcesMarker(CloudSync.meetingSources(old));
+  }
+
+  static meetingSources(md: string): string[] {
+    const m = /<!--meeting-sources ([^>]*)-->/.exec(md);
+    return m ? m[1].split(",").map(s => s.trim()).filter(Boolean) : [];
   }
 
   /// The tiles sent with a day: meetings and their minutes from the ticked meeting items (an owner <!--stat--> marker

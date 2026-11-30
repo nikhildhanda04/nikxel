@@ -54,6 +54,8 @@ import Foundation
         let tagMd = "## ERP tasks\n- Fix bug — Done {@erp:a.com}\n## Meetings\n- Standup (30m) {@g:hi@nikxel.ai}\n"
         let tagHtml = DayPage.html(from: tagMd, daily: true)
         check(!tagHtml.contains("{@"), "DayPage never shows {@…} tags")
+        let midHtml = DayPage.html(from: "## Meetings\n- Standup {@g:hi@nikxel.ai} with Ravi (30m)\n- Sync (15m)\n<!--meeting-sources g:hi@nikxel.ai-->\n", daily: true)
+        check(!midHtml.contains("{@") && !midHtml.contains("meeting-sources") && midHtml.contains("Standup with Ravi"), "a mid-line tag and the meeting-sources line never show")
         check(tagHtml.contains("class=\"nx-stats\" data-id=\"stats\"") && tagHtml.contains("Coding and computer time"), "send bar has the stats row (id stats)")
         check(!DayPage.html(from: tagMd).contains("class=\"nx-stats\""), "not daily: no stats row")
         let mdDir = tmp + "/Documents/nikxel/meetings"
@@ -73,6 +75,9 @@ import Foundation
         check((bad?["error"] as? String) == "You switched profile. Reopen this page to send to Acme.", "send from another profile's page: switched-profile error")
         let none = PageShare.handle(req(""), later: { _ in })
         check((none?["error"] as? String)?.hasPrefix("You switched profile.") == true, "send without a profile: same error")
+        let assign = { (extra: String) in PageShare.handle("GET /assign?t=\(PageShare.token)&path=\(dailyDir)/2026-11-30.html&title=Do%20it\(extra) HTTP/1.1\r\n\r\n", later: { _ in }) }
+        check((assign("&profile=PB")?["error"] as? String) == "You switched profile. Reopen this page to assign in PA ERP.", "assign from another profile's page: switched-profile error")
+        check((assign("&profile=PA")?["error"] as? String)?.hasPrefix("You switched profile.") == false, "assign from the active profile's page passes the profile check")
 
         print(fails == 0 ? "ALL PASS" : "\(fails) FAILED"); exit(fails == 0 ? 0 : 1)
     }

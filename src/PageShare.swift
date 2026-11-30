@@ -66,7 +66,7 @@ enum PageShare {
               let re = try? NSRegularExpression(pattern: "<!--nikxel-share-->[\\s\\S]*?<!--/nikxel-share-->") else { return }
         for case let url as URL in en where url.pathExtension == "html" {
             guard let html = try? String(contentsOf: url, encoding: .utf8),
-                  html.contains("<!--nikxel-share-->"), !html.contains("<!--nxw:2-->") else { continue }
+                  html.contains("<!--nikxel-share-->"), !html.contains("<!--nxw:3-->") else { continue }
             let block = widget(editable: html.contains("nx-edit") || html.contains("nx-chat"))
             let out = re.stringByReplacingMatches(in: html, range: NSRange(html.startIndex..., in: html),
                                                   withTemplate: NSRegularExpression.escapedTemplate(for: block))
@@ -231,11 +231,13 @@ enum PageShare {
             let sentURL = file.deletingLastPathComponent().appendingPathComponent("\(stem).sent.json")
             // Sent state is per org: the active profile's. orgKey blocks (it may fetch the org), so all of it runs off the listener queue.
             let active = Profiles.active
+            // Taken now, with the org key below, so a switch while it sends can't send the day to another org.
+            let tok = active.flatMap { CloudSync.token(for: $0.id) }
             if route == "/dashboard" {
                 guard (q("profile") ?? "") == (active?.id ?? "") else {
                     return ["error": "You switched profile. Reopen this page to send to \(active?.orgName ?? "your organization")."]
                 }
-                guard CloudSync.token != nil else { return ["error": "Connect Nikxel to the dashboard first (menu → Connect to Dashboard…)"] }
+                guard tok != nil else { return ["error": "Connect Nikxel to the dashboard first (menu → Connect to Dashboard…)"] }
             }
             let md = try? String(contentsOf: file.deletingPathExtension().appendingPathExtension("md"), encoding: .utf8)
             if route == "/dashboard-state" {
@@ -244,7 +246,7 @@ enum PageShare {
                     let sent = OrgRecord.read(sentURL, org: org, legacyOrg: legacy) ?? [:]
                     let orgName = Profiles.all().first { $0.id == active?.id }?.orgName
                     later(["paired": CloudSync.token != nil, "skip": sent["skip"] as? [String] ?? [], "sentAt": sent["sentAt"] as? Double ?? NSNull(),
-                           "defaultSkip": CloudSync.defaultSkip(md.map { CloudSync.dayItems(fromDailySummary: $0).items } ?? []),
+                           "defaultSkip": CloudSync.defaultSkip(md.map { CloudSync.dayItems(fromDailySummary: $0).items } ?? [], meetingSources: md.map(CloudSync.meetingSources) ?? []),
                            "profile": active?.id ?? "", "org": orgName ?? NSNull()])
                 }
                 return nil
@@ -266,7 +268,7 @@ enum PageShare {
                 let org = ProjectShare.orgKey(active), legacy = ProjectShare.legacyOrgKey()
                 let resend = OrgRecord.read(sentURL, org: org, legacyOrg: legacy) != nil
                 if !resend, items.allSatisfy({ skip.contains($0.id) }) { return later(["error": "Nothing left to send."]) }
-                guard CloudSync.pushDay(summary: md, day: stem, skip: Set(skip), stats: stats.isEmpty ? nil : stats, allowEmpty: resend) else { return later(["error": "Couldn't reach the dashboard. Try again."]) }
+                guard CloudSync.pushDay(token: tok, summary: md, day: stem, skip: Set(skip), stats: stats.isEmpty ? nil : stats, allowEmpty: resend) else { return later(["error": "Couldn't reach the dashboard. Try again."]) }
                 OrgRecord.write(sentURL, org: org, legacyOrg: legacy, record: ["skip": skip, "sentAt": Date().timeIntervalSince1970])
                 later(["ok": true])
             }
@@ -274,8 +276,13 @@ enum PageShare {
         case "/erp":
             // Just whether Assign buttons should show. Matching + create happen
             // server-side on /assign, so the page needs no roster.
-            return ["connected": ERP.isConnected, "label": Profiles.all().count > 1 ? "Assign in \(Profiles.active?.name ?? "") ERP" : "Assign in ERP"]
+            return ["connected": ERP.isConnected, "label": Profiles.all().count > 1 ? "Assign in \(Profiles.active?.name ?? "") ERP" : "Assign in ERP",
+                    "profile": Profiles.active?.id ?? ""]
         case "/assign":
+            // The button names the profile it was drawn for; after a switch it would land in another ERP.
+            guard (q("profile") ?? "") == (Profiles.active?.id ?? "") else {
+                return ["error": "You switched profile. Reopen this page to assign in \(Profiles.active?.name ?? "this profile’s") ERP."]
+            }
             guard ERP.isConnected else { return ["error": "Connect your ERP under Connections in Nikxel first."] }
             guard ERP.hasLiveSession() else {
                 return ["error": "Your ERP session has ended. Reconnect it under Connections in Nikxel, then try again."]
@@ -343,7 +350,7 @@ enum PageShare {
 
     /// Same markup in windows/src/main/system/pageShare.ts.
     private static let widgetTemplate = #"""
-<!--nikxel-share--><!--nxw:2--><div id="nx-share"><button class="nx-btn nx-sharebtn" type="button">Share</button><div class="nx-pop" hidden>
+<!--nikxel-share--><!--nxw:3--><div id="nx-share"><button class="nx-btn nx-sharebtn" type="button">Share</button><div class="nx-pop" hidden>
 <button class="nx-copy" type="button">Copy file</button><div class="nx-or">or send on WhatsApp to</div>
 <input class="nx-q" placeholder="Search a chat or contact"><div class="nx-list"></div><div class="nx-msg"></div></div></div>
 __NIKXEL_CHAT__
@@ -755,7 +762,7 @@ li.task .nx-assign.done{background:#34c759;opacity:1}
         if(btn.classList.contains("done")){ if(btn._url) window.open(btn._url,"_blank"); return; }
         if(btn.disabled) return;
         btn.textContent="Creating…"; btn.disabled=true;
-        call("assign",{ title:title, who:who, due:parseDue(dueText) }).then(function(r){
+        call("assign",{ title:title, who:who, due:parseDue(dueText), profile:r.profile||"" }).then(function(r){
           btn.disabled=false;
           if(r && r.url){ btn._url=r.url; btn.classList.add("done"); btn.textContent="Open in ERP ✓"; window.open(r.url,"_blank"); }
           else { btn.textContent=lbl; alert((r&&r.error)||"Couldn't create the task in ERP."); }

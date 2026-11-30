@@ -142,6 +142,9 @@ test("source tags are hidden; the send bar has the stats row", () => {
   const md = "## ERP tasks\n- Fix bug — Done {@erp:a.com}\n## Meetings\n- Standup (30m) {@g:hi@nikxel.ai}\n";
   const html = DayPage.html(md, null, false, true);
   assert.doesNotMatch(html, /\{@/);
+  const mid = DayPage.html("## Meetings\n- Standup {@g:hi@nikxel.ai} with Ravi (30m)\n- Sync (15m)\n<!--meeting-sources g:hi@nikxel.ai-->\n", null, false, true);
+  assert.doesNotMatch(mid, /\{@|meeting-sources/, "a mid-line tag and the meeting-sources line never show");
+  assert.match(mid, /Standup with Ravi/);
   assert.match(html, /class="nx-stats" data-id="stats"/);
   assert.match(html, /Coding and computer time/);
   assert.doesNotMatch(DayPage.html(md, null, false, false), /class="nx-stats"/);

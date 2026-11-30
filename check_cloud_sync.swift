@@ -39,7 +39,7 @@ import Foundation
 
         Profiles.upsert(Profile(id: "A", name: "A", google: "a@x.com", erp: nil, orgId: nil, orgName: nil)); Profiles.setActive("A")
         var calls = 0
-        check(!CloudSync.pushDay(summary: md, day: "2026-11-20", skip: [], post: { _, _, _ in calls += 1; return nil }) && calls == 0, "pushDay with no token is a no-op")
+        check(!CloudSync.pushDay(token: CloudSync.token, summary: md, day: "2026-11-20", skip: [], post: { _, _, _ in calls += 1; return nil }) && calls == 0, "pushDay with no token is a no-op")
 
         check(!CloudSync.pair("123456", post: { _, _, _ in nil }), "pair fails quietly on network failure")
         let cache = tmp + "/.nikxel/projects-A.json"
@@ -58,18 +58,18 @@ import Foundation
 
         var sent: [String: Any]?; var bearer: String?
         let id0 = items[0].id
-        let r = CloudSync.pushDay(summary: md, day: "2026-11-20", skip: [id0], post: { _, b, t in sent = b; bearer = t; return Data() })
+        let r = CloudSync.pushDay(token: CloudSync.token, summary: md, day: "2026-11-20", skip: [id0], post: { _, b, t in sent = b; bearer = t; return Data() })
         let sentItems = sent?["items"] as? [[String: Any]] ?? []
         check(r && bearer == "tok123" && (sent?["kind"] as? String) == "day" && (sent?["date"] as? String) == "2026-11-20", "push body kind/date, bearer")
         check(Set(sent?.keys.map { $0 } ?? []) == ["kind", "date", "headline", "items"], "push body keys")
         check(sentItems.count == 2 && !sentItems.contains { ($0["id"] as? String) == id0 }, "skip drops item")
         check(Set((sentItems.first ?? [:]).keys) == ["id", "section", "what", "type", "minutes", "details", "project"], "item keys")
-        check(!CloudSync.pushDay(summary: md, day: "2026-11-20", skip: [], post: { _, _, _ in nil }), "failed POST -> false")
+        check(!CloudSync.pushDay(token: CloudSync.token, summary: md, day: "2026-11-20", skip: [], post: { _, _, _ in nil }), "failed POST -> false")
         let all = items.map(\.id)
         var hl: [String: Any]?, empty: [String: Any]?
-        check(!CloudSync.pushDay(summary: md, day: "d", skip: Set(all), post: { _, _, _ in Data() }), "all skipped, never sent -> false")
-        check(CloudSync.pushDay(summary: md, day: "d", skip: Set(all), allowEmpty: true, post: { _, b, _ in empty = b; return Data() }) && (empty?["items"] as? [[String: Any]])?.isEmpty == true, "allowEmpty retracts with items []")
-        _ = CloudSync.pushDay(summary: md, day: "d", skip: ["headline"], post: { _, b, _ in hl = b; return Data() })
+        check(!CloudSync.pushDay(token: CloudSync.token, summary: md, day: "d", skip: Set(all), post: { _, _, _ in Data() }), "all skipped, never sent -> false")
+        check(CloudSync.pushDay(token: CloudSync.token, summary: md, day: "d", skip: Set(all), allowEmpty: true, post: { _, b, _ in empty = b; return Data() }) && (empty?["items"] as? [[String: Any]])?.isEmpty == true, "allowEmpty retracts with items []")
+        _ = CloudSync.pushDay(token: CloudSync.token, summary: md, day: "d", skip: ["headline"], post: { _, b, _ in hl = b; return Data() })
         check((hl?["headline"] as? String) == "" && (hl?["items"] as? [[String: Any]])?.count == 3, "skip headline blanks it, keeps items")
 
         // measured stats: owner markers parse to minutes/counts; pushDay carries them, omits when nil
@@ -77,9 +77,12 @@ import Foundation
         check(sm["computer"] == 1026 && sm["coding"] == 842 && sm["meetings"] == 3, "stat markers -> minutes/counts: \(sm)")
         check(CloudSync.statMinutes("45m") == 45 && CloudSync.statMinutes("2h") == 120 && CloudSync.statMinutes("9h 7m split") == 547, "statMinutes parses h/m")
         var ws: [String: Any]?
-        _ = CloudSync.pushDay(summary: md, day: "d", skip: [], stats: ["coding": 842], post: { _, b, _ in ws = b; return Data() })
+        _ = CloudSync.pushDay(token: CloudSync.token, summary: md, day: "d", skip: [], stats: ["coding": 842], post: { _, b, _ in ws = b; return Data() })
         check((ws?["stats"] as? [String: Int]) == ["coding": 842], "pushDay includes stats")
         check(sent?["stats"] == nil, "pushDay omits stats when none")
+        var capBearer: String?
+        _ = CloudSync.pushDay(token: "captured", summary: md, day: "d", skip: [], post: { _, _, t in capBearer = t; return Data() })
+        check(capBearer == "captured" && CloudSync.token == "tok123", "pushDay sends with the token it was handed, not the live one")
 
         let mom = "# Meeting — 21 Nov\n\n## Summary\nShipped it.\n\n## Client Summary\nDear client, all good.\n### Next\n- more\n\n## Action Items\n- [ ] Ravi: fix login"
         let sb = CloudSync.meetingShareBody(mom)
@@ -169,6 +172,25 @@ import Foundation
         check(CloudSync.defaultSkip(tagged) == [tagged[1].id], "defaultSkip: only the other profile's item (untagged and own stay)")
         let ghost = CloudSync.DayItem(id: "gh", section: "meetings", what: "Ghost", type: "meeting", minutes: 5, details: [], source: "g:nobody@x.com")
         check(CloudSync.defaultSkip([ghost]) == [], "a source no profile owns is not skipped")
+        // A tag the model moved mid-line is still the source, and never shows in what.
+        let mid = CloudSync.dayItems(fromDailySummary: "## Meetings\n- Standup {@g:hi@nikxel.ai} with Ravi (30m)\n").items
+        check(mid.first?.source == "g:hi@nikxel.ai" && mid.first?.what == "Standup with Ravi", "mid-line tag: source kept, stripped from what: \(mid.first?.what ?? "")")
+        // The app's meeting-sources line fails closed when the model dropped a meeting's tag.
+        let marker = CloudSync.meetingSourcesMarker(["g:hi@nikxel.ai", "g:hi@nikxel.ai", "g:me@a.com"])
+        check(marker == "\n<!--meeting-sources g:hi@nikxel.ai,g:me@a.com-->\n" && CloudSync.meetingSources("# D\n" + marker) == ["g:hi@nikxel.ai", "g:me@a.com"], "meeting-sources marker round-trips, deduped")
+        check(CloudSync.meetingSourcesMarker([]) == "" && CloudSync.meetingSources("# D\n") == [], "no meetings with an account: no marker")
+        let dropped = CloudSync.dayItems(fromDailySummary: "## Meetings\n- Vizion sync (30m)\n## What you worked on\n- Coding 1h\n").items
+        check(CloudSync.defaultSkip(dropped, meetingSources: ["g:hi@nikxel.ai"]) == [dropped[0].id], "another profile's meeting that day: untagged meeting unticked, other work stays")
+        check(CloudSync.defaultSkip(dropped, meetingSources: ["g:nobody@x.com"]) == [] && CloudSync.defaultSkip(dropped) == [], "unowned or no sources: nothing unticked")
+        check(CloudSync.keepMeetingSources(from: "# D\n" + marker, in: "# D edited\n") == "# D edited\n" + marker
+              && CloudSync.keepMeetingSources(from: "# D\n" + marker, in: "# D\n" + marker) == "# D\n" + marker, "an edit keeps the marker the model dropped")
+        // Two profiles on one Google account: the active one owns its meetings.
+        Profiles.upsert(Profile(id: "PB2", name: "PB2", google: "hi@nikxel.ai", erp: nil, orgId: nil, orgName: nil))
+        Profiles.setActive("PB2")
+        check(Profiles.owner(source: "g:hi@nikxel.ai")?.id == "PB2" && CloudSync.defaultSkip(tagged).contains(tagged[1].id) == false, "shared account: active profile owns it, its meeting stays ticked")
+        check(CloudSync.defaultSkip(dropped, meetingSources: ["g:hi@nikxel.ai"]) == [], "shared account: its untagged meeting stays ticked")
+        Profiles.setActive("PA")
+        check(Profiles.owner(source: "g:hi@nikxel.ai")?.id == "PB", "not the active one's: first profile using it")
         let meetIds = tagged.filter { $0.section == "meetings" }.map(\.id)
         let today = ["coding": 30, "computer": 90, "messages": 4]
         let full = CloudSync.sentStats(markers: [:], items: tagged, skip: [], today: today)

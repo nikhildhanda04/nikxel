@@ -48,7 +48,8 @@ enum DayPage {
         // The type tags are for the dashboard.
         let markdown = markdown.replacingOccurrences(of: #"(?m)^(\s*[-*] )\[[a-z]+\] "#, with: "$1", options: .regularExpression)
             .replacingOccurrences(of: #"(?m)^(\s*[-*] )\[\[[^\]\n]+?\]\][ \t]*"#, with: "$1", options: .regularExpression)
-            .replacingOccurrences(of: #"(?m) \{@[^}\n]*\}[ \t]*$"#, with: "", options: .regularExpression)   // source tag (e.g. {@erp:host})
+            .replacingOccurrences(of: #"[ \t]*\{@[^}\n]*\}"#, with: "", options: .regularExpression)   // source tag (e.g. {@erp:host}), wherever it is
+            .replacingOccurrences(of: #"(?m)^<!--meeting-sources [^\n]*-->[ \t]*\n?"#, with: "", options: .regularExpression)
         let (title, sections) = NotePage.parse(markdown)
         var body = "", empty: [String] = [], side: [NotePage.Section] = []
         for s in sections where s.key != "summary" {

@@ -193,8 +193,9 @@ enum CloudSync {
         return SHA256.hash(data: Data((section + "\n" + what.lowercased()).utf8)).map { String(format: "%02x", $0) }.joined().prefix(12).description
     }
 
-    /// Sends the day (minus `skip` ids; "headline" drops the headline) as kind "day". False on no token, no items (unless allowEmpty: retracts a sent day) or failed POST.
-    static func pushDay(summary: String, day: String, skip: Set<String>, stats: [String: Int]? = nil, allowEmpty: Bool = false, post: Poster = httpPost) -> Bool {
+    /// Sends the day (minus `skip` ids; "headline" drops the headline) as kind "day" with `token`: the device token of the
+    /// org it was opened for, taken when the request started. False on no token, no items (unless allowEmpty: retracts a sent day) or failed POST.
+    static func pushDay(token: String?, summary: String, day: String, skip: Set<String>, stats: [String: Int]? = nil, allowEmpty: Bool = false, post: Poster = httpPost) -> Bool {
         guard let tok = token else { return false }
         let (headline, all) = dayItems(fromDailySummary: summary)
         let items = all.filter { !skip.contains($0.id) }.map {
@@ -334,11 +335,9 @@ enum CloudSync {
             if line.hasPrefix("- ") || line.hasPrefix("* ") {
                 open = false
                 var text = String(line.dropFirst(2)).replacingOccurrences(of: "**", with: "")
-                var source = ""   // the trailing {@…} tag is kept as `source`, not part of what
-                if let r = text.range(of: #" \{@[^}]*\}\s*$"#, options: .regularExpression) {
-                    source = String(text[r].trimmingCharacters(in: .whitespaces).dropFirst(2).dropLast())
-                    text.removeSubrange(r)
-                }
+                var source = ""   // a {@…} tag, wherever the model left it, is kept as `source`, not part of what
+                if let r = text.range(of: #"\{@[^}]*\}"#, options: .regularExpression) { source = String(text[r].dropFirst(2).dropLast()) }
+                text = text.replacingOccurrences(of: #"[ \t]*\{@[^}]*\}"#, with: "", options: .regularExpression)
                 var type = base
                 // Any [word] tag is hidden on the daily page, so strip it here; unknown ones keep the default type.
                 if let r = text.range(of: #"^\[[a-z]+\]\s*"#, options: .regularExpression) {
@@ -379,11 +378,32 @@ enum CloudSync {
         return (headline, out)
     }
 
-    /// Items whose source belongs to a profile other than the active one: unticked the first time a day is sent to this org.
-    /// Untagged items, and sources no profile owns, stay ticked.
-    static func defaultSkip(_ items: [DayItem]) -> [String] {
+    /// Items whose source the active profile doesn't own but another profile does: unticked the first time a day is sent to
+    /// this org. `meetingSources` (the day's `<!--meeting-sources-->` marker) fails closed: when any of the day's meetings
+    /// was another profile's, untagged meeting items start unticked too (the model may have dropped their tag).
+    /// Other untagged items, and sources no profile owns, stay ticked.
+    static func defaultSkip(_ items: [DayItem], meetingSources: [String] = []) -> [String] {
         let me = Profiles.active?.id
-        return items.filter { !$0.source.isEmpty && (Profiles.owner(source: $0.source).map { $0.id != me } ?? false) }.map(\.id)
+        func other(_ s: String) -> Bool { !s.isEmpty && (Profiles.owner(source: s).map { $0.id != me } ?? false) }
+        let unsure = meetingSources.contains(where: other)
+        return items.filter { other($0.source) || (unsure && $0.section == "meetings" && $0.source.isEmpty) }.map(\.id)
+    }
+
+    /// The hidden line DayLogger adds to a day's .md: every Google account the day's meetings came from
+    /// ("g:<email>"), written by the app, not the model. Empty when no meeting had one.
+    static func meetingSourcesMarker(_ sources: [String]) -> String {
+        let u = sources.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+        return u.isEmpty ? "" : "\n<!--meeting-sources \(u.joined(separator: ","))-->\n"
+    }
+
+    /// An edited day keeps the meeting-sources line the model may have dropped.
+    static func keepMeetingSources(from old: String, in new: String) -> String {
+        meetingSources(new).isEmpty ? new + meetingSourcesMarker(meetingSources(old)) : new
+    }
+
+    static func meetingSources(_ md: String) -> [String] {
+        guard let r = md.range(of: #"<!--meeting-sources [^>]*-->"#, options: .regularExpression) else { return [] }
+        return md[r].dropFirst(20).dropLast(3).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
 
     /// The tiles sent with a day: meetings and their minutes from the ticked meeting items (an owner <!--stat--> marker

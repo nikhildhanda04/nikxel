@@ -121,7 +121,8 @@ const previewJS = String.raw`
 /// `daily` (the 10pm page only): each sent item gets its CloudSync id as data-id, plus the Send bar.
 function html(markdown: string, stats: DayStats | null = null, morning = false, daily = false): string {
   const preview = daily ? previewBlock(markdown) : "";
-  markdown = markdown.replace(/^(\s*[-*] )\[[a-z]+\] /gm, "$1").replace(/^(\s*[-*] )\[\[[^\]\n]+?\]\][ \t]*/gm, "$1").replace(/ \{@[^}\n]*\}[ \t]*$/gm, ""); // the source tag (e.g. {@erp:host}), the type and project tags are for the dashboard
+  markdown = markdown.replace(/^(\s*[-*] )\[[a-z]+\] /gm, "$1").replace(/^(\s*[-*] )\[\[[^\]\n]+?\]\][ \t]*/gm, "$1").replace(/[ \t]*\{@[^}\n]*\}/g, "") // the source tag (e.g. {@erp:host}, wherever it is), the type and project tags are for the dashboard
+    .replace(/^<!--meeting-sources [^\n]*-->[ \t]*\n?/gm, "");
   const { title, sections } = parse(markdown);
   const find = (k: string) => sections.find(s => s.key === k);
 

@@ -178,9 +178,11 @@ export async function handle(url: URL): Promise<Record<string, unknown>> {
       const stem = path.basename(file).replace(/\.html$/i, ""), sentFile = path.join(path.dirname(file), `${stem}.sent.json`);
       // Sent state is per org: the active profile's.
       const active = activeProfile();
+      // Taken now, with the org key below, so a switch while it sends can't send the day to another org.
+      const tok = active ? CloudSync.tokenFor(active.id) : null;
       if (url.pathname === "/dashboard") {
         if ((q("profile") ?? "") !== (active?.id ?? "")) return { error: `You switched profile. Reopen this page to send to ${active?.orgName ?? "your organization"}.` };
-        if (!CloudSync.token()) return { error: "Connect Nikxel to the dashboard first (menu → Connect to Dashboard…)" };
+        if (!tok) return { error: "Connect Nikxel to the dashboard first (menu → Connect to Dashboard…)" };
       }
       const md = readText(file.replace(/\.html$/i, ".md"));
       const org = await ProjectShare.orgKey(active), legacy = await ProjectShare.legacyOrgKey();
@@ -188,7 +190,7 @@ export async function handle(url: URL): Promise<Record<string, unknown>> {
         const sent = (OrgRecord.read(sentFile, org, legacy) ?? {}) as { skip?: string[]; sentAt?: number };
         const orgName = allProfiles().find(x => x.id === active?.id)?.orgName ?? null;
         return { paired: CloudSync.token() !== null, skip: sent.skip ?? [], sentAt: sent.sentAt ?? null,
-          defaultSkip: CloudSync.defaultSkip(md == null ? [] : CloudSync.dayItems(md).items), profile: active?.id ?? "", org: orgName };
+          defaultSkip: CloudSync.defaultSkip(md == null ? [] : CloudSync.dayItems(md).items, md == null ? [] : CloudSync.meetingSources(md)), profile: active?.id ?? "", org: orgName };
       }
       if (md == null) return { error: "Couldn't read this day's summary." };
       const skip = (q("skip") ?? "").split(",").filter(Boolean);
@@ -205,15 +207,18 @@ export async function handle(url: URL): Promise<Record<string, unknown>> {
         if (s.messages > 0) today.messages = s.messages;
       }
       const stats = CloudSync.sentStats(CloudSync.statsFromMarkers(md), items, new Set(skip), today);
-      if (!(await CloudSync.pushDay(md, stem, new Set(skip), Object.keys(stats).length ? stats : null, undefined, resend))) return { error: "Couldn't reach the dashboard. Try again." };
+      if (!(await CloudSync.pushDay(tok, md, stem, new Set(skip), Object.keys(stats).length ? stats : null, undefined, resend))) return { error: "Couldn't reach the dashboard. Try again." };
       OrgRecord.write(sentFile, org, legacy, { skip, sentAt: Date.now() / 1000 });
       return { ok: true };
     }
     case "/erp":
       // Just whether Assign buttons should show. Matching + create happen
       // server-side on /assign, so the page needs no roster.
-      return { connected: ERP.isConnected(), label: allProfiles().length > 1 ? `Assign in ${activeProfile()?.name ?? ""} ERP` : "Assign in ERP" };
+      return { connected: ERP.isConnected(), label: allProfiles().length > 1 ? `Assign in ${activeProfile()?.name ?? ""} ERP` : "Assign in ERP",
+        profile: activeProfile()?.id ?? "" };
     case "/assign": {
+      // The button names the profile it was drawn for; after a switch it would land in another ERP.
+      if ((q("profile") ?? "") !== (activeProfile()?.id ?? "")) return { error: `You switched profile. Reopen this page to assign in ${activeProfile()?.name ?? "this profile’s"} ERP.` };
       if (!ERP.isConnected()) return { error: "Connect your ERP under Connections in Nikxel first." };
       if (!(await ERP.hasLiveSession())) return { error: "Your ERP session has ended. Reconnect it under Connections in Nikxel, then try again." };
       // The page sends the full action-item text; we make a short title and a
@@ -268,7 +273,7 @@ function migrateWidgets(): void {
       if (e.isDirectory()) { walk(full); continue; }
       if (!e.name.toLowerCase().endsWith(".html")) continue;
       const html = readText(full);
-      if (!html || !html.includes("<!--nikxel-share-->") || html.includes("<!--nxw:2-->")) continue;
+      if (!html || !html.includes("<!--nikxel-share-->") || html.includes("<!--nxw:3-->")) continue;
       const block = widget(html.includes("nx-edit") || html.includes("nx-chat"));
       // Replacer function so "$1" inside the block isn't treated specially.
       const out = html.replace(/<!--nikxel-share-->[\s\S]*?<!--\/nikxel-share-->/, () => block);
@@ -300,7 +305,7 @@ function allowedFile(p: string | null): string | null {
 // MARK: - The button
 
 /// Same markup as src/PageShare.swift.
-const widgetTemplate = String.raw`<!--nikxel-share--><!--nxw:2--><div id="nx-share"><button class="nx-btn nx-sharebtn" type="button">Share</button><div class="nx-pop" hidden>
+const widgetTemplate = String.raw`<!--nikxel-share--><!--nxw:3--><div id="nx-share"><button class="nx-btn nx-sharebtn" type="button">Share</button><div class="nx-pop" hidden>
 <button class="nx-copy" type="button">Copy file</button><div class="nx-or">or send on WhatsApp to</div>
 <input class="nx-q" placeholder="Search a chat or contact"><div class="nx-list"></div><div class="nx-msg"></div></div></div>
 __NIKXEL_CHAT__
@@ -712,7 +717,7 @@ li.task .nx-assign.done{background:#34c759;opacity:1}
         if(btn.classList.contains("done")){ if(btn._url) window.open(btn._url,"_blank"); return; }
         if(btn.disabled) return;
         btn.textContent="Creating…"; btn.disabled=true;
-        call("assign",{ title:title, who:who, due:parseDue(dueText) }).then(function(r){
+        call("assign",{ title:title, who:who, due:parseDue(dueText), profile:r.profile||"" }).then(function(r){
           btn.disabled=false;
           if(r && r.url){ btn._url=r.url; btn.classList.add("done"); btn.textContent="Open in ERP ✓"; window.open(r.url,"_blank"); }
           else { btn.textContent=lbl; alert((r&&r.error)||"Couldn't create the task in ERP."); }

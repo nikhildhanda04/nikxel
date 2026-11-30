@@ -72,12 +72,12 @@ export function unlinkGoogle(email: string): void {
   rm(p("google", `${email}.json`));
 }
 
-/// "g:<email>" / "erp:<host>" -> the first profile using it.
+/// "g:<email>" / "erp:<host>" -> the active profile when it uses it (two profiles can share one Google
+/// account or ERP), else the first profile that does.
 export function profileForSource(source: string): Profile | undefined {
-  const all = allProfiles();
-  if (source.startsWith("g:")) return all.find(x => x.google === source.slice(2));
-  if (source.startsWith("erp:")) return all.find(x => x.erp === source.slice(4));
-  return undefined;
+  const uses = (x: Profile) => source.startsWith("g:") ? x.google === source.slice(2) : source.startsWith("erp:") ? x.erp === source.slice(4) : false;
+  const act = activeProfile();
+  return act && uses(act) ? act : allProfiles().find(uses);
 }
 
 /// Gives profile `id` (the one that started the sign-in) this Google account when it has none, so a

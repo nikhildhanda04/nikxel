@@ -702,7 +702,8 @@ ${report}`;
         const projects = (await CloudSync.projects()).map(p => p.name);
         const prompt = this.summaryPrompt(report, date, projects);
         const output = TwinProfile.correct(await this.momGenerator.runPrompt(prompt, "daily-summary"))
-          + DayLogger.erpTasksSection(await ERP.tasksTouchedAll(date).catch(() => []));
+          + DayLogger.erpTasksSection(await ERP.tasksTouchedAll(date).catch(() => []))
+          + CloudSync.meetingSourcesMarker(await this.meetingSources(date));
         const file = this.summaryFile(date);
         await fs.promises.writeFile(file, output, "utf8");
         // The .md stays: it's what the WhatsApp bot's memory reads back.
@@ -782,6 +783,16 @@ ${report}`;
       }
     }
     return lines.join("\n");
+  }
+
+  /// "g:<email>" for each of the day's meetings with a known Google account, for the Send preview's
+  /// fail-closed check (CloudSync.defaultSkip): written by the app, so it can't be lost by the model.
+  private async meetingSources(date: Date): Promise<string[]> {
+    let files: string[];
+    try { files = await fs.promises.readdir(this.meetingsDir); } catch { return []; }
+    const key = dayStamp(date);
+    return files.filter(f => path.extname(f) === ".md" && NoteName.stamp(path.basename(f, ".md")).startsWith(key))
+      .map(f => GoogleSync.accountForNoteAt(path.join(this.meetingsDir, f))).filter((a): a is string => !!a).map(a => "g:" + a);
   }
 
   private async aggregateMeetings(date: Date): Promise<string> {

@@ -16,6 +16,17 @@ the first time someone opens Nikxel after updating (and again from Show me).
   meeting summary, pointing at its Push to dashboard bar.
 -->
 
+## 2026-12-01.1
+
+### Lighter while you work
+I check your WhatsApp chats for tasks every 10 minutes instead of every 2, and my background work (meeting notes, chat tasks, replies) gives way to your other apps.
+
+### Less space on your disk
+I delete a call's audio as soon as it's transcribed, and keep only the transcript and notes. Recordings left over from before are cleared too, along with the leftover copies and caches of the Chrome I use for WhatsApp.
+
+### Clearer messages when you're offline
+If I can't reach the AI, the chat says so in plain words instead of showing an error log.
+
 ## 2026-11-30.4
 
 ### Tasks from your WhatsApp chats

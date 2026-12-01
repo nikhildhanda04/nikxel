@@ -41,9 +41,10 @@ enum ChatTasks {
         For each message that asks \(user) to DO something concrete (a request, a deadline, something to send, \
         check, book or reply about), write one line exactly like this:
         <number> | <short imperative task, under 12 words>
-        Keep any date or name they gave inside the task ("Send the deck to Priya by Friday"). Greetings, chit-chat, \
-        news and "how are you" are not tasks: an empty answer is better than an invented task. Write nothing else, \
-        or NONE if there are no tasks.
+        Keep any date or name they gave inside the task ("Send the deck to Priya by Friday"). Only asks aimed at \(user): \
+        in a group, a message aimed at someone else or at everyone is not \(user)'s task. Greetings, chit-chat, news, \
+        "how are you", call invites and "join the call" are not tasks: an empty answer is better than an invented task. \
+        Never write a line for a message that isn't a task. Write nothing else, or NONE if there are no tasks.
 
         Messages:
         \(msgs.enumerated().map { "\($0.offset + 1). [\($0.element.contact)] \($0.element.text)" }.joined(separator: "\n"))
@@ -55,7 +56,8 @@ enum ChatTasks {
         raw.split(separator: "\n").compactMap { line in
             let parts = line.split(separator: "|", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
             guard parts.count == 2, let i = Int(parts[0].trimmingCharacters(in: CharacterSet(charactersIn: ". "))),
-                  (1...max(1, count)).contains(i), !parts[1].isEmpty, parts[1].uppercased() != "NONE" else { return nil }
+                  (1...max(1, count)).contains(i), !parts[1].isEmpty, parts[1].uppercased() != "NONE",
+                  !parts[1].lowercased().contains("not a task") else { return nil }
             return (i - 1, String(parts[1].prefix(200)))
         }
     }

@@ -275,6 +275,7 @@ body.dropping .convo,body.dropping #draft .card{outline:2px dashed var(--color-a
 .tk.done .t{color:var(--color-faint);text-decoration:line-through}
 .tk .meta{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 .tk .meta .link{font-size:13px;padding:2px 0}
+.tk .meta .from{font-size:13px;padding:2px 0;color:var(--color-muted)}
 .chip.me{background:var(--color-me);color:var(--color-accent-text)}
 .chip.due{background:var(--color-due);color:var(--color-due-text)}
 .people{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;margin-top:24px}
@@ -734,7 +735,7 @@ function taskRow(t) {
     (t.due ? '<span class="chip due">Due ' + esc(t.due) + '</span>' : '');
   return '<div class="tk' + (t.done ? ' done' : '') + '"><button type="button" class="box" role="checkbox" aria-checked="' + t.done + '" aria-label="Done" data-md="' + esc(t.md) + '" data-n="' + t.n + '"></button>' +
     '<div><div class="t">' + esc(t.text) + '</div><div class="meta">' + chips +
-    (t.meeting.id ? '<button type="button" class="link" data-open="' + esc(t.meeting.id) + '">' : '<span class="src">') + esc(t.meeting.title) + ' · ' + esc(when({ date: t.meeting.date, kind: 'meetings' }).split(' · ')[0]) + (t.meeting.id ? '</button>' : '</span>') + '</div></div></div>';
+    (t.meeting.id ? '<button type="button" class="link" data-open="' + esc(t.meeting.id) + '">' : '<span class="from">') + esc(t.meeting.title) + ' · ' + esc(when({ date: t.meeting.date, kind: 'meetings' }).split(' · ')[0]) + (t.meeting.id ? '</button>' : '</span>') + '</div></div></div>';
 }
 function todayCards(s) {
   var t = s.today || {}, now = Date.now() / 1000;

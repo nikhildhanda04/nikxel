@@ -20,6 +20,7 @@ import Foundation
         let p = ChatTasks.parse("1 | Send the deck by Friday\nnoise\n3. | Book the room\n9 | out of range\n2 | NONE", count: 3)
         check(p.map(\.index) == [0, 2] && p.map(\.task) == ["Send the deck by Friday", "Book the room"], "parse keeps numbered lines in range")
         check(ChatTasks.parse("NONE", count: 2).isEmpty, "NONE -> nothing")
+        check(ChatTasks.parse("1 | Join the call. (Not a task; already in call.)", count: 1).isEmpty, "a line the model calls not a task is dropped")
         check(ChatTasks.prompt([(contact: "Priya", text: "send it")], user: "Sam").contains("1. [Priya] send it"), "prompt numbers the messages")
 
         let dir = NSTemporaryDirectory() + "cct-" + UUID().uuidString

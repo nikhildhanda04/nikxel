@@ -41,9 +41,10 @@ export function prompt(msgs: { contact: string; text: string }[], user: string):
 For each message that asks ${user} to DO something concrete (a request, a deadline, something to send, ` +
     `check, book or reply about), write one line exactly like this:
 <number> | <short imperative task, under 12 words>
-Keep any date or name they gave inside the task ("Send the deck to Priya by Friday"). Greetings, chit-chat, ` +
-    `news and "how are you" are not tasks: an empty answer is better than an invented task. Write nothing else, ` +
-    `or NONE if there are no tasks.
+Keep any date or name they gave inside the task ("Send the deck to Priya by Friday"). Only asks aimed at ${user}: ` +
+    `in a group, a message aimed at someone else or at everyone is not ${user}'s task. Greetings, chit-chat, news, ` +
+    `"how are you", call invites and "join the call" are not tasks: an empty answer is better than an invented task. ` +
+    `Never write a line for a message that isn't a task. Write nothing else, or NONE if there are no tasks.
 
 Messages:
 ${msgs.map((m, i) => `${i + 1}. [${m.contact}] ${m.text}`).join("\n")}`;
@@ -56,7 +57,7 @@ export function parse(raw: string, count: number): { index: number; task: string
     const bar = line.indexOf("|");
     if (bar < 0) continue;
     const i = Number(line.slice(0, bar).replace(/[.\s]/g, "")), task = line.slice(bar + 1).trim();
-    if (Number.isInteger(i) && i >= 1 && i <= Math.max(1, count) && task && task.toUpperCase() !== "NONE") out.push({ index: i - 1, task: task.slice(0, 200) });
+    if (Number.isInteger(i) && i >= 1 && i <= Math.max(1, count) && task && task.toUpperCase() !== "NONE" && !/not a task/i.test(task)) out.push({ index: i - 1, task: task.slice(0, 200) });
   }
   return out;
 }

@@ -25,6 +25,7 @@ import { GoogleCalendarWatcher } from "./google/googleCalendarWatcher";
 import { ChatTaskBlock, GoogleSync } from "./google/googleSync";
 import { ReminderWatcher } from "./google/reminderWatcher";
 import { MeetingCoordinator } from "./recording/meetingCoordinator";
+import { pruneOldRecordings } from "./recording/audioRecorder";
 import { PendingJob } from "./recording/momGenerator";
 import { SummaryTemplates } from "./recording/summaryTemplates";
 import { UsageLog } from "./recording/usageLog";
@@ -147,6 +148,10 @@ class NikxelApp {
 
   launch(): void {
     migrateProfiles();
+    void pruneOldRecordings();
+    ChromeWhatsApp.cleanStorage();
+    // Daily too: Nikxel often runs for days without a relaunch.
+    setInterval(() => { void pruneOldRecordings(); ChromeWhatsApp.cleanStorage(); }, 86_400_000).unref();
     // A migrated or code-paired profile learns its org id and name (and drops "Personal") once online.
     void (async () => { for (const p of allProfiles()) await CloudSync.fillOrg(p.id).catch(() => {}); })();
     // Auto-replies became off by default; someone already set up had them on, so pin that.

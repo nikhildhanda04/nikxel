@@ -92,10 +92,20 @@ export function dicts(): Record<string, unknown>[] {
     meeting: { id: "", title: "WhatsApp · " + t.contact, date: stamp(t.at) } }));
 }
 
+/// Messages waiting for the next AI call: each chat's latest only.
+let pending: { contact: string; text: string }[] = [];
+let lastRun = 0;
+/// One AI call at most this often. Every 2-min poll with a new message used to start one, and on a busy
+/// WhatsApp (plus the fallback to every other installed AI tool when the first fails) that slowed the PC.
+export const INTERVAL_MS = 600_000;
+
 /// One poll's chat list: one AI call when anything new came in. `refresh` redraws the Tasks tab.
 export async function scan(chats: WAChatPreview[], refresh: () => void): Promise<void> {
-  const batch = fresh(chats).map(candidate).filter((c): c is { contact: string; text: string } => c !== null).slice(0, 30);
-  if (!Settings.waChatTasks || batch.length === 0) return;
+  for (const c of fresh(chats).map(candidate)) if (c) { pending = pending.filter(p => p.contact !== c.contact); pending.push(c); }
+  if (!Settings.waChatTasks) { pending = []; return; }
+  if (pending.length === 0 || Date.now() - lastRun < INTERVAL_MS) return;
+  const batch = pending.slice(-30);
+  pending = []; lastRun = Date.now();
   // Loaded here, not at the top: the pure parts above are tested without Electron.
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const { MOMGenerator } = require("../recording/momGenerator") as typeof import("../recording/momGenerator");

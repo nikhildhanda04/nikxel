@@ -118,3 +118,13 @@ export function prompt(context: string, history: { q: string; a: string }[], que
 export function clickDecision(moved: number, secondClick: boolean): "chat" | "none" {
   return moved < 4 && !secondClick ? "chat" : "none";
 }
+
+/// What the chat says when the AI tool fails, instead of its raw stderr. The raw text goes to debug.log.
+export function failureText(raw: string): string {
+  const s = raw.toLowerCase();
+  const offline = ["connection failed", "error sending request", "could not resolve", "enotfound", "econnrefused",
+    "econnreset", "etimedout", "getaddrinfo", "network", "offline", "failed to connect", "unable to connect"];
+  if (offline.some(w => s.includes(w))) return "I can't reach the AI right now. It looks like the internet is down. Try again once you're back online.";
+  if (s.includes("did not finish within")) return "The AI took too long to answer. Try again in a moment.";
+  return "Something went wrong getting an answer. Try again; if it keeps happening, send the log from Advanced → Logs.";
+}

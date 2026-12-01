@@ -207,11 +207,12 @@ export class MeetingCoordinator implements AudioRecorderDelegate {
       this.reportTranscribeFailure(e);
       return;
     }
-    const stuck = MeetingCoordinator.looksStuck(MeetingCoordinator.spokenWords(txtPath), durationSec);
-    if (stuck) diag("MeetingCoordinator", `transcript nearly empty for ${Math.round(durationSec / 60)} min — kept ${audioPath}`);
-    await this.generate(text, "notes", startedAt, durationSec, () => {
-      if (!stuck) fs.promises.rm(audioPath, { force: true }).catch(() => {});
-    });
+    if (MeetingCoordinator.looksStuck(MeetingCoordinator.spokenWords(txtPath), durationSec)) {
+      diag("MeetingCoordinator", `transcript nearly empty for ${Math.round(durationSec / 60)} min`);
+    }
+    // Only the transcript and summary are kept, never the audio.
+    fs.promises.rm(audioPath, { force: true }).catch(() => {});
+    await this.generate(text, "notes", startedAt, durationSec);
   }
 
   // MARK: - Meeting pipeline
@@ -235,16 +236,13 @@ export class MeetingCoordinator implements AudioRecorderDelegate {
     }
     const merged = (await MeetingCoordinator.meetHeader(meet, startedAt))
       + TwinProfile.correct(TranscriptMerger.merge(micSRT, sysSRT, meet.spans.filter(s => !MeetingCoordinator.isMe(s.name))));
-    const stuck = MeetingCoordinator.looksStuck(MeetingCoordinator.spokenWords(sysSRT) + MeetingCoordinator.spokenWords(micSRT), durationSec);
-    if (stuck) {
-      diag("MeetingCoordinator", `transcript nearly empty for ${Math.round(durationSec / 60)} min — kept ${sysPath}${micPath ? ` and ${micPath}` : ""}, ` +
-        `with the .srt and .whisper.*.log files beside them; language ${Settings.transcriptionLanguage}`);
+    if (MeetingCoordinator.looksStuck(MeetingCoordinator.spokenWords(sysSRT) + MeetingCoordinator.spokenWords(micSRT), durationSec)) {
+      diag("MeetingCoordinator", `transcript nearly empty for ${Math.round(durationSec / 60)} min; language ${Settings.transcriptionLanguage}`);
     }
-    await this.generate(merged, "meeting", startedAt, durationSec, () => {
-      if (stuck) return;
-      if (micPath) fs.promises.rm(micPath, { force: true }).catch(() => {});
-      fs.promises.rm(sysPath, { force: true }).catch(() => {});
-    });
+    // Only the transcript and summary are kept, never the audio.
+    if (micPath) fs.promises.rm(micPath, { force: true }).catch(() => {});
+    fs.promises.rm(sysPath, { force: true }).catch(() => {});
+    await this.generate(merged, "meeting", startedAt, durationSec);
   }
 
   /// "[Google Meet]" lines listing who joined, with emails from the invite. The summary prompt treats
@@ -274,7 +272,7 @@ export class MeetingCoordinator implements AudioRecorderDelegate {
 
   // MARK: - Shared generate step
 
-  private async generate(transcript: string, mode: CaptureMode, startedAt: Date, durationSec: number, cleanup: () => void): Promise<void> {
+  private async generate(transcript: string, mode: CaptureMode, startedAt: Date, durationSec: number): Promise<void> {
     let outPath: string;
     try {
       outPath = await this.momGen.generate(transcript, mode, startedAt, durationSec);
@@ -299,7 +297,6 @@ export class MeetingCoordinator implements AudioRecorderDelegate {
     this.stateMachine.triggerMomReady();
     this.notify(mode === "notes" ? "Notes ready" : "MOM ready", path.basename(outPath), outPath);
     this.showReadyCard(mode, outPath);
-    cleanup();
     // Meetings only -- a lecture or podcast has no owners and nothing to put
     // in anyone's calendar. No-ops unless the user has connected Google, and
     // always asks first.

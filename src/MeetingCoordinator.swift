@@ -160,10 +160,12 @@ class MeetingCoordinator: AudioRecorderDelegate {
                     self.reportTranscribeFailure(Transcriber.TranscriberError.failed("could not read transcript at \(txtURL.path)"))
                     return
                 }
-                let stuck = Self.looksStuck(words: Self.spokenWords(txtURL), durationSec: durationSec)
-                if stuck { cblog("MeetingCoordinator: transcript nearly empty for \(durationSec / 60) min — kept \(audioURL.path)") }
-                self.generate(transcript: text, mode: .notes, startedAt: startedAt, durationSec: durationSec,
-                              cleanup: { if !stuck { try? FileManager.default.removeItem(at: audioURL) } })
+                if Self.looksStuck(words: Self.spokenWords(txtURL), durationSec: durationSec) {
+                    cblog("MeetingCoordinator: transcript nearly empty for \(durationSec / 60) min")
+                }
+                // Only the transcript and summary are kept, never the audio.
+                try? FileManager.default.removeItem(at: audioURL)
+                self.generate(transcript: text, mode: .notes, startedAt: startedAt, durationSec: durationSec)
             }
         }
     }
@@ -206,18 +208,15 @@ class MeetingCoordinator: AudioRecorderDelegate {
             }
             let merged = Self.meetHeader(meet, at: startedAt)
                 + TwinProfile.correct(TranscriptMerger.merge(micSRT: micSRT, sysSRT: sysSRT, speakers: meet.spans.filter { !Self.isMe($0.name) }))
-            let stuck = Self.looksStuck(words: Self.spokenWords(sysSRT) + Self.spokenWords(micSRT), durationSec: durationSec)
-            if stuck {
-                cblog("MeetingCoordinator: transcript nearly empty for \(durationSec / 60) min — kept \(sysURL.path)\(micURL.map { " and \($0.path)" } ?? ""), " +
-                      "with the .srt and .whisper.*.log files beside them; model \(WhisperModel.installedPath().map { URL(fileURLWithPath: $0).lastPathComponent } ?? "none"), " +
+            if Self.looksStuck(words: Self.spokenWords(sysSRT) + Self.spokenWords(micSRT), durationSec: durationSec) {
+                cblog("MeetingCoordinator: transcript nearly empty for \(durationSec / 60) min; model \(WhisperModel.installedPath().map { URL(fileURLWithPath: $0).lastPathComponent } ?? "none"), " +
                       "language \(NikxelSettings.transcriptionLanguage)")
             }
-            self.generate(transcript: merged, mode: .meeting, startedAt: startedAt, durationSec: durationSec, cleanup: {
-                guard !stuck else { return }
-                let fm = FileManager.default
-                if let url = micURL { try? fm.removeItem(at: url) }
-                try? fm.removeItem(at: sysURL)
-            })
+            // Only the transcript and summary are kept, never the audio.
+            let fm = FileManager.default
+            if let url = micURL { try? fm.removeItem(at: url) }
+            try? fm.removeItem(at: sysURL)
+            self.generate(transcript: merged, mode: .meeting, startedAt: startedAt, durationSec: durationSec)
         }
     }
 
@@ -247,7 +246,7 @@ class MeetingCoordinator: AudioRecorderDelegate {
 
     // MARK: - Shared generate step
 
-    private func generate(transcript: String, mode: CaptureMode, startedAt: Date, durationSec: Int, cleanup: @escaping () -> Void) {
+    private func generate(transcript: String, mode: CaptureMode, startedAt: Date, durationSec: Int) {
         momGen.generate(transcript: transcript, mode: mode, startedAt: startedAt, durationSec: durationSec) { [weak self] result in
             guard let self = self else { return }
             DispatchQueue.main.async {
@@ -273,7 +272,6 @@ class MeetingCoordinator: AudioRecorderDelegate {
                     let title = mode == .notes ? "Notes ready" : "MOM ready"
                     self.notify(title: title, body: outURL.lastPathComponent, openOnTap: outURL)
                     self.showReadyCard(mode: mode, outURL: outURL)
-                    cleanup()
                     // Meetings only -- a lecture or podcast has no owners and
                     // nothing to put in anyone's calendar. No-ops unless the
                     // user has connected Google, and always asks first.

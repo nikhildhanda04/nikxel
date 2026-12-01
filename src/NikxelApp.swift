@@ -48,6 +48,11 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         Profiles.migrate()
         // A migrated or code-paired profile learns its org id and name (and drops "Personal") once online.
         DispatchQueue.global(qos: .utility).async { for p in Profiles.all() { CloudSync.fillOrg(p.id) } }
+        DispatchQueue.global(qos: .background).async { AudioRecorder.pruneOld(); ChromeBot.cleanStorage() }
+        // Daily too: Nikxel often runs for days without a relaunch.
+        Timer.scheduledTimer(withTimeInterval: 86400, repeats: true) { _ in
+            DispatchQueue.global(qos: .background).async { AudioRecorder.pruneOld(); ChromeBot.cleanStorage() }
+        }
         // Auto-replies became off by default; someone already set up had them on, so pin that.
         if UserDefaults.standard.object(forKey: "nikxel.botEnabled") == nil, NikxelSettings.onboardingCompleted {
             UserDefaults.standard.set(true, forKey: "nikxel.botEnabled")

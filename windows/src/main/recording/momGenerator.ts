@@ -361,6 +361,8 @@ export class MOMGenerator {
         cwd: lookup ? selfDir() : workspace,
         input: backend.stdin ? backend.stdin(prompt) : prompt,
         timeoutMs: timeout * 1000,
+        // Background runs (summaries, chat tasks, replies) yield to what the user is doing; only the chat is waited on.
+        low: opts.kind !== "chat",
         onStdout: d => { outSoFar += d; },
         onStderr: d => { errSoFar += d; },
       }),

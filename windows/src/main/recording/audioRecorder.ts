@@ -44,6 +44,17 @@ const SAMPLE_RATE = 16000;
 const pad = (n: number) => String(n).padStart(2, "0");
 /// Seconds in the stem so back-to-back recordings within the same minute
 /// don't collide on the WAV paths or the per-track sys/mic files.
+/// Audio is deleted once it's transcribed. What's left is a recording whose transcription failed, and
+/// files from versions that kept audio; after a day they go too (an hour of call is ~700 MB).
+export async function pruneOldRecordings(days = 1, dir = nikxelPath("recordings")): Promise<void> {
+  const cutoff = Date.now() - days * 86_400_000;
+  for (const f of await fs.promises.readdir(dir).catch(() => [] as string[])) {
+    const p = path.join(dir, f);
+    const st = await fs.promises.stat(p).catch(() => null);
+    if (st?.isFile() && st.mtimeMs < cutoff) await fs.promises.rm(p, { force: true }).catch(() => {});
+  }
+}
+
 function recordingStem(d: Date): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
 }

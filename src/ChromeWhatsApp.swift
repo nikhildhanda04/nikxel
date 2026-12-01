@@ -159,12 +159,64 @@ enum ChromeBot {
     /// Quits the bot browser (only the one on our profile, never the user's
     /// own) and waits for its debug port to close.
     static func quit() {
+        // The browser process alone first (-o, the oldest match): it closes its helpers and deletes the copy
+        // of itself it made at launch. Signalling every helper at once left that copy (~1 GB) behind.
+        pkill(["-o", "-f", "user-data-dir=\(profileDir)"])
+        var deadline = Date().addingTimeInterval(5)
+        while isPortOpen() && Date() < deadline { Thread.sleep(forTimeInterval: 0.3) }
+        guard isPortOpen() else { return }
+        pkill(["-f", "user-data-dir=\(profileDir)"])
+        deadline = Date().addingTimeInterval(5)
+        while isPortOpen() && Date() < deadline { Thread.sleep(forTimeInterval: 0.3) }
+    }
+
+    private static func pkill(_ args: [String]) {
         let kill = Process()
         kill.launchPath = "/usr/bin/pkill"
-        kill.arguments = ["-f", "user-data-dir=\(profileDir)"]
+        kill.arguments = args
         try? kill.run(); kill.waitUntilExit()
-        let deadline = Date().addingTimeInterval(5)
-        while isPortOpen() && Date() < deadline { Thread.sleep(forTimeInterval: 0.3) }
+    }
+
+    /// Chrome storage nobody needs, cleared at launch and daily (NikxelApp). Call off main.
+    /// - Leftover copies Chrome makes of itself at each launch (any Chrome, the user's too) and deletes on a clean
+    ///   quit; a killed or crashed one leaves ~1 GB in the temp folder. Only copies older than every running Chrome go.
+    /// - The bot profile's caches, only while its browser is closed. The WhatsApp login (IndexedDB, Local Storage) stays.
+    static func cleanStorage() {
+        let fm = FileManager.default
+        let clones = fm.temporaryDirectory.deletingLastPathComponent().appendingPathComponent("X/com.google.Chrome.code_sign_clone")
+        let oldestRunning = chromeStartTimes().min() ?? Date()
+        var freed = 0
+        for url in (try? fm.contentsOfDirectory(at: clones, includingPropertiesForKeys: [.creationDateKey])) ?? [] {
+            guard let d = try? url.resourceValues(forKeys: [.creationDateKey]).creationDate,
+                  d < oldestRunning.addingTimeInterval(-60), (try? fm.removeItem(at: url)) != nil else { continue }
+            freed += 1
+        }
+        if !isPortOpen() {
+            for sub in ["Default/Cache", "Default/Code Cache", "Default/GPUCache", "GraphiteDawnCache", "GrShaderCache", "ShaderCache",
+                        "component_crx_cache", "optimization_guide_model_store", "WasmTtsEngine"] {
+                try? fm.removeItem(atPath: profileDir + "/" + sub)
+            }
+        }
+        if freed > 0 { cblog("ChromeBot: removed \(freed) leftover Chrome copies") }
+    }
+
+    /// When each running Google Chrome (the browser process, not its helpers) started.
+    private static func chromeStartTimes() -> [Date] {
+        let p = Process(), out = Pipe()
+        p.launchPath = "/bin/ps"
+        p.arguments = ["-axo", "lstart=,comm="]
+        p.standardOutput = out
+        guard (try? p.run()) != nil else { return [] }
+        let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        p.waitUntilExit()
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "EEE MMM d HH:mm:ss yyyy"
+        return text.split(separator: "\n").compactMap { line in
+            guard line.hasSuffix("/Contents/MacOS/Google Chrome") else { return nil }
+            let words = line.split(separator: " ", omittingEmptySubsequences: true)
+            return words.count > 5 ? f.date(from: words.prefix(5).joined(separator: " ")) : nil
+        }
     }
 
     @discardableResult
@@ -205,6 +257,8 @@ enum ChromeBot {
             "--disable-sync",
             "--disable-default-apps",
             "--no-pings",
+            // Chrome's HTTP cache grew to ~300 MB for one tab; 50 MB holds what WhatsApp reuses.
+            "--disk-cache-size=52428800",
             // No spare renderer kept warm for a next tab that never comes.
             "--disable-features=Translate,MediaRouter,OptimizationHints,OptimizationGuideModelDownloading,AutofillServerCommunication,SpareRendererForSitePerProcess",
             // An app window: WhatsApp on its own, no tabs or address bar --

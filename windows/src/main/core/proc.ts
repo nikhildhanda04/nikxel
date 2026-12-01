@@ -1,5 +1,6 @@
 import { spawn, SpawnOptions, ChildProcess } from "child_process";
 import * as fs from "fs";
+import * as os from "os";
 import * as path from "path";
 import { HOME, isWin } from "./paths";
 
@@ -27,6 +28,8 @@ export interface RunOptions {
   /// Called with each stdout chunk as it arrives.
   onStdout?: (chunk: string) => void;
   onStderr?: (chunk: string) => void;
+  /// Below-normal priority, so the user's foreground apps win the CPU.
+  low?: boolean;
 }
 
 export interface RunResult {
@@ -162,6 +165,7 @@ export function run(bin: string, args: string[], opts: RunOptions = {}): Promise
     let child: ChildProcess;
     try {
       child = spawnProcess(bin, args, { cwd: opts.cwd, env: opts.env, stdio: ["pipe", "pipe", "pipe"] });
+      if (opts.low && child.pid) try { os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* already gone */ }
     } catch (e) {
       resolve({ code: null, stdout: "", stderr: String(e), timedOut: false, error: e as Error });
       return;

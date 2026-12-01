@@ -81,6 +81,18 @@ enum ChatContext {
         moved < 4 && !secondClick ? .chat : .none
     }
 
+    /// What the chat says when the AI tool fails, instead of its raw stderr. The raw text goes to debug.log.
+    static func failureText(_ raw: String) -> String {
+        let s = raw.lowercased()
+        let offline = ["connection failed", "error sending request", "could not resolve", "enotfound", "econnrefused",
+                       "econnreset", "etimedout", "getaddrinfo", "network", "offline", "failed to connect", "unable to connect"]
+        if offline.contains(where: s.contains) {
+            return "I can't reach the AI right now. It looks like the internet is down. Try again once you're back online."
+        }
+        if s.contains("did not finish within") { return "The AI took too long to answer. Try again in a moment." }
+        return "Something went wrong getting an answer. Try again; if it keeps happening, send the log from Advanced → Logs."
+    }
+
     /// How the chat finds out about Nikxel itself and the user's files: it looks them up (SelfKnowledge)
     /// rather than reading a fixed guide. Mirrors windows/src/main/system/chatContext.ts.
     static func selfOrientation(selfDir: String, documentsDir: String) -> String {

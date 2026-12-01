@@ -151,8 +151,8 @@ final class ChatSession {
             } catch MOMGenerator.MOMError.agentNotFound {
                 finish("Connect Claude in Settings to use chat.", answered: false)
             } catch {
-                cblog("ChatSession: \(context.count) chars of context, failed")
-                finish("⚠︎ \(error)", answered: false)
+                cblog("ChatSession: \(context.count) chars of context, failed — \(error)")
+                finish("⚠︎ " + ChatContext.failureText("\(error)"), answered: false)
             }
         }
     }
@@ -197,7 +197,8 @@ final class ChatSession {
         } catch MOMGenerator.MOMError.agentNotFound {
             return "Connect Claude in Settings to use chat."
         } catch {
-            return "⚠︎ \(error)"
+            cblog("ChatSession: ERP task draft failed — \(error)")
+            return "⚠︎ " + ChatContext.failureText("\(error)")
         }
         guard let draft = ERP.parseTaskDraft(draftReply) else {
             return "I couldn't turn that into a task. Try naming what to do, e.g. “make a task to send Piyush the invoice by Friday”."

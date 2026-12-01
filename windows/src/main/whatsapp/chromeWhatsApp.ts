@@ -73,6 +73,14 @@ function safeParse<T>(json: string | null, fallback: T): T {
   try { return JSON.parse(json) as T; } catch { return fallback; }
 }
 
+/// WhatsApp's HTTP and compiled-code caches, cleared at launch and daily (main.ts). They grew to ~500 MB
+/// for one page; the login (IndexedDB, Local Storage) is untouched. Safe while the page is open.
+function cleanStorage(): void {
+  const ses = session.fromPartition(PARTITION);
+  void ses.clearCache().catch(() => {});
+  void ses.clearCodeCaches({}).catch(() => {});
+}
+
 // MARK: - Nikxel's own WhatsApp window
 
 /// The Mac app launched a SEPARATE Chrome with `--remote-debugging-port` and
@@ -198,6 +206,7 @@ function showWindow(w: BrowserWindow): void {
 /// All WhatsApp Web interaction goes through one CDP connection to the
 /// WhatsApp window. No focus stealing; no clipboard hijack; no screen-coord math.
 export const ChromeWhatsApp = {
+  cleanStorage,
   /// The bot started or stopped polling: lift or restore background throttling.
   setLive(on: boolean): void {
     if (live === on) return;

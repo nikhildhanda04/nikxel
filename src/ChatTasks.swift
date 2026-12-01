@@ -97,11 +97,21 @@ enum ChatTasks {
         }
     }
 
+    /// Messages waiting for the next AI call: each chat's latest only.
+    private static var pending: [(contact: String, text: String)] = []
+    private static var lastRun = Date.distantPast
+    /// One AI call at most this often. Every 2-min poll with a new message used to start one, and on a busy
+    /// WhatsApp (plus the fallback to every other installed AI tool when the first fails) that slowed the Mac.
+    static let interval: TimeInterval = 600
+
     /// One poll's chat list. Blocking (one AI call when anything new came in); call on the logger's queue.
     static func scan(_ chats: [WAChatPreview]) {
-        let batch = Array(fresh(chats).compactMap(candidate).prefix(30))
-        guard NikxelSettings.waChatTasks, !batch.isEmpty,
-              let raw = try? agent.runPrompt(prompt(batch, user: NikxelSettings.userName), kind: "chat-tasks", claudeModel: "haiku", timeout: 60)
+        for c in fresh(chats).compactMap(candidate) { pending.removeAll { $0.contact == c.contact }; pending.append(c) }
+        guard NikxelSettings.waChatTasks else { pending = []; return }
+        guard !pending.isEmpty, Date().timeIntervalSince(lastRun) >= interval else { return }
+        let batch = Array(pending.suffix(30))
+        pending = []; lastRun = Date()
+        guard let raw = try? agent.runPrompt(prompt(batch, user: NikxelSettings.userName), kind: "chat-tasks", claudeModel: "haiku", timeout: 60)
         else { return }
         var added = false
         for (i, task) in parse(raw, count: batch.count) where add(contact: batch[i].contact, text: task) {

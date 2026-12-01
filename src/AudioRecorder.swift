@@ -452,6 +452,18 @@ class AudioRecorder: NSObject {
         sysFrames += Int64(fc)
     }
 
+    /// Audio is deleted once it's transcribed. What's left is a recording whose transcription failed, and
+    /// files from versions that kept audio; after a day they go too (an hour of call is ~700 MB). Call off main.
+    static func pruneOld(days: Double = 1) {
+        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".nikxel/recordings", isDirectory: true)
+        let cutoff = Date().addingTimeInterval(-days * 86400)
+        for url in (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {
+            if let d = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, d < cutoff {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+    }
+
     private func makeOutputURL() -> URL {
         let dir = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".nikxel/recordings", isDirectory: true)

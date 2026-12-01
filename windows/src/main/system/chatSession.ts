@@ -4,7 +4,7 @@ import { cblog } from "../core/diag";
 import { Settings } from "../core/settings";
 import { documentsRoot } from "../core/paths";
 import { MOMError, MOMGenerator } from "../recording/momGenerator";
-import { CAP, build, localBlocks, openTarget, projectBlocks, prompt } from "./chatContext";
+import { CAP, build, failureText, localBlocks, openTarget, projectBlocks, prompt } from "./chatContext";
 import * as SummaryLibrary from "./summaryLibrary";
 import { CloudSync } from "./cloudSync";
 import * as ERP from "./erp";
@@ -149,8 +149,8 @@ export class ChatSession {
       return finish(a, true);
     } catch (e) {
       if (e instanceof MOMError && e.kind === "agentNotFound") return finish("Connect Claude in Settings to use chat.", false);
-      cblog(`ChatSession: ${context.length} chars of context, failed`);
-      return finish("⚠︎ " + (e as Error).message, false);
+      cblog(`ChatSession: ${context.length} chars of context, failed — ${(e as Error).message}`);
+      return finish("⚠︎ " + failureText((e as Error).message), false);
     }
   }
 
@@ -163,7 +163,9 @@ export class ChatSession {
     try {
       draftReply = await agent.runPrompt(ERP.taskDraftPrompt(request, context, today), "erp-task", "haiku", 30);
     } catch (e) {
-      return e instanceof MOMError && e.kind === "agentNotFound" ? "Connect Claude in Settings to use chat." : "⚠︎ " + (e as Error).message;
+      if (e instanceof MOMError && e.kind === "agentNotFound") return "Connect Claude in Settings to use chat.";
+      cblog(`ChatSession: ERP task draft failed — ${(e as Error).message}`);
+      return "⚠︎ " + failureText((e as Error).message);
     }
     const draft = ERP.parseTaskDraft(draftReply);
     if (!draft) return "I couldn't turn that into a task. Try naming what to do, e.g. “make a task to send Piyush the invoice by Friday”.";

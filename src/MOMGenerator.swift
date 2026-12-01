@@ -418,6 +418,8 @@ class MOMGenerator {
         let extraPaths = ["/opt/homebrew/bin", "\(NSHomeDirectory())/.claude/local", "\(NSHomeDirectory())/.opencode/bin", "\(NSHomeDirectory())/.local/bin", "/usr/local/bin", "/opt/local/bin"]
         env["PATH"] = (extraPaths + [env["PATH"] ?? ""]).filter { !$0.isEmpty }.joined(separator: ":")
         task.environment = env
+        // Background runs (summaries, chat tasks, replies) yield to what the user is doing; only the chat is waited on.
+        task.qualityOfService = kind == "chat" ? .userInitiated : .utility
         task.standardInput = inPipe
         task.standardOutput = outPipe
         task.standardError = errPipe

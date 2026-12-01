@@ -4,7 +4,7 @@ import * as assert from "node:assert/strict";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
-import { localBlocks, projectBlocks, build, prompt, clickDecision, openTarget, Block, CAP } from "../main/system/chatContext";
+import { localBlocks, projectBlocks, build, prompt, clickDecision, openTarget, failureText, Block, CAP } from "../main/system/chatContext";
 import { selfDir } from "../main/system/selfKnowledge";
 import { claudeArgs } from "../main/recording/momGenerator";
 
@@ -83,4 +83,13 @@ test("ChatContext: the chat looks Nikxel up instead of a fixed guide", () => {
   assert.equal(on[on.indexOf("--allowed-tools") + 1], "");   // no allow rule: reads outside the two folders are refused
   assert.ok(on.includes("C:\\Users\\a b\\.nikxel\\self") && on.includes("/d") && on.filter(a => a === "--add-dir").length === 2);
   for (const f of ["--setting-sources", "--strict-mcp-config", "--no-session-persistence", "--disable-slash-commands"]) assert.ok(on.includes(f), f);
+});
+
+test("failureText: offline, slow and anything else read as plain words, never raw stderr", () => {
+  assert.match(failureText("ERROR codex_models_manager::manager: failed to refresh available models: Connection failed: error sending request"), /internet is down/);
+  assert.match(failureText("getaddrinfo ENOTFOUND api.anthropic.com"), /internet is down/);
+  assert.match(failureText("claude did not finish within 60 s and was killed."), /too long/);
+  const other = failureText("exit 1: weird");
+  assert.match(other, /Advanced → Logs/);
+  assert.ok(!other.includes("weird"));
 });

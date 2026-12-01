@@ -524,12 +524,15 @@ export class MOMGenerator {
   }
 }
 
-/// Claude Code's flags. Without `lookup` it gets no tools at all. With it, only Read, Grep and Glob exist (no
-/// shell), and with no allow rule they work only inside the working folder and the --add-dirs: a read anywhere
-/// else (~/.nikxel's sign-ins, say) needs a permission prompt, which -p refuses. Port of MOMGenerator.claudeArgs.
+/// Claude Code's flags. Without `lookup` it gets no tools at all. With it (the chat) it reads anything and runs
+/// only the read-only commands in CHAT_COMMANDS; anything else would need a permission prompt, which -p refuses.
+/// Windows has no sandbox-exec, so this list is the guard the Mac gets from its sandbox. Port of MOMGenerator.claudeArgs.
+const CHAT_COMMANDS = ["git log", "git show", "git diff", "git status", "git branch", "git remote", "ls", "dir", "cat", "head",
+  "tail", "wc", "ps", "tasklist", "date", "pwd"];
 export function claudeArgs(lookup: boolean, selfDir: string, documentsDir: string): string[] {
-  return ["-p", ...(lookup ? ["--tools", "Read,Grep,Glob"] : []), "--allowed-tools", "",
+  const allowed = ["Read", "Grep", "Glob", ...CHAT_COMMANDS.map(c => `Bash(${c}:*)`)].join(",");
+  return ["-p", ...(lookup ? ["--tools", "Bash,Read,Grep,Glob"] : []), "--allowed-tools", lookup ? allowed : "",
     "--setting-sources", "", "--strict-mcp-config",
     "--disable-slash-commands", "--no-session-persistence",
-    "--output-format", "json", ...(lookup ? ["--add-dir", selfDir, "--add-dir", documentsDir] : [])];
+    "--output-format", "json", ...(lookup ? ["--add-dir", HOME, "--add-dir", selfDir, "--add-dir", documentsDir] : [])];
 }

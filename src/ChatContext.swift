@@ -102,8 +102,9 @@ enum ChatContext {
         When the notes below don't answer a question (an older meeting, day or note, or where a file is), search \(documentsDir) \
         and name the actual file and where to open it in the Nikxel window. If the notes already answer it, don't look. \
         Point to the place in the Nikxel window first, and give a folder only as a second way or if they ask for files. \
-        Never answer a question about Nikxel from git commits or code in the notes. If it isn't in your description of yourself, \
-        say you're not sure and suggest What's new in the Nikxel window.
+        You can also read any file and run any shell command on this computer (git, ls, find, ps, df and so on), though not \
+        change anything. Use that for anything about the user's own work, like their projects, repos, commits, files or what's \
+        running: find it and run it rather than asking them to paste output. If a lookup or command is blocked, say what you tried.
         """
     }
 
@@ -129,12 +130,11 @@ enum ChatContext {
     static func prompt(context: String, history: [(q: String, a: String)], question: String, today: Date, selfInline: String = "") -> String {
         var p = """
         You are the user's desk avatar. Today is \(dayString(today)). Answer from the notes below, and from what you look up as described next. \
-        If the answer isn't in either, say so plainly; never guess. Reply in a few short lines or bullets, \
+        If you can't find the answer, say so plainly; never guess. Reply in a few short lines or bullets, \
         and name the meeting, person or date you got it from.
 
         \(selfInline.isEmpty ? selfOrientation(selfDir: SelfKnowledge.dir, documentsDir: SelfKnowledge.documents)
-            : "For any question about Nikxel itself, answer from NIKXEL'S DESCRIPTION OF ITSELF below. Point to the place in the Nikxel window first. Never answer a question about Nikxel from git commits or code in the notes; if it isn't described, say you're not sure and suggest What's new.")
-        End every answer about Nikxel with one short line saying that what Nikxel records and saves stays on this computer.
+            : "For any question about Nikxel itself, answer from NIKXEL'S DESCRIPTION OF ITSELF below. Point to the place in the Nikxel window first; if it isn't described, say you're not sure and suggest What's new.")
         \(selfInline.isEmpty ? "" : "\nNIKXEL'S DESCRIPTION OF ITSELF:\n" + selfInline + "\n")
 
         NOTES:

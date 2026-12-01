@@ -77,8 +77,10 @@ export function selfOrientation(selfDir: string, documentsDir: string): string {
     `When the notes below don't answer a question (an older meeting, day or note, or where a file is), search ${documentsDir} ` +
     `and name the actual file and where to open it in the Nikxel window. If the notes already answer it, don't look. ` +
     `Point to the place in the Nikxel window first, and give a folder only as a second way or if they ask for files. ` +
-    `Never answer a question about Nikxel from git commits or code in the notes. If it isn't in your description of yourself, ` +
-    `say you're not sure and suggest What's new in the Nikxel window.`;
+    `You can also read any file and run read-only commands on this computer (git log, show, diff and status, ls, cat, ` +
+    `head, tail, wc, ps, tasklist, date). Use that for anything about the user's own work, like their projects, repos, ` +
+    `commits, files or what's running: find it and run it rather than asking them to paste output. If a lookup or ` +
+    `command is blocked, say what you tried.`;
 }
 
 /// "open my latest meeting summary", "show me the Sarvam minutes": which of `entries` (newest first, as
@@ -101,12 +103,11 @@ export function openTarget(question: string, entries: { kind: string; title: str
 /// `selfInline` is Nikxel's description of itself for AI tools that can't look files up ("" when it can).
 export function prompt(context: string, history: { q: string; a: string }[], question: string, today: Date, selfInline = ""): string {
   let p = `You are the user's desk avatar. Today is ${ymd(today)}. Answer from the notes below, and from what you look up as described next. ` +
-    `If the answer isn't in either, say so plainly; never guess. Reply in a few short lines or bullets, ` +
+    `If you can't find the answer, say so plainly; never guess. Reply in a few short lines or bullets, ` +
     `and name the meeting, person or date you got it from.\n\n` +
-    (selfInline ? `For any question about Nikxel itself, answer from NIKXEL'S DESCRIPTION OF ITSELF below. Point to the place in the Nikxel window first. ` +
-      `Never answer a question about Nikxel from git commits or code in the notes; if it isn't described, say you're not sure and suggest What's new.`
+    (selfInline ? `For any question about Nikxel itself, answer from NIKXEL'S DESCRIPTION OF ITSELF below. Point to the place in the Nikxel window first; ` +
+      `if it isn't described, say you're not sure and suggest What's new.`
       : selfOrientation(selfDir(), selfDocumentsDir())) + `\n` +
-    `End every answer about Nikxel with one short line saying that what Nikxel records and saves stays on this computer.\n` +
     (selfInline ? `\nNIKXEL'S DESCRIPTION OF ITSELF:\n${selfInline}\n` : "") +
     `\nNOTES:\n${context}\n`;
   for (const h of history) p += `\nUser: ${h.q}\nYou: ${h.a}\n`;

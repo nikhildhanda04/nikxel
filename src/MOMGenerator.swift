@@ -364,15 +364,49 @@ class MOMGenerator {
         }
     }
 
-    /// Claude Code's flags. Without `lookup` it gets no tools at all. With it, only Read, Grep and Glob exist
-    /// (no shell), and with no allow rule they work only inside the working folder and the `--add-dir`s:
-    /// a read anywhere else (~/.nikxel's sign-ins, say) needs a permission prompt, which -p refuses.
+    /// Claude Code's flags. Without `lookup` it gets no tools at all. With it (the chat) it can read anything and
+    /// run any shell command: git log, ls, ps... It can't change anything because the whole run sits in
+    /// `chatSandbox`, which macOS enforces on Claude and everything it starts.
     static func claudeArgs(lookup: Bool, selfDir: String, documentsDir: String) -> [String] {
-        ["-p"] + (lookup ? ["--tools", "Read,Grep,Glob"] : []) + ["--allowed-tools", "",
+        let tools = "Bash,Read,Grep,Glob"
+        return ["-p"] + (lookup ? ["--tools", tools] : []) + ["--allowed-tools", lookup ? tools : "",
          "--setting-sources", "", "--strict-mcp-config",
          "--disable-slash-commands", "--no-session-persistence",
-         "--output-format", "json"] + (lookup ? ["--add-dir", selfDir, "--add-dir", documentsDir] : [])
+         "--output-format", "json"] + (lookup ? ["--add-dir", NSHomeDirectory(), "--add-dir", selfDir, "--add-dir", documentsDir] : [])
     }
+
+    /// The chat's macOS sandbox (sandbox-exec): reads and commands anywhere, writes only to the run's folder and
+    /// Claude's own state, and no reads of sign-ins and keys (SSH, Nikxel's Google/ERP/cloud tokens, browser
+    /// cookies, Messages), so a crafted WhatsApp message or email in the notes can neither change nor leak them.
+    static let chatSandbox = #"""
+    (version 1)
+    (allow default)
+    (deny file-write*)
+    (allow file-write*
+      (subpath (param "RUN"))
+      (subpath (string-append (param "HOME") "/.claude"))
+      (regex (string-append "^" (param "HOME") "/\\.claude\\.json"))
+      (subpath (string-append (param "HOME") "/Library/Caches"))
+      (subpath (string-append (param "HOME") "/.cache"))
+      (subpath (string-append (param "HOME") "/.local/state"))
+      (subpath (string-append (param "HOME") "/.local/share/claude"))
+      (subpath "/private/tmp") (subpath "/private/var/folders") (subpath "/dev"))
+    (deny file-read*
+      (subpath (string-append (param "HOME") "/.ssh"))
+      (subpath (string-append (param "HOME") "/.aws"))
+      (subpath (string-append (param "HOME") "/.gnupg"))
+      (subpath (string-append (param "HOME") "/.config/gh"))
+      (literal (string-append (param "HOME") "/.netrc"))
+      (subpath (string-append (param "HOME") "/.nikxel/google"))
+      (regex (string-append "^" (param "HOME") "/\\.nikxel/google_"))
+      (subpath (string-append (param "HOME") "/.nikxel/cloud"))
+      (subpath (string-append (param "HOME") "/.nikxel/erp"))
+      (literal (string-append (param "HOME") "/.nikxel/share_token"))
+      (subpath (string-append (param "HOME") "/.nikxel/chrome-profile"))
+      (subpath (string-append (param "HOME") "/Library/Cookies"))
+      (subpath (string-append (param "HOME") "/Library/Messages"))
+      (subpath (string-append (param "HOME") "/Library/Application Support/Google/Chrome")))
+    """#
 
     /// Runs `body` on the connected agent, then on each other installed one
     /// until one succeeds -- so a Claude that hit its weekly limit hands the
@@ -409,11 +443,17 @@ class MOMGenerator {
         let errPipe = Pipe()
 
         let task = Process()
-        task.executableURL = URL(fileURLWithPath: binary)
+        // The chat runs in chatSandbox; without sandbox-exec it falls back to Read/Grep/Glob and no shell.
+        let sandboxed = lookup && FileManager.default.isExecutableFile(atPath: "/usr/bin/sandbox-exec")
+        task.executableURL = URL(fileURLWithPath: sandboxed ? "/usr/bin/sandbox-exec" : binary)
         if lookup { for d in [SelfKnowledge.dir, SelfKnowledge.documents] { try? FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true) } }
         task.currentDirectoryURL = lookup ? URL(fileURLWithPath: SelfKnowledge.dir) : workspace
-        task.arguments = (lookup ? MOMGenerator.claudeArgs(lookup: true, selfDir: SelfKnowledge.dir, documentsDir: SelfKnowledge.documents) : backend.buildArgs(prompt))
+        var args = (lookup ? MOMGenerator.claudeArgs(lookup: true, selfDir: SelfKnowledge.dir, documentsDir: SelfKnowledge.documents) : backend.buildArgs(prompt))
             + (agent == .claude && claudeModel != nil ? ["--model", claudeModel!] : [])
+        if lookup && !sandboxed, let i = args.firstIndex(of: "--tools") {   // no sandbox, no shell
+            args[i + 1] = "Read,Grep,Glob"; if let j = args.firstIndex(of: "--allowed-tools") { args[j + 1] = "" }
+        }
+        task.arguments = sandboxed ? ["-p", MOMGenerator.chatSandbox, "-D", "HOME=" + NSHomeDirectory(), "-D", "RUN=" + workspace.path, binary] + args : args
         var env = ProcessInfo.processInfo.environment
         let extraPaths = ["/opt/homebrew/bin", "\(NSHomeDirectory())/.claude/local", "\(NSHomeDirectory())/.opencode/bin", "\(NSHomeDirectory())/.local/bin", "/usr/local/bin", "/opt/local/bin"]
         env["PATH"] = (extraPaths + [env["PATH"] ?? ""]).filter { !$0.isEmpty }.joined(separator: ":")

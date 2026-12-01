@@ -16,6 +16,21 @@ the first time someone opens Nikxel after updating (and again from Show me).
   meeting summary, pointing at its Push to dashboard bar.
 -->
 
+## 2026-12-01.2
+
+### Ticking a task feels like finishing it
+Tick a task in **Tasks** and it's struck through, then rolls into **Done**.
+tour: tasks | Tick it off | Tick a task and watch it go into Done.
+
+### WhatsApp tasks tick themselves
+When a chat shows a task is done, like you saying “sent it” or them saying “got it”, I tick it for you.
+
+### Only real to-dos from your chats
+I only add a task when someone asks you for something specific: to send, fix, book, pay or decide something. Calls, “reply to them”, links to look at and asks meant for someone else stay out.
+
+### Tidier pages
+Suggested automations and the tasks list look right again.
+
 ## 2026-12-01.1
 
 ### Lighter while you work

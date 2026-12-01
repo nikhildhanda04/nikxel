@@ -97,7 +97,7 @@ final class OnboardingWindowController: NSWindowController, WKScriptMessageHandl
 
         let config = WKWebViewConfiguration()
         PageAssets.install(into: config.userContentController)
-        web = WKWebView(frame: .zero, configuration: config)
+        web = EditableWebView(frame: .zero, configuration: config)
         super.init(window: window)
         config.userContentController.add(self, name: "nx")
         web.navigationDelegate = self

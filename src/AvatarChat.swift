@@ -42,7 +42,7 @@ final class AvatarChat: NSObject, NSWindowDelegate, WKScriptMessageHandler {
         let config = WKWebViewConfiguration()
         config.userContentController.addUserScript(WKUserScript(
             source: "var startRecording = \(recording()); var flip = \(flip);", injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        web = WKWebView(frame: .zero, configuration: config)
+        web = EditableWebView(frame: .zero, configuration: config)
         super.init()
         config.userContentController.add(self, name: "nx")
 
@@ -109,6 +109,9 @@ final class AvatarChat: NSObject, NSWindowDelegate, WKScriptMessageHandler {
         switch type {
         case "close":
             window.close()
+        case "copy":
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
         case "hit":
             hits = (body["rects"] as? [[Double]] ?? []).filter { $0.count == 4 }.map { NSRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3]) }
         case "send":
@@ -174,6 +177,11 @@ body{display:flex;flex-direction:column;padding:6px 10px 10px;color:var(--fg);fo
 .msg.md .h{display:block;font-weight:650;margin:5px 0 2px}.msg.md .h:first-child{margin-top:0}
 body.flip .bot{align-self:flex-end;border-bottom-left-radius:18px;border-bottom-right-radius:6px}
 body.flip .me{align-self:flex-start;border-bottom-right-radius:18px;border-bottom-left-radius:6px}
+.bot.md{position:relative}
+.cp{position:absolute;top:6px;right:8px;border:1px solid var(--rim);background:var(--glass);color:var(--muted);font:500 11px/1 system-ui,-apple-system,"Segoe UI",sans-serif;padding:4px 8px;border-radius:999px;cursor:pointer;opacity:0;transition:opacity .15s;box-shadow:var(--shade);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
+.bot.md:hover .cp,.cp:focus-visible{opacity:1}
+.cp:hover{color:var(--fg)}
+body.flip .cp{right:auto;left:8px}
 .dots{display:inline-flex;gap:4px;padding:4px 0}
 .dots i{width:6px;height:6px;border-radius:50%;background:var(--muted);animation:bob 1.1s infinite}
 .dots i:nth-child(2){animation-delay:.15s}.dots i:nth-child(3){animation-delay:.3s}
@@ -209,6 +217,7 @@ function ask(type, text) {
 var api = {
   send: function (t) { return ask("send", t); },
   close: function () { webkit.messageHandlers.nx.postMessage({ type: "close" }); },
+  copy: function (t) { webkit.messageHandlers.nx.postMessage({ type: "copy", text: t }); },
   micStart: function () { return ask("mic").then(function (r) { return r === "recording"; }); },
   micStop: function () { return ask("mic"); },
   hit: function (r) { webkit.messageHandlers.nx.postMessage({ type: "hit", rects: r }); }
@@ -237,8 +246,25 @@ function typing(label) {
   return d;
 }
 \#(AvatarChat.markdownJS)
-function settle(d, text) { d.className = "msg bot md"; d.innerHTML = md(text); log.scrollTop = log.scrollHeight; }
+// A reply gets a Copy button (on hover) that copies its plain text.
+function settle(d, text) {
+  d.className = "msg bot md"; d.innerHTML = md(text);
+  var b = document.createElement("button"); b.type = "button"; b.className = "cp"; b.textContent = "Copy";
+  b.onclick = function () { api.copy(text); b.textContent = "Copied"; setTimeout(function () { b.textContent = "Copy"; }, 1200); };
+  d.appendChild(b); log.scrollTop = log.scrollHeight;
+}
+// ↑ and ↓ in the field step through earlier questions, like a terminal.
+var asked = [], back = 0;
+input.addEventListener("keydown", function (e) {
+  if ((e.key !== "ArrowUp" && e.key !== "ArrowDown") || !asked.length) return;
+  if (e.key === "ArrowUp" && back === 0 && input.value) return;   // a draft isn't replaced
+  e.preventDefault();
+  back = Math.max(0, Math.min(asked.length, back + (e.key === "ArrowUp" ? 1 : -1)));
+  input.value = back ? asked[asked.length - back] : ""; sync();
+});
 function run(text) {
+  if (asked[asked.length - 1] !== text) asked.push(text);
+  back = 0;
   bubble("me", text);
   var w = typing("thinking…"); busy = true; sync();
   api.send(text).then(function (r) {

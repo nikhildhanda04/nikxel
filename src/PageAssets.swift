@@ -55,6 +55,27 @@ enum PageAssets {
     }
 }
 
+/// A web view where ⌘C ⌘V ⌘X ⌘A ⌘Z ⇧⌘Z work. Nikxel has no Edit menu, which is what normally turns those keys
+/// into copy:/paste:, so in a plain WKWebView they did nothing.
+class EditableWebView: WKWebView {
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock)
+        guard event.type == .keyDown, mods == .command || mods == [.command, .shift],
+              let key = event.charactersIgnoringModifiers?.lowercased() else { return super.performKeyEquivalent(with: event) }
+        let action: Selector? = switch (key, mods == .command) {
+        case ("c", true): #selector(NSText.copy(_:))
+        case ("v", true): #selector(NSText.paste(_:))
+        case ("x", true): #selector(NSText.cut(_:))
+        case ("a", true): #selector(NSText.selectAll(_:))
+        case ("z", true): Selector(("undo:"))
+        case ("z", false): Selector(("redo:"))
+        default: nil
+        }
+        if let action, NSApp.sendAction(action, to: nil, from: self) { return true }
+        return super.performKeyEquivalent(with: event)
+    }
+}
+
 /// Transparent band across the top of a window that drags it, since a web
 /// view under the hidden title bar would otherwise eat every mouse-down.
 final class DragStrip: NSView {

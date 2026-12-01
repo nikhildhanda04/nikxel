@@ -136,7 +136,7 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
 
         let config = WKWebViewConfiguration()
         PageAssets.install(into: config.userContentController)
-        web = WKWebView(frame: .zero, configuration: config)
+        web = EditableWebView(frame: .zero, configuration: config)
         strip = DragStrip(frame: NSRect(x: 0, y: 740, width: 1120, height: 40))
         super.init(window: window)
         window.delegate = self

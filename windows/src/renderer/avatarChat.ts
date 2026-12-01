@@ -22,6 +22,7 @@ let recorder: MediaRecorder | null = null, stream: MediaStream | null = null, ch
 const api = {
   send: (t: string) => bridge.send(t),
   close: () => { void bridge.close(); },
+  copy: (t: string) => { void navigator.clipboard.writeText(t).catch(() => {}); },
   async micStart(): Promise<boolean> {
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { return false; }
     chunks = [];
@@ -107,13 +108,31 @@ function md(text: string): string {
   fp(); fl(); return out.join("");
 }
 
+// A reply gets a Copy button (on hover) that copies its plain text.
 function settle(d: HTMLElement, text: string): void {
   d.className = "msg bot md";
   d.innerHTML = md(text);
+  const b = document.createElement("button");
+  b.type = "button"; b.className = "cp"; b.textContent = "Copy";
+  b.onclick = () => { api.copy(text); b.textContent = "Copied"; setTimeout(() => { b.textContent = "Copy"; }, 1200); };
+  d.appendChild(b);
   log.scrollTop = log.scrollHeight;
 }
 
+// ↑ and ↓ in the field step through earlier questions, like a terminal.
+const asked: string[] = [];
+let back = 0;
+input.addEventListener("keydown", e => {
+  if ((e.key !== "ArrowUp" && e.key !== "ArrowDown") || !asked.length) return;
+  if (e.key === "ArrowUp" && back === 0 && input.value) return;   // a draft isn't replaced
+  e.preventDefault();
+  back = Math.max(0, Math.min(asked.length, back + (e.key === "ArrowUp" ? 1 : -1)));
+  input.value = back ? asked[asked.length - back] : ""; sync();
+});
+
 async function run(text: string): Promise<void> {
+  if (asked[asked.length - 1] !== text) asked.push(text);
+  back = 0;
   bubble("me", text);
   const w = typing("thinking…");
   busy = true; sync();

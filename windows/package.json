@@ -1,7 +1,7 @@
 {
   "name": "nikxel",
   "productName": "Nikxel",
-  "version": "1.2.4",
+  "version": "1.2.5",
   "description": "A tiny pixel desktop companion: watches your AI agents, records meetings and writes the notes, and bubbles up reminders.",
   "main": "dist/main/main.js",
   "author": "Nikhil Dhanda",

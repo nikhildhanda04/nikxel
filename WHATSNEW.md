@@ -16,6 +16,15 @@ the first time someone opens Nikxel after updating (and again from Show me).
   meeting summary, pointing at its Push to dashboard bar.
 -->
 
+## 2026-12-02.1
+
+### A chat that looks things up for you
+Ask about your own work, like your projects, commits, files or what's running, and I find it and check it myself instead of asking you to paste anything. I can read and look, but never change or delete your files, and I can't see your passwords or sign-ins.
+tour: chat | Ask me anything | Ask about your projects or files and I'll look it up myself.
+
+### Copy and paste in the chat
+⌘C, ⌘V, ⌘A and ⌘Z work in the chat now. Hover over an answer to copy it, and press ↑ to bring back your last question.
+
 ## 2026-12-02
 
 ### Mute from the recording button

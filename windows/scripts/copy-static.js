@@ -28,7 +28,8 @@ function swiftRaw(file, decl) {
 const markdown = swiftRaw("AvatarChat.swift", "static let markdownJS");
 const dashboard = swiftRaw("DashboardPage.swift", "static let html").split("\\#(AvatarChat.markdownJS)").join(markdown);
 if (dashboard.includes("\\#(")) throw new Error("copy-static: DashboardPage.swift has an interpolation this script doesn't fill");
-fs.writeFileSync(path.join(out, "dashboard.html"), dashboard);
+// window.Motion for the dashboard too (the tick animation); the Mac injects it (PageAssets).
+fs.writeFileSync(path.join(out, "dashboard.html"), dashboard.replace(/<head>/i, '<head><script src="framer-motion-dom.js"></script>'));
 fs.copyFileSync(path.join(repo, "vendor", "clouds.png"), path.join(out, "clouds.png"));
 
 // The setup wizard's page, the same way (src/OnboardingPage.swift). It reads

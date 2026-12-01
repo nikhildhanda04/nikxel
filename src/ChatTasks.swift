@@ -3,7 +3,8 @@ import Foundation
 /// Things people ask of you in WhatsApp chats. Each poll's chat list (WhatsAppActivityLogger, every 2 min)
 /// is diffed against the last one; latest messages from someone else go to one small AI call per batch, and
 /// a concrete ask becomes a task in ~/.nikxel/chat-tasks.json (listed in the Tasks tab, ticked back here)
-/// and a Google Task. Works whether or not auto-replies are on. Mirrors windows/src/main/whatsapp/chatTasks.ts.
+/// and a Google Task. A later message in that chat showing it is done (your "sent it", their "got it") ticks it.
+/// Works whether or not auto-replies are on. Mirrors windows/src/main/whatsapp/chatTasks.ts.
 /// ponytail: reads each chat's latest message as the list previews it every 2 min, so of two asks sent within
 /// one poll only the last is seen; read the open thread too if that misses real tasks.
 enum ChatTasks {
@@ -21,9 +22,10 @@ enum ChatTasks {
     private static var seen: [String: String] = [:]
     private static var seeded = false
 
-    /// A message worth reading for a task: someone else's, and more than an "ok thanks".
+    /// A message worth reading for a task: someone else's (not your chat with yourself), and more than an "ok thanks".
     static func candidate(_ p: WAChatPreview) -> (contact: String, text: String)? {
-        guard !p.preview.hasPrefix("You: "), p.preview.split(whereSeparator: \.isWhitespace).count >= 3 else { return nil }
+        guard !p.preview.hasPrefix("You: "), p.name != NikxelSettings.userName,
+              p.preview.split(whereSeparator: \.isWhitespace).count >= 3 else { return nil }
         return (p.name, p.preview)
     }
 
@@ -35,20 +37,43 @@ enum ChatTasks {
         return changed
     }
 
-    static func prompt(_ msgs: [(contact: String, text: String)], user: String) -> String {
+    static func prompt(_ msgs: [(contact: String, text: String)], open: [Task] = [], user: String) -> String {
         """
-        These are the latest WhatsApp messages sent to \(user). In a group, a message reads "Sender: text".
-        For each message that asks \(user) to DO something concrete (a request, a deadline, something to send, \
-        check, book or reply about), write one line exactly like this:
+        These are the latest WhatsApp messages in \(user)'s chats. In a group, a message reads "Sender: text". \
+        A message starting "You:" is \(user)'s own: never a task.
+        Find only real to-dos: a message that directly asks \(user) to produce or deliver something specific \
+        (send a file or info, fix or build something, book, pay, decide, review something by a date). When in doubt, \
+        leave it out: an empty answer is far better than a weak task. These are never tasks:
+        - "reply to them" or "answer them": every message wants a reply; only a specific thing they asked for counts
+        - looking at, checking out or watching something they shared (a post, video, link, photo, update)
+        - joining a call or meeting, call invites, missed calls, voice notes
+        - greetings, thanks, news, chit-chat, questions about how \(user) is, deleted messages
+        - in a group, anything aimed at someone else or at everyone
+        For each real to-do, write one line exactly like this:
         <number> | <short imperative task, under 12 words>
-        Keep any date or name they gave inside the task ("Send the deck to Priya by Friday"). Only asks aimed at \(user): \
-        in a group, a message aimed at someone else or at everyone is not \(user)'s task. Greetings, chit-chat, news, \
-        "how are you", call invites and "join the call" are not tasks: an empty answer is better than an invented task. \
-        Never write a line for a message that isn't a task. Write nothing else, or NONE if there are no tasks.
+        Keep any date or name they gave inside it ("Send the deck to Priya by Friday"). Write nothing else, and no \
+        line at all for a message without a to-do; write NONE if there are none.
 
         Messages:
         \(msgs.enumerated().map { "\($0.offset + 1). [\($0.element.contact)] \($0.element.text)" }.joined(separator: "\n"))
+        \(open.isEmpty ? "" : """
+
+        Open tasks \(user) already has from these chats:
+        \(open.enumerated().map { "T\($0.offset + 1). [\($0.element.contact)] \($0.element.text)" }.joined(separator: "\n"))
+        If a message above clearly shows one of these is done (\(user) says it's sent or done, or the other person \
+        confirms they got it), also write a line exactly like this: DONE | T<number>
+        """)
         """
+    }
+
+    /// "DONE | T2" lines -> 0-based indexes into the open tasks the prompt listed.
+    static func parseDone(_ raw: String, count: Int) -> [Int] {
+        raw.split(separator: "\n").compactMap { line in
+            let parts = line.split(separator: "|", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces).uppercased() }
+            guard parts.count == 2, parts[0] == "DONE", parts[1].hasPrefix("T"), let i = Int(parts[1].dropFirst()),
+                  (1...max(1, count)).contains(i) else { return nil }
+            return i - 1
+        }
     }
 
     /// "3 | Send the deck by Friday" lines -> (0-based index, task); anything else is ignored.
@@ -57,7 +82,7 @@ enum ChatTasks {
             let parts = line.split(separator: "|", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
             guard parts.count == 2, let i = Int(parts[0].trimmingCharacters(in: CharacterSet(charactersIn: ". "))),
                   (1...max(1, count)).contains(i), !parts[1].isEmpty, parts[1].uppercased() != "NONE",
-                  !parts[1].lowercased().contains("not a task") else { return nil }
+                  !["not a task", "no task", "(deleted"].contains(where: parts[1].lowercased().contains) else { return nil }
             return (i - 1, String(parts[1].prefix(200)))
         }
     }
@@ -108,15 +133,26 @@ enum ChatTasks {
 
     /// One poll's chat list. Blocking (one AI call when anything new came in); call on the logger's queue.
     static func scan(_ chats: [WAChatPreview]) {
-        for c in fresh(chats).compactMap(candidate) { pending.removeAll { $0.contact == c.contact }; pending.append(c) }
+        // Asks from others, plus anything new (your reply too) in a chat with an open task: it may show that task is done.
+        let openFrom = Set(load().filter { !$0.done }.map(\.contact))
+        for p in fresh(chats) {
+            guard let c = candidate(p) ?? (openFrom.contains(p.name) ? (p.name, p.preview) : nil) else { continue }
+            pending.removeAll { $0.contact == c.contact }; pending.append(c)
+        }
         guard NikxelSettings.waChatTasks else { pending = []; return }
         guard !pending.isEmpty, Date().timeIntervalSince(lastRun) >= interval else { return }
         let batch = Array(pending.suffix(30))
         pending = []; lastRun = Date()
-        guard let raw = try? agent.runPrompt(prompt(batch, user: NikxelSettings.userName), kind: "chat-tasks", claudeModel: "haiku", timeout: 60)
+        let inBatch = Set(batch.map(\.contact))
+        let open = Array(load().filter { !$0.done && inBatch.contains($0.contact) }.suffix(30))
+        guard let raw = try? agent.runPrompt(prompt(batch, open: open, user: NikxelSettings.userName), kind: "chat-tasks", claudeModel: "haiku", timeout: 60)
         else { return }
         var added = false
-        for (i, task) in parse(raw, count: batch.count) where add(contact: batch[i].contact, text: task) {
+        for i in parseDone(raw, count: open.count) where setDone(open[i].id, done: true) {
+            added = true
+            cblog("ChatTasks: ticked '\(open[i].text)', done per the chat with \(open[i].contact)")
+        }
+        for (i, task) in parse(raw, count: batch.count) where batch[i].text.hasPrefix("You: ") == false && add(contact: batch[i].contact, text: task) {
             added = true
             cblog("ChatTasks: '\(task)' from \(batch[i].contact)")
             GoogleSync.createChatTask(title: task, from: batch[i].contact)

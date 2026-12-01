@@ -276,6 +276,14 @@ body.dropping .convo,body.dropping #draft .card{outline:2px dashed var(--color-a
 .tk .meta{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 .tk .meta .link{font-size:13px;padding:2px 0}
 .tk .meta .from{font-size:13px;padding:2px 0;color:var(--color-muted)}
+.tk.striking .t{display:inline;color:var(--color-faint);transition:color .45s cubic-bezier(.37,0,.63,1);background:linear-gradient(currentColor,currentColor) no-repeat 0 58%/0 1.5px;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+.tk.striking{overflow:hidden}
+.tk.striking .box{visibility:hidden}
+.tkball{position:fixed;z-index:50;pointer-events:none;width:18px;height:18px;border-radius:6px;background:var(--color-accent);display:grid;place-items:center;will-change:transform}
+.tkball::after{content:'';width:8px;height:4px;border:2px solid var(--color-on-ink);border-top:0;border-right:0;transform:translateY(-1px) rotate(-45deg)}
+.tkball.round::after{opacity:0;transition:opacity .15s}
+.seg button.hit{animation:ring .6s cubic-bezier(.22,1,.36,1)}
+@keyframes ring{from{box-shadow:0 0 0 0 color-mix(in oklch,var(--color-accent) 45%,transparent)}to{box-shadow:0 0 0 8px color-mix(in oklch,var(--color-accent) 0%,transparent)}}
 .chip.me{background:var(--color-me);color:var(--color-accent-text)}
 .chip.due{background:var(--color-due);color:var(--color-due-text)}
 .people{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;margin-top:24px}
@@ -400,17 +408,17 @@ textarea.file{min-height:min(56vh,520px);font:14.5px/1.6 var(--font-code);backgr
 .tog.fixed{cursor:default;opacity:.7}
 .tpl-block .seg{margin-top:10px}
 .adds{margin-top:10px;display:flex;flex-direction:column;gap:6px}
-.add{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;padding:10px 6px 10px 14px;border:1px solid var(--color-line);border-radius:12px;background:var(--color-paper)}
-.add b{font-weight:600;font-size:14px}
-.add span{display:block;font-size:13.5px;color:var(--color-muted);overflow-wrap:break-word}
+.adds .add{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;padding:10px 6px 10px 14px;border:1px solid var(--color-line);border-radius:12px;background:var(--color-paper)}
+.adds .add b{font-weight:600;font-size:14px}
+.adds .add span{display:block;font-size:13.5px;color:var(--color-muted);overflow-wrap:break-word}
 .addform{display:grid;grid-template-columns:180px minmax(0,1fr) auto;gap:8px;margin-top:10px}
 .addform .text{width:100%}
 .tpl-main textarea{min-height:110px;margin-top:10px;font-size:14.5px}
 .tpl-main textarea.file{flex:1;min-height:320px;resize:none}
 .ideas-row{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
-.idea{border:1px dashed var(--color-line-2);border-radius:999px;background:transparent;padding:6px 11px;cursor:pointer;font:500 13px/1.2 var(--font-body);color:var(--color-ink-2);text-align:left;
+.ideas-row .idea{border:1px dashed var(--color-line-2);border-radius:999px;background:transparent;padding:6px 11px;cursor:pointer;font:500 13px/1.2 var(--font-body);color:var(--color-ink-2);text-align:left;
   transition:border-color .4s var(--ease),color .4s var(--ease),background-color .4s var(--ease)}
-.idea:hover{border-color:var(--color-accent);color:var(--color-accent-text);background:var(--color-paper)}
+.ideas-row .idea:hover{border-color:var(--color-accent);color:var(--color-accent-text);background:var(--color-paper)}
 .tpl-new .text{width:100%;max-width:380px;height:40px;margin-top:12px;font-size:15px}
 .tpl-new .choices{max-width:380px}
 .row.erpform{display:block}
@@ -1909,6 +1917,7 @@ function show(section, animateIn) {
 }
 // New facts on the same section: redraw in place, unless the user is typing in it.
 function patch() {
+  if (flying) return;   // a ticked task is on its way to Done; flyToDone redraws when it lands
   markNav();
   if (current === 'chat' && !S.active) { drawTabs(S); return syncChat(); }
   if (current === 'automations' && draft && !S.active) { drawTabs(S); return; }   // keep what's being written   // the conversation draws itself
@@ -1924,6 +1933,61 @@ function patch() {
   page.className = '';
   main.scrollTop = top;
   paintSprites();
+}
+
+// A task ticked in Tasks (Framer Motion's DOM build, window.Motion): the line
+// strikes through, the checkbox lifts off as a ball and arcs into the Done tab,
+// the row closes behind it, and Done's count rolls up as the ball lands.
+var flying = 0;
+// Soft curves: sine for travel, a long quint tail for anything settling. Steps overlap so nothing stops and starts.
+var SINE = [0.37, 0, 0.63, 1], RISE = [0.33, 1, 0.68, 1], FALL = [0.32, 0, 0.67, 0], SETTLE = [0.22, 1, 0.36, 1];
+function flyToDone(row) {
+  var M = window.Motion, tab = document.querySelector('[data-taskview="done"]');
+  var box = row && row.querySelector('.box'), text = row && row.querySelector('.t');
+  if (!M || reduce || !tab || !box || !text || taskView === 'done') return false;
+  flying++;
+  var go = function (el, kf, o) { return Promise.resolve(M.animate(el, kf, o)).catch(function () {}); };
+  var landed = false, land = function () {
+    if (landed) return; landed = true;
+    if (ball) ball.remove();
+    flying--;
+    setTimeout(patch, 500);   // after the tab settles, so the redraw doesn't cut it
+  };
+  setTimeout(land, 2500);   // a hidden window doesn't run animations
+
+  var b = box.getBoundingClientRect(), d = tab.getBoundingClientRect();
+  var ball = document.createElement('div'); ball.className = 'tkball';
+  ball.style.left = b.left + 'px'; ball.style.top = b.top + 'px';
+  document.body.appendChild(ball);
+  row.classList.add('striking');
+
+  // The tick: a gentle press, and the line drawn through as the text fades.
+  go(ball, { scale: [1, 0.86, 1] }, { duration: 0.32, ease: SINE });
+  go(text, { backgroundSize: ['0% 1.5px', '100% 1.5px'] }, { duration: 0.45, ease: SETTLE });
+
+  // Lift-off, while the strike is still finishing.
+  setTimeout(function () {
+    var dx = d.left + d.width / 2 - (b.left + 9), dy = d.top + d.height / 2 - (b.top + 9);
+    var peak = Math.min(0, dy) - Math.max(48, Math.abs(dx) * 0.15), T = 0.72;
+    ball.classList.add('round');
+    go(ball, { borderRadius: ['6px', '50%'] }, { duration: 0.3, ease: SETTLE });
+    go(row, { opacity: [1, 0] }, { duration: 0.3, ease: SINE });
+    go(row, { height: [row.offsetHeight + 'px', '0px'], paddingTop: '0px', paddingBottom: '0px' }, { duration: 0.5, delay: 0.12, ease: SETTLE });
+    // x glides; y rises slowing and falls speeding up, which curves the path like a toss.
+    Promise.all([
+      go(ball, { x: [0, dx] }, { duration: T, ease: SINE }),
+      go(ball, { y: [0, peak, dy] }, { duration: T, times: [0, 0.45, 1], ease: [RISE, FALL] }),
+      go(ball, { scale: [1, 0.9, 0.45], opacity: [1, 1, 0] }, { duration: T, times: [0, 0.75, 1], ease: SINE })
+    ]).then(function () {
+      // It lands: Done's count rolls up and the tab swells and settles.
+      var n = tab.querySelector('span');
+      if (n) { n.textContent = +n.textContent + 1; go(n, { y: [6, 0], opacity: [0, 1] }, { duration: 0.4, ease: SETTLE }); }
+      go(tab, { scale: [1, 1.06, 1] }, { duration: 0.5, times: [0, 0.3, 1], ease: [RISE, SETTLE] });
+      tab.classList.remove('hit'); void tab.offsetWidth; tab.classList.add('hit');
+      land();
+    });
+  }, 300);
+  return true;
 }
 
 // --- dialogs: summary templates, and plain text files --------------------------------
@@ -2376,7 +2440,10 @@ document.addEventListener('click', function (e) {
   if (t.dataset.never) { post({ type: 'neverReply', name: t.dataset.never }); t.outerHTML = '<span class="chip">Never replying</span>'; return; }
   if (t.dataset.md) {
     var done = t.getAttribute('aria-checked') !== 'true';
-    t.setAttribute('aria-checked', String(done)); t.closest('.tk').classList.toggle('done', done);
+    var row = t.closest('.tk');
+    t.setAttribute('aria-checked', String(done));
+    (S.tasks || []).forEach(function (x) { if (x.md === t.dataset.md && x.n === +t.dataset.n) x.done = done; });
+    if (!(done && flyToDone(row))) row.classList.toggle('done', done);
     post({ type: 'task', md: t.dataset.md, n: +t.dataset.n, done: done });
     return;
   }

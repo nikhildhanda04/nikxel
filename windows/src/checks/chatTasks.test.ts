@@ -20,6 +20,11 @@ test("ChatTasks: which messages, first list, parsing, store", () => {
   assert.deepEqual(ChatTasks.parse("NONE", 2), []);
   assert.deepEqual(ChatTasks.parse("1 | Join the call. (Not a task; already in call.)", 1), []);
   assert.ok(ChatTasks.prompt([{ contact: "Priya", text: "send it" }], "Sam").includes("1. [Priya] send it"));
+  assert.deepEqual(ChatTasks.parse("2 | (deleted message, no task)", 2), []);
+  assert.deepEqual(ChatTasks.parseDone("1 | Send it\nDONE | T2\ndone | t1\nDONE | T9\nDONE | 2", 2), [1, 0]);
+  const open = [{ id: "x", contact: "Priya", text: "Send the deck", at: 0, done: false }];
+  assert.ok(ChatTasks.prompt([{ contact: "Priya", text: "You: sent!" }], "Sam", open).includes("T1. [Priya] Send the deck"));
+  assert.ok(!ChatTasks.prompt([{ contact: "Priya", text: "hi" }], "Sam").includes("DONE |"));
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nikxel-ct-"));
   ChatTasks.setFile(path.join(dir, "chat-tasks.json"));

@@ -22,6 +22,11 @@ import Foundation
         check(ChatTasks.parse("NONE", count: 2).isEmpty, "NONE -> nothing")
         check(ChatTasks.parse("1 | Join the call. (Not a task; already in call.)", count: 1).isEmpty, "a line the model calls not a task is dropped")
         check(ChatTasks.prompt([(contact: "Priya", text: "send it")], user: "Sam").contains("1. [Priya] send it"), "prompt numbers the messages")
+        check(ChatTasks.parse("2 | (deleted message, no task)", count: 2).isEmpty, "a deleted message is no task")
+        check(ChatTasks.parseDone("1 | Send it\nDONE | T2\ndone | t1\nDONE | T9\nDONE | 2", count: 2) == [1, 0], "DONE lines name open tasks in range")
+        let open = [ChatTasks.Task(id: "x", contact: "Priya", text: "Send the deck", at: 0, done: false)]
+        check(ChatTasks.prompt([(contact: "Priya", text: "You: sent!")], open: open, user: "Sam").contains("T1. [Priya] Send the deck"), "prompt lists open tasks")
+        check(!ChatTasks.prompt([(contact: "Priya", text: "hi")], user: "Sam").contains("DONE |"), "no open tasks, no DONE rule")
 
         let dir = NSTemporaryDirectory() + "cct-" + UUID().uuidString
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)

@@ -94,6 +94,13 @@ html{caret-color:var(--color-accent);scrollbar-color:var(--color-line-2) transpa
 .rec .dot{flex:none;width:10px;height:10px;border-radius:50%;background:var(--color-rec)}
 .rec.on{border-color:var(--color-rec);color:var(--color-rec)}
 .rec.on .dot{border-radius:2px;animation:pulse 1.6s ease-in-out infinite}
+.rec.split{padding:0;gap:0;cursor:default;overflow:hidden}
+.rec.split>button{display:flex;align-items:center;gap:10px;border:0;background:none;font:inherit;color:inherit;cursor:pointer}
+.rec.split>.rec-main{flex:1;min-width:0;padding:12px 8px 12px 14px;text-align:left}
+.rec.split>.rec-mic{flex:none;align-self:stretch;padding:0 13px;border-left:1px solid color-mix(in oklch,var(--color-rec) 30%,transparent);color:var(--color-ink-2);transition:color .2s,background-color .2s}
+.rec.split>.rec-mic:hover{color:var(--color-ink);background:color-mix(in oklch,var(--color-rec) 8%,transparent)}
+.rec.split>.rec-mic.muted{color:var(--color-rec)}
+.rec-mic svg{width:18px;height:18px}
 @keyframes pulse{50%{opacity:.35}}
 .side-foot .link{padding:4px 14px;text-align:left;font-weight:500;color:var(--color-ink-2)}
 .upd{display:flex;align-items:center;gap:10px;width:100%;padding:12px 14px;border-radius:14px;border:1px solid var(--color-accent);background:var(--color-card);cursor:pointer;font:600 14px/1.2 var(--font-body);color:var(--color-accent-text);text-align:left}
@@ -467,6 +474,9 @@ body.folded .fold svg{transform:rotate(180deg)}
 body.folded .nav button{justify-content:center;padding:10px 0}
 body.folded .nav .label{height:1px;padding:0;margin:8px 6px;background:var(--color-line);font-size:0}
 body.folded .rec{justify-content:center;padding:12px 0}
+body.folded .rec.split{flex-direction:column;padding:0}
+body.folded .rec.split>.rec-main{justify-content:center;padding:12px 0}
+body.folded .rec.split>.rec-mic{justify-content:center;padding:8px 0;border-left:0;border-top:1px solid color-mix(in oklch,var(--color-rec) 30%,transparent)}
 body.folded .side-foot .link{justify-content:center;padding:4px 0}
 
 @media (max-width:1000px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.inner{padding:48px 32px 64px}}
@@ -592,6 +602,7 @@ var ICON = {
   doc: '<path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4M9 13h6M9 17h4"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
   mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5"/>',
+  micOff: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5M4 3l16 18"/>',
   update: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>'
 };
 function icon(name) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICON[name] || ICON.doc) + '</svg>'; }
@@ -1304,8 +1315,11 @@ function drawTabs(s) {
 function drawFoot(s) {
   var u = s.update, h = (u ? '<button type="button" class="upd" data-act="installUpdate" title="' + (u.canUpdate ? 'Update and restart Nikxel' : 'See what’s stopping the update') + '">' + icon('update') +
     '<span class="lbl">Update available</span><span class="n">' + u.count + '</span></button>' : '') +
-    '<button type="button" class="rec' + (s.recording ? ' on' : '') + '" data-act="toggleRecording"><span class="dot"></span><span class="lbl">' + (s.recording ? 'Stop recording <span class="clock" data-since="' + s.recordingSince + '" style="margin-left:auto;font:500 13px var(--font-code)">' + clock(s.recordingSince) + '</span>' : 'Start recording') + '</span></button>' +
-    '<button type="button" class="link" data-act="toggleMicMute" title="' + (s.micMuted ? 'Unmute mic' : 'Mute mic') + '">' + icon('mic') + '<span class="lbl">' + (s.micMuted ? 'Unmute mic' : 'Mute mic') + '</span></button>';
+    (s.recording
+      // While recording, the mic's mute lives inside the same pill, on its right.
+      ? '<div class="rec on split"><button type="button" class="rec-main" data-act="toggleRecording"><span class="dot"></span><span class="lbl">Stop recording <span class="clock" data-since="' + s.recordingSince + '" style="margin-left:auto;font:500 13px var(--font-code)">' + clock(s.recordingSince) + '</span></span></button>' +
+        '<button type="button" class="rec-mic' + (s.micMuted ? ' muted' : '') + '" data-act="toggleMicMute" aria-pressed="' + !!s.micMuted + '" aria-label="' + (s.micMuted ? 'Unmute mic' : 'Mute mic') + '" title="' + (s.micMuted ? 'Unmute mic' : 'Mute mic') + '">' + icon(s.micMuted ? 'micOff' : 'mic') + '</button></div>'
+      : '<button type="button" class="rec" data-act="toggleRecording"><span class="dot"></span><span class="lbl">Start recording</span></button>');
   if (foot._h !== h) { foot.innerHTML = h; foot._h = h; }
 }
 

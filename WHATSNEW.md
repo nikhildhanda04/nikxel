@@ -16,6 +16,11 @@ the first time someone opens Nikxel after updating (and again from Show me).
   meeting summary, pointing at its Push to dashboard bar.
 -->
 
+## 2026-12-02
+
+### Mute from the recording button
+While I'm recording, the mic button sits right inside **Stop recording**, on its right. Click it to mute or unmute your mic.
+
 ## 2026-12-01.2
 
 ### Ticking a task feels like finishing it

@@ -28,7 +28,11 @@ enum ChatContext {
                 guard dateRe.firstMatch(in: date, range: NSRange(date.startIndex..., in: date)) != nil,
                       date >= start, date <= end,
                       let text = try? String(contentsOf: dir.appendingPathComponent(f), encoding: .utf8) else { continue }
-                out.append(Block(kind: kind, date: date, name: String(f.dropLast(3)), text: text.trimmingCharacters(in: .whitespacesAndNewlines)))
+                var body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                #if NIKXEL_PRIVATE
+                if kind == "daily" { body = PrivateEdits.dailyText(text, page: dir.appendingPathComponent(String(f.dropLast(3)) + ".html")) }
+                #endif
+                out.append(Block(kind: kind, date: date, name: String(f.dropLast(3)), text: body))
             }
         }
         let order = ["daily": 0, "meeting": 1, "note": 2, "project": 3]
@@ -53,6 +57,32 @@ enum ChatContext {
             }
         }
         return out
+    }
+
+    /// Why WhatsApp couldn't be read live, in words the chat passes on, with the fix. `connected`: WhatsApp was set up
+    /// here; `running`: Nikxel's WhatsApp window answers; `loggedIn`: it shows the chat list. Mirrors chatContext.ts.
+    static func waUnreadable(connected: Bool, running: Bool, loggedIn: Bool) -> String {
+        if !connected { return "WhatsApp isn't connected to Nikxel. Connect it in the Nikxel window under WhatsApp → Connect, by scanning a QR code with your phone." }
+        if !running { return "Nikxel's WhatsApp window isn't running, so your chats can't be read right now. It starts about a minute after Nikxel opens; if it doesn't, open it under WhatsApp → WhatsApp window → Open in the Nikxel window, or quit and reopen Nikxel." }
+        if !loggedIn { return "WhatsApp has signed this computer out (it does that after a while, or when the device is removed from Linked devices on the phone). Reconnect in the Nikxel window under WhatsApp → Connect and scan the QR code." }
+        return "WhatsApp is open and signed in, but no chats could be read just now. Try again in a minute; if it keeps happening, send the log from Advanced → Logs."
+    }
+
+    /// WhatsApp for the chat when it can't be read live: `why` first, then each chat's latest message from the day logs
+    /// (WhatsAppActivityLogger "chats" entries: name, t, preview), newest first.
+    static func waLogBlock(_ entries: [[String: Any]], why: String, limit: Int = 25) -> String {
+        var latest: [String: (t: Double, preview: String)] = [:]
+        for e in entries {
+            guard let name = e["name"] as? String, let preview = e["preview"] as? String else { continue }
+            let t = e["t"] as? Double ?? 0
+            if t >= latest[name]?.t ?? -1 { latest[name] = (t, preview) }
+        }
+        let f = DateFormatter(); f.dateFormat = "d MMM HH:mm"
+        let lines = latest.sorted { $0.value.t > $1.value.t }.prefix(limit).map {
+            "- \($0.key) (\(f.string(from: Date(timeIntervalSince1970: $0.value.t)))): \($0.value.preview.prefix(300))" }
+        return "### whatsapp\nWhatsApp can't be read live right now. Why: \(why) When asked about WhatsApp, tell the user this reason and fix in plain words first.\n"
+            + (lines.isEmpty ? "Nothing from WhatsApp was logged today or yesterday either."
+               : "From Nikxel's WhatsApp log instead, each chat's latest message, newest first:\n" + lines.joined(separator: "\n"))
     }
 
     /// Blocks newest first as "### kind · date · name" sections, at most `cap` characters. Over the cap,

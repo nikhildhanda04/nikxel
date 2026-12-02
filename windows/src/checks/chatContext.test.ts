@@ -4,7 +4,7 @@ import * as assert from "node:assert/strict";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
-import { localBlocks, projectBlocks, build, prompt, clickDecision, openTarget, failureText, Block, CAP } from "../main/system/chatContext";
+import { localBlocks, projectBlocks, build, prompt, clickDecision, openTarget, failureText, waLogBlock, waUnreadable, Block, CAP } from "../main/system/chatContext";
 import { selfDir } from "../main/system/selfKnowledge";
 import { claudeArgs } from "../main/recording/momGenerator";
 
@@ -93,4 +93,19 @@ test("failureText: offline, slow and anything else read as plain words, never ra
   const other = failureText("exit 1: weird");
   assert.match(other, /Advanced → Logs/);
   assert.ok(!other.includes("weird"));
+});
+
+test("WhatsApp from the day logs when the live read is empty: why first, then each chat's latest preview, newest first", () => {
+  const wa = waLogBlock([{ name: "Asha", t: 100, preview: "old" }, { name: "Ravi", t: 200, preview: "can we meet at 4?" },
+    { name: "Asha", t: 300, preview: "send the deck" }, { preview: "no name" }], "WHY.");
+  assert.ok(wa.startsWith("### whatsapp") && wa.includes("WHY.") && wa.includes("send the deck") && !wa.includes("old"));
+  assert.ok(wa.indexOf("Asha") < wa.indexOf("Ravi"));
+  assert.ok(waLogBlock([], "WHY.").includes("Nothing from WhatsApp was logged"));
+});
+
+test("why WhatsApp can't be read, in words the chat passes on", () => {
+  assert.ok(waUnreadable(false, false, false).includes("isn't connected"));
+  assert.ok(waUnreadable(true, false, false).includes("window isn't running"));
+  assert.ok(waUnreadable(true, true, false).includes("signed this computer out"));
+  assert.ok(waUnreadable(true, true, true).includes("Advanced → Logs"));
 });

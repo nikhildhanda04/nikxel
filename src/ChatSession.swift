@@ -30,7 +30,7 @@ final class ChatSession {
         feedReady.enter()
         DispatchQueue.global(qos: .userInitiated).async {
             self.feed = CloudSync.projectFeed(get: CloudSync.getter(timeout: 3))
-            self.waSnapshot = ChatSession.waContextBlock() ?? ""
+            self.waSnapshot = ChatSession.waContextBlock()
             if Gmail.isReady {
                 let (unread, recent) = Gmail.inbox()
                 self.mailSnapshot = MailIntent.contextBlock(unread: unread, recent: recent, tagAccounts: Gmail.accounts.count > 1)
@@ -51,6 +51,7 @@ final class ChatSession {
         }
         let about = NikxelSettings.userContext.trimmingCharacters(in: .whitespacesAndNewlines)
         let projects = ChatContext.projectBlocks(feed.feed)
+        let waLive = !waSnapshot.isEmpty && !waSnapshot.contains("can't be read live")
         return [
             ["name": "About you", "detail": about.isEmpty ? "Nothing yet. Add it under You." : String(about.prefix(140)), "on": !about.isEmpty],
             ["name": "Right now", "detail": "The app you're in and what you've done today.", "on": DayLogger.current != nil],
@@ -58,7 +59,7 @@ final class ChatSession {
             ["name": "Days", "detail": count("daily", "day summary").replacingOccurrences(of: "summarys", with: "summaries"), "on": local.contains { $0.kind == "daily" }],
             ["name": "Notes", "detail": count("note", "note"), "on": local.contains { $0.kind == "note" }],
             ["name": "Projects", "detail": feed.offline ? "Team dashboard not reachable." : "\(Set(projects.map(\.name)).count) projects on your team dashboard.", "on": !feed.offline && !projects.isEmpty],
-            ["name": "WhatsApp", "detail": waSnapshot.isEmpty ? "Not open or not logged in." : "Unread, recent chats and the open thread.", "on": !waSnapshot.isEmpty],
+            ["name": "WhatsApp", "detail": waLive ? "Unread, recent chats and the open thread." : "Can't read it live; I'll say why and use today's log.", "on": waLive],
             ["name": "Gmail", "detail": mailSnapshot.isEmpty ? ((GoogleAuth.active?.isAuthorized ?? false) ? "Reconnect Google to give me your mail." : "Connect Google to search, draft and tidy mail.") : "Your inbox: search, draft, label, send.", "on": !mailSnapshot.isEmpty],
             ["name": "ERP", "detail": ERP.isConnected ? "I read its open tasks live; say “make a task to …” to create one." : "Not connected.", "on": ERP.isConnected],
         ]
@@ -90,7 +91,7 @@ final class ChatSession {
             let (feed, offline) = self.feed
             // WhatsApp as it is now, not as it was when the chat opened, plus
             // any chat the question names, opened and read in full.
-            if ChromeBot.isPortOpen() { self.waSnapshot = ChatSession.waContextBlock() ?? "" }
+            self.waSnapshot = ChatSession.waContextBlock()
             let named = self.waNamedThreads(text) ?? ""
             func finish(_ reply: String, answered: Bool) {
                 DispatchQueue.main.async {
@@ -270,8 +271,18 @@ final class ChatSession {
     /// A read of WhatsApp for the chat: who's waiting (unread), the recent chats,
     /// and the thread on screen in full — best-effort, no chat switching, only
     /// when the WA browser is up and logged in. nil when there's nothing.
-    private static func waContextBlock() -> String? {
-        guard ChromeBot.isPortOpen(), ChromeWhatsApp.isLoggedIn() else { return nil }
+    /// The live read, or when WhatsApp Web can't be read, why (so the chat can tell the user) and today's and
+    /// yesterday's logged chats, so "any asks in my recent chats?" isn't answered with nothing.
+    private static func waContextBlock() -> String {
+        let running = ChromeBot.isPortOpen(), loggedIn = running && ChromeWhatsApp.isLoggedIn()
+        if loggedIn, let live = waLiveBlock() { return live }
+        let now = Date()
+        return ChatContext.waLogBlock(WhatsAppActivityLogger.readLog(file: "chats", for: now.addingTimeInterval(-86_400))
+                                      + WhatsAppActivityLogger.readLog(file: "chats", for: now),
+                                      why: ChatContext.waUnreadable(connected: NikxelSettings.whatsappConnected, running: running, loggedIn: loggedIn))
+    }
+
+    private static func waLiveBlock() -> String? {
         var parts: [String] = []
         let unread = ChromeWhatsApp.unreadChats()
         if !unread.isEmpty {

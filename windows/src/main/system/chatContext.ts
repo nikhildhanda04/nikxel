@@ -50,6 +50,32 @@ export function projectBlocks(feed: any[]): Block[] {
   return out;
 }
 
+/// Why WhatsApp couldn't be read live, in words the chat passes on, with the fix. `connected`: WhatsApp was set up
+/// here; `running`: Nikxel's WhatsApp window answers; `loggedIn`: it shows the chat list. Mirrors ChatContext.swift.
+export function waUnreadable(connected: boolean, running: boolean, loggedIn: boolean): string {
+  if (!connected) return "WhatsApp isn't connected to Nikxel. Connect it in the Nikxel window under WhatsApp → Connect, by scanning a QR code with your phone.";
+  if (!running) return "Nikxel's WhatsApp window isn't running, so your chats can't be read right now. It starts about a minute after Nikxel opens; if it doesn't, open it under WhatsApp → WhatsApp window → Open in the Nikxel window, or quit and reopen Nikxel.";
+  if (!loggedIn) return "WhatsApp has signed this computer out (it does that after a while, or when the device is removed from Linked devices on the phone). Reconnect in the Nikxel window under WhatsApp → Connect and scan the QR code.";
+  return "WhatsApp is open and signed in, but no chats could be read just now. Try again in a minute; if it keeps happening, send the log from Advanced → Logs.";
+}
+
+/// WhatsApp for the chat when it can't be read live: `why` first, then each chat's latest message from the day logs
+/// (WhatsAppActivityLogger "chats" entries: name, t, preview), newest first.
+export function waLogBlock(entries: any[], why: string, limit = 25): string {
+  const latest = new Map<string, { t: number; preview: string }>();
+  for (const e of entries) {
+    if (typeof e?.name !== "string" || typeof e?.preview !== "string") continue;
+    const t = typeof e.t === "number" ? e.t : 0;
+    if (t >= (latest.get(e.name)?.t ?? -1)) latest.set(e.name, { t, preview: e.preview });
+  }
+  const when = (t: number) => new Date(t * 1000).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  const lines = [...latest].sort((a, b) => b[1].t - a[1].t).slice(0, limit)
+    .map(([name, v]) => `- ${name} (${when(v.t)}): ${v.preview.slice(0, 300)}`);
+  return `### whatsapp\nWhatsApp can't be read live right now. Why: ${why} When asked about WhatsApp, tell the user this reason and fix in plain words first.\n`
+    + (lines.length ? "From Nikxel's WhatsApp log instead, each chat's latest message, newest first:\n" + lines.join("\n")
+      : "Nothing from WhatsApp was logged today or yesterday either.");
+}
+
 /// Blocks newest first as "### kind · date · name" sections, at most `cap` characters. Over the cap,
 /// daily summaries older than 2 days go first, then the oldest of anything; a lone block is cut to fit.
 export function build(blocks: Block[], cap: number): string {

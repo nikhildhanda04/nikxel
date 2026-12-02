@@ -4,7 +4,8 @@ import { cblog } from "../core/diag";
 import { Settings } from "../core/settings";
 import { documentsRoot } from "../core/paths";
 import { MOMError, MOMGenerator } from "../recording/momGenerator";
-import { CAP, build, failureText, localBlocks, openTarget, projectBlocks, prompt } from "./chatContext";
+import { CAP, build, failureText, localBlocks, openTarget, projectBlocks, prompt, waLogBlock, waUnreadable } from "./chatContext";
+import { WhatsAppActivityLogger } from "../whatsapp/whatsAppActivityLogger";
 import * as SummaryLibrary from "./summaryLibrary";
 import { CloudSync } from "./cloudSync";
 import * as ERP from "./erp";
@@ -49,7 +50,7 @@ export class ChatSession {
   constructor(readonly agent: MOMGenerator) {
     this.ready = Promise.all([
       CloudSync.projectFeed(CloudSync.getter(3000)).then(f => { this.feed = f; }).catch(() => {}),
-      ChatSession.waContextBlock().then(s => { this.waSnapshot = s ?? ""; }),
+      ChatSession.waContextBlock().then(s => { this.waSnapshot = s; }),
       this.mailContextBlock().then(s => { this.mailSnapshot = s; }),
     ]).then(() => {});
   }
@@ -66,6 +67,7 @@ export class ChatSession {
     const has = (kind: string) => local.some(b => b.kind === kind);
     const about = Settings.userContext.trim();
     const projects = projectBlocks(this.feed.feed);
+    const waLive = !!this.waSnapshot && !this.waSnapshot.includes("can't be read live");
     return [
       { name: "About you", detail: about ? about.slice(0, 140) : "Nothing yet. Add it under You.", on: !!about },
       { name: "Right now", detail: "The app you're in and what you've done today.", on: DayLogger.current !== null },
@@ -73,7 +75,7 @@ export class ChatSession {
       { name: "Days", detail: count("daily", "day summary").replace("summarys", "summaries"), on: has("daily") },
       { name: "Notes", detail: count("note", "note"), on: has("note") },
       { name: "Projects", detail: this.feed.offline ? "Team dashboard not reachable." : `${new Set(projects.map(p => p.name)).size} projects on your team dashboard.`, on: !this.feed.offline && projects.length > 0 },
-      { name: "WhatsApp", detail: this.waSnapshot ? "Unread, recent chats and the open thread." : "Not open or not logged in.", on: !!this.waSnapshot },
+      { name: "WhatsApp", detail: waLive ? "Unread, recent chats and the open thread." : "Can't read it live; I'll say why and use today's log.", on: waLive },
       { name: "Gmail", detail: this.mailSnapshot ? "Your inbox: search, draft, label, send." : (GoogleAuth.active?.isAuthorized ? "Reconnect Google to give me your mail." : "Connect Google to search, draft and tidy mail."), on: !!this.mailSnapshot },
       { name: "ERP", detail: ERP.isConnected() ? "I read its open tasks live; say “make a task to …” to create one." : "Not connected.", on: ERP.isConnected() },
     ];
@@ -103,7 +105,7 @@ export class ChatSession {
     const { feed, offline } = this.feed;
     // WhatsApp as it is now, not as it was when the chat opened, plus
     // any chat the question names, opened and read in full.
-    this.waSnapshot = (await ChatSession.waContextBlock()) ?? "";
+    this.waSnapshot = await ChatSession.waContextBlock();
     const named = (await this.waNamedThreads(text)) ?? "";
     const finish = (reply: string, answered: boolean) => {
       if (answered) this.history.push({ q: text, a: reply });
@@ -250,7 +252,19 @@ export class ChatSession {
   /// A read of WhatsApp for the chat: who's waiting (unread), the recent chats,
   /// and the thread on screen in full — best-effort, no chat switching, only when
   /// WA is up and logged in. null when there's nothing.
-  private static async waContextBlock(): Promise<string | null> {
+  private static async waContextBlock(): Promise<string> {
+    // When WhatsApp Web can't be read: why (so the chat can tell the user) and today's and
+    // yesterday's logged chats, so "any asks in my recent chats?" isn't answered with nothing.
+    const running = ChromeWhatsApp.window !== null;
+    const loggedIn = running && await ChromeWhatsApp.isLoggedIn().catch(() => false);
+    const live = loggedIn ? await ChatSession.waLiveBlock() : null;
+    if (live) return live;
+    const now = new Date();
+    return waLogBlock([...WhatsAppActivityLogger.readLog("chats", new Date(now.getTime() - 86_400_000)), ...WhatsAppActivityLogger.readLog("chats", now)],
+      waUnreadable(Settings.whatsappConnected, running, loggedIn));
+  }
+
+  private static async waLiveBlock(): Promise<string | null> {
     try {
       if (!(await ChromeWhatsApp.isLoggedIn())) return null;
       const parts: string[] = [];

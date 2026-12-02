@@ -49,6 +49,14 @@
     "asarUnpack": [
       "node_modules/ffmpeg-static/**"
     ],
+    "protocols": [
+      {
+        "name": "Nikxel invite",
+        "schemes": [
+          "nikxel"
+        ]
+      }
+    ],
     "win": {
       "target": "nsis",
       "icon": "resources/icon.ico"

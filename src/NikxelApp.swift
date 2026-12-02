@@ -44,6 +44,15 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private var googleSyncMenuItem: NSMenuItem?
     private var templateMenu: NSMenu?
 
+    /// nikxel://join?token=… from an invite link's page: the dashboard asks to join or decline.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls where url.scheme == "nikxel" && url.host == "join" {
+            guard let token = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "token" })?.value,
+                  token.range(of: "^[0-9a-f]{16,128}$", options: .regularExpression) != nil else { continue }
+            DashboardWindowController.openInvite(token)
+        }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         Profiles.migrate()
         // A migrated or code-paired profile learns its org id and name (and drops "Personal") once online.

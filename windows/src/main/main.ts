@@ -16,6 +16,7 @@ import { createAvatarWindow } from "./avatar/avatarWindow";
 import * as AvatarChat from "./system/avatarChat";
 import { Automations } from "./system/automations";
 import * as Dashboard from "./system/dashboardWindow";
+import { inviteToken } from "./core/invite";
 import * as SelfKnowledge from "./system/selfKnowledge";
 import * as WhatsNew from "./system/whatsNew";
 import { CoachTour, TourHost } from "./system/coachTour";
@@ -61,9 +62,11 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   // Logging must never be what stops Nikxel starting.
   try { Health.start(); } catch (e) { console.error(e); }
-  app.on("second-instance", () => nikxel?.showAvatar());
+  // nikxel://join?token=… from an invite link's page arrives as an argument: at launch, or to the running copy.
+  app.setAsDefaultProtocolClient("nikxel");
+  app.on("second-instance", (_e, argv) => { if (!openInviteIn(argv)) nikxel?.showAvatar(); });
   app.setAppUserModelId("com.nikxel.Nikxel");
-  app.whenReady().then(() => { nikxel = new NikxelApp(); nikxel.launch(); Health.didLaunch(); })
+  app.whenReady().then(() => { nikxel = new NikxelApp(); nikxel.launch(); Health.didLaunch(); openInviteIn(process.argv); })
     .catch(e => Health.failedToStart(String(e?.stack ?? e)));
   // The avatar window is the app; closing every other window must not quit.
   app.on("window-all-closed", () => { /* stay in the tray */ });
@@ -71,6 +74,14 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 let nikxel: NikxelApp | null = null;
+
+/// The invite token in a nikxel://join?token=… argument, opened as the dashboard's join-or-decline dialog. False when none.
+function openInviteIn(argv: string[]): boolean {
+  const token = inviteToken(argv);
+  if (token) Dashboard.openInvite(token);
+  return !!token;
+}
+
 
 class NikxelApp {
   private stateMachine = new StateMachine();

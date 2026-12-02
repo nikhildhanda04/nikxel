@@ -378,6 +378,12 @@ textarea.file{min-height:min(56vh,520px);font:14.5px/1.6 var(--font-code);backgr
 .dlg{pointer-events:auto;width:min(920px,100%);height:min(720px,100%);display:flex;flex-direction:column;min-height:0;background:var(--color-card);border:1px solid var(--color-line);border-radius:20px;
   box-shadow:0 2px 6px var(--color-shade-1),0 32px 70px -24px var(--color-shade-2);overflow:hidden;animation:rise .55s var(--ease) backwards;-webkit-user-select:text;user-select:text}
 .dlg.small{width:min(680px,100%)}
+.dlg.inv{width:min(440px,100%);height:auto}
+.inv-body{padding:28px 28px 8px}
+.inv-body h2{margin:14px 0 8px;font:600 22px/1.2 var(--font-display);letter-spacing:-.01em}
+.inv-body p{margin:0;color:var(--color-ink-2);line-height:1.55}
+.inv-mark .av{width:48px;height:48px;font-size:17px}
+.inv-foot{display:flex;justify-content:flex-end;gap:8px;padding:20px 24px 22px}
 .dlg-head{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:18px 20px 16px 24px;border-bottom:1px solid var(--color-line)}
 .dlg-head h2{margin:0;font:600 20px/1.2 var(--font-display);letter-spacing:-.01em}
 .dlg-head p{margin:2px 0 0;font-size:13.5px;color:var(--color-muted)}
@@ -1568,7 +1574,7 @@ function inviteBox() {
   var i = O.invite;
   return '<div class="banner" data-in><div style="flex:1;min-width:0"><b>Invite link for ' + esc(aRole(i.role)) + '</b>' +
     '<div class="invite"><code>' + esc(i.url || i.token) + '</code><button type="button" class="btn" data-org="copyinvite">Copy</button></div>' +
-    '<small class="visible">' + (i.url ? 'Send it to them. In Nikxel they paste it under Organization → Join with an invite link, sign in with Google, and join as ' + esc(aRole(i.role)) + '.' : 'Your server has no dashboard address set (APP_URL), so this is the raw invite code.') + '</small></div>' +
+    '<small class="visible">' + (i.url ? 'Send it to them. Clicking it opens Nikxel, which asks them to join as ' + esc(aRole(i.role)) + ' and sign in with Google. They can also paste it under Organization → Join with an invite link.' : 'This is the raw invite code: they paste it under Organization → Join with an invite link.') + '</small></div>' +
     '<button type="button" class="link" data-org="closeinvite">Done</button></div>';
 }
 function personPanel() {
@@ -1755,14 +1761,41 @@ function orgSwitched(r) {
   if (!O.note && current !== 'org-home') return goTo('org-home');
   orgRedraw();
 }
+// Start ({orgName}) or join ({invite}) an organization: switch when already connected, else sign in with Google.
+function orgEnter(extra) {
+  if (S.status.dashboard) { O.signing = true; O.note = 'Switching…'; orgRedraw(); chatAsk('orgSwitch', '', extra).then(orgSwitched); return; } // already connected: no new sign-in
+  O.signing = true; O.note = 'Sign in with your work Google account in the browser window that opened.'; orgRedraw();
+  chatAsk('orgSignIn', '', extra).then(function (r) { O.signing = false; O.loaded = false; O.note = r && r.error ? r.error : ''; orgRedraw(); });
+}
+
+// An invite link (nikxel://join) opened the app: say what it is and ask before joining.
+var INV = null;
+function drawInvite() {
+  var el = document.getElementById('invite-dlg');
+  if (!INV) { if (el) el.remove(); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'invite-dlg'; document.body.appendChild(el); }
+  var i = INV.info, body;
+  if (INV.info === undefined) body = '<p class="busy"><span class="dots"><i></i><i></i><i></i></span>Reading the invite…</p>';
+  else if (!i) body = '<h2 id="inv-t">This invite doesn’t work any more</h2><p>It was already used, taken back, or Nikxel couldn’t reach your organization. Ask whoever sent it for a new link.</p>';
+  else body = '<div class="inv-mark">' + av(i.org, i.org) + '</div><h2 id="inv-t">Join ' + esc(i.org) + '?</h2>' +
+    '<p>You’re invited to join <b>' + esc(i.org) + '</b> as ' + (/^[aeiou]/i.test(i.role) ? 'an ' : 'a ') + esc(String(i.role).toLowerCase()) + '. ' +
+    'You’ll sign in with your work Google account, and it sits beside any organization you’re already in.</p>';
+  el.innerHTML = '<div class="dlg-scrim" data-inv="decline"></div><div class="dlg-wrap"><div class="dlg inv" role="dialog" aria-modal="true" aria-labelledby="inv-t">' +
+    '<div class="inv-body">' + body + '</div><div class="inv-foot">' +
+    (i ? '<button type="button" class="btn" data-inv="decline">Decline</button><button type="button" class="btn primary" data-inv="join">Join ' + esc(i.org) + '</button>'
+       : '<button type="button" class="btn" data-inv="decline">' + (INV.info === undefined ? 'Cancel' : 'Close') + '</button>') + '</div></div></div>';
+  var focus = el.querySelector('[data-inv="join"]') || el.querySelector('button'); if (focus) focus.focus();
+}
+function inviteAct(a) {
+  var token = INV && INV.token; INV = null; drawInvite();
+  if (a === 'join' && token) { goTo(S && S.status.dashboard ? 'org-new' : 'org-home'); orgEnter({ invite: token }); }
+}
+
 function orgSubmit(form) {
   var v = form.querySelector('input') && form.querySelector('input').value.trim();
   if (form.id === 'orgnew' || form.id === 'orgjoin') {
     if (!v || O.signing) return true;
-    var extra = form.id === 'orgnew' ? { orgName: v } : { invite: (v.match(/join=([0-9a-f]+)/) || [])[1] || v };
-    if (S.status.dashboard) { O.signing = true; O.note = 'Switching…'; orgRedraw(); chatAsk('orgSwitch', '', extra).then(orgSwitched); return true; } // already connected: no new sign-in
-    O.signing = true; O.note = 'Sign in with your work Google account in the browser window that opened.'; orgRedraw();
-    chatAsk('orgSignIn', '', extra).then(function (r) { O.signing = false; O.loaded = false; O.note = r && r.error ? r.error : ''; orgRedraw(); });
+    orgEnter(form.id === 'orgnew' ? { orgName: v } : { invite: (v.match(/(?:join=|\/invite\/|token=)([0-9a-f]+)/) || [])[1] || v });
     return true;
   }
   if (form.id === 'newrole') {
@@ -2349,6 +2382,10 @@ window.nx = {
     patch();
   },
   frames: function (r) { rows = r || []; paintSprites(); },
+  invite: function (token) {
+    INV = { token: token }; drawInvite();
+    chatAsk('inviteInfo', token).then(function (r) { if (INV && INV.token === token) { INV.info = r || null; drawInvite(); } });
+  },
   go: function (section) { if (S) { if (section === 'profile-new') P = { id: null, busy: false, note: '' }; goTo(section); } },
   tourResume: function (skip) { if (!tourEls) return; if (skip || tourAt >= tourSteps.length - 1) return endTour(); tourAt++; showTourStep(); },
   found: function (q, list) {
@@ -2384,6 +2421,8 @@ document.addEventListener('click', function (e) {
   }
   var x = e.target.closest('[data-closetab]');
   if (x) { e.stopPropagation(); post({ type: 'closeTab', id: x.dataset.closetab }); return; }
+  var inv = e.target.closest('[data-inv]');
+  if (inv) { inviteAct(inv.dataset.inv); return; }
   var t = e.target.closest('button');
   if (!t || t.disabled) return;
   if (T && t.closest('.dlg')) { tplClick(t); return; }
@@ -2537,6 +2576,7 @@ document.addEventListener('auxclick', function (e) {
   if (t && e.button === 1) post({ type: 'closeTab', id: t.dataset.tab });
 });
 document.addEventListener('keydown', function (e) {
+  if (INV && e.key === 'Escape') { e.preventDefault(); inviteAct('decline'); return; }
   if (tourEls && e.key === 'Escape') { endTour(); return; }
   if (e.metaKey && e.key === 'w' && S && S.active) { e.preventDefault(); post({ type: 'closeTab', id: S.active }); return; }
   if (T && e.key === 'Escape') { e.preventDefault(); if (T.confirm) { T.confirm = null; drawTemplate(); } else tplClick({ dataset: { tpl: T.creating ? 'back' : 'cancel' } }); return; }

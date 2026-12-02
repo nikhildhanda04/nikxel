@@ -66,6 +66,7 @@ export interface DashboardHost {
 let host: DashboardHost | null = null;
 let win: BrowserWindow | null = null;
 let pageLoaded = false;
+let pendingInvite: string | null = null;
 let section = "home";
 /// Summaries open in tabs, like files in an editor; `active` is the one shown,
 /// null while a section is. Each tab keeps its own page (scroll, edits, chat).
@@ -152,6 +153,20 @@ export function show(to?: string): void {
   if (to && pageLoaded) void win?.webContents.executeJavaScript(`nx.go(${JSON.stringify(to)})`).catch(() => {});
 }
 
+/// An invite link was opened: the window comes up and asks to join or decline (nx.invite), once the page is ready.
+export function openInvite(token: string): void {
+  pendingInvite = token;
+  show();
+  deliverInvite();
+}
+
+function deliverInvite(): void {
+  if (!pageLoaded || !pendingInvite) return;
+  const token = pendingInvite;
+  pendingInvite = null;
+  void win?.webContents.executeJavaScript(`nx.invite(${JSON.stringify(token)})`).catch(() => {});
+}
+
 /// Shows the window with `file` open in a tab.
 export function openSummary(file: string): void {
   show();
@@ -185,6 +200,7 @@ function create(hidden = false): void {
       `document.documentElement.style.setProperty('--clouds', ${JSON.stringify(`url("file:///${clouds.replace(/^\//, "")}")`)});` +
       `nx.frames(${JSON.stringify(spriteRows())})`).catch(() => {});
     push();
+    deliverInvite();
   });
   void win.loadFile(rendererPath("dashboard"));
 }
@@ -344,6 +360,12 @@ function handle(m: Record<string, any>): void {   // eslint-disable-line @typesc
     case "org": {
       const id = m.id;
       void CloudSync.orgRequest(String(m.method ?? "GET"), String(m.path ?? ""), m.body ?? null).then(r => reply(id, r));
+      break;
+    }
+    case "inviteInfo": {
+      // What an invite is for (org and role), for the join-or-decline dialog. null: used, taken back or offline.
+      const id = m.id, token = String(m.text ?? "");
+      void CloudSync.httpGet("/api/invites/" + encodeURIComponent(token), null).then(r => reply(id, r ?? null)).catch(() => reply(id, null));
       break;
     }
     case "orgSignIn":

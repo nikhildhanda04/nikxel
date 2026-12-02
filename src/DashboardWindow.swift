@@ -28,6 +28,21 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
     /// Sends the open window fresh state (an update was found, say). No-op while it's closed.
     static func refresh() { shared?.push() }
 
+    /// An invite link was opened: the window comes up and asks to join or decline (nx.invite), once the page is ready.
+    static func openInvite(_ token: String) {
+        if shared == nil { shared = DashboardWindowController() }
+        shared?.pendingInvite = token
+        shared?.present()
+        NSApp.activate(ignoringOtherApps: true)
+        shared?.deliverInvite()
+    }
+
+    private func deliverInvite() {
+        guard pageLoaded, let token = pendingInvite, let json = PageAssets.json([token]) else { return }
+        pendingInvite = nil
+        web.evaluateJavaScript("nx.invite(\(json)[0])")
+    }
+
     /// Every screen as Markdown (nx.selfMap), for the chat's self folder (SelfKnowledge). Loads the page hidden
     /// when the window isn't open (it then opens fast later). nil after 20 s or on a page error.
     static func describeSelf(_ done: @escaping (String?) -> Void) {
@@ -107,6 +122,7 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
     /// (the page's 248px column).
     private static let barHeight: CGFloat = 52
     private var pageLoaded = false
+    private var pendingInvite: String?
     /// Loaded hidden by describeSelf and not opened since: state isn't pushed to it.
     private var idleHidden = false
     private var section = "home"
@@ -201,6 +217,7 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
         pageLoaded = true
         if let json = PageAssets.json(PageAssets.spriteRows()) { web.evaluateJavaScript("nx.frames(\(json))") }
         push()
+        deliverInvite()
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -315,6 +332,13 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
             DispatchQueue.global(qos: .userInitiated).async {
                 let r = CloudSync.orgRequest(method: method, path: path, body: payload)
                 DispatchQueue.main.async { self.reply(id, ["status": r.status, "data": r.data ?? NSNull()]) }
+            }
+        case "inviteInfo":
+            // What an invite is for (org and role), for the join-or-decline dialog. nil: used, taken back or offline.
+            let id = body["id"] as? Int ?? 0, token = body["text"] as? String ?? ""
+            DispatchQueue.global(qos: .userInitiated).async {
+                let info = CloudSync.httpGet("/api/invites/" + token, nil).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+                DispatchQueue.main.async { self.reply(id, info ?? NSNull()) }
             }
         case "orgSignIn", "orgSwitch":
             // Sign in to an organization with Google: another of the user's orgs ({org}), a new ({org_name}) or joined
@@ -510,6 +534,20 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
     /// A library row: pages and PDFs in the reader, .md and .docx in their own app.
     private func open(_ url: URL) {
         if Self.canRead(url) { read(url) } else { NSWorkspace.shared.open(url) }
+    }
+
+    /// A page was renamed (PageShare /name). WebKit won't follow the page's own
+    /// location.replace to the new file, so its tab stayed on the old, now missing
+    /// one, and every edit after "reloaded" the old page. Move the tab here instead.
+    static func renamed(_ old: URL, to new: URL) {
+        DispatchQueue.main.async {
+            guard let self = shared else { return }
+            for tab in self.tabs where tab.file.resolvingSymlinksInPath().path == old.resolvingSymlinksInPath().path {
+                tab.file = new
+                tab.view.show(new)
+            }
+            self.push()
+        }
     }
 
     private func read(_ url: URL) {

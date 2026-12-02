@@ -16,6 +16,11 @@ the first time someone opens Nikxel after updating (and again from Show me).
   meeting summary, pointing at its Push to dashboard bar.
 -->
 
+## 2026-12-02.3
+
+### Clicks and typing never get stuck
+Fixed a rare problem on Mac where, after a permissions prompt, clicks and typing stopped working everywhere until Nikxel was quit. The typing animation now only watches your keys, so nothing you do can wait on Nikxel.
+
 ## 2026-12-02.2
 
 ### Invite links open Nikxel

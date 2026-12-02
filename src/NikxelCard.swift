@@ -293,7 +293,8 @@ enum Permissions {
     /// itself offers "Quit & Reopen" once it's switched on.
     static func request(_ services: [String]) {
         let id = Bundle.main.bundleIdentifier ?? "com.nikxel.Nikxel"
-        for s in services {
+        // A grant that's working now is never reset: the check that raised the bubble can be a moment stale.
+        for s in services where !(s == "Accessibility" && AXIsProcessTrusted()) {
             let p = Process()
             p.launchPath = "/usr/bin/tccutil"
             p.arguments = ["reset", s, id]

@@ -16,6 +16,14 @@ the first time someone opens Nikxel after updating (and again from Show me).
   meeting summary, pointing at its Push to dashboard bar.
 -->
 
+## 2026-12-02.2
+
+### Invite links open Nikxel
+When someone sends you an invite to their organization, clicking the link now opens Nikxel and asks whether you want to join, with Join and Decline. If you don't have Nikxel yet, the link's page offers the download.
+
+### The chat tells you why it can't see WhatsApp
+If I can't read WhatsApp when you ask about it, I now say why (not connected, the WhatsApp window isn't running, or WhatsApp signed you out) and how to fix it, and still answer from the chats I logged today and yesterday.
+
 ## 2026-12-02.1
 
 ### A chat that looks things up for you

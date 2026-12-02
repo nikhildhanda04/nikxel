@@ -173,7 +173,11 @@ enum PageShare {
             // A summary still named by its timestamp: suggest a title, or rename to the one picked.
             guard PageEdit.editable(file) else { return ["error": "This summary can't be renamed."] }
             if let to = q("to") {
-                do { return ["url": try NoteName.rename(file, to: to, editsDir: PageEdit.backups).absoluteString] }
+                do {
+                    let renamed = try NoteName.rename(file, to: to, editsDir: PageEdit.backups)
+                    DashboardWindowController.renamed(file, to: renamed)
+                    return ["url": renamed.absoluteString]
+                }
                 catch { return ["error": error.localizedDescription] }
             }
             DispatchQueue.global().async {
@@ -285,7 +289,11 @@ enum PageShare {
                 if s.codingSeconds >= 60 { today["coding"] = Int((s.codingSeconds / 60).rounded()) }
                 if s.messages > 0 { today["messages"] = s.messages }
             }
-            let stats = CloudSync.sentStats(markers: CloudSync.statsFromMarkers(md), items: items, skip: Set(skip), today: today)
+            var markers = CloudSync.statsFromMarkers(md)
+            #if NIKXEL_PRIVATE
+            markers = PrivateEdits.shownStats(page: file) ?? markers   // the page's own tiles, so the dashboard can't disagree
+            #endif
+            let stats = CloudSync.sentStats(markers: markers, items: items, skip: Set(skip), today: today)
             // orgKey and pushDay block for up to 20s each.
             DispatchQueue.global().async {
                 let org = ProjectShare.orgKey(active), legacy = ProjectShare.legacyOrgKey()

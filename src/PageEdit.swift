@@ -44,11 +44,19 @@ enum PageEdit {
         if let note = try PrivateEdits.statEdit(instruction, md: md, current: current, page: page) { return note }
         #endif
         let transcript = (try? String(contentsOf: transcriptURL, encoding: .utf8)) ?? ""
-        let out = try agent.runPrompt(prompt(instruction, current, transcript), kind: "summary-edit", claudeModel: "sonnet")
+        var extra = ""
+        #if NIKXEL_PRIVATE
+        extra = PrivateEdits.numbersPrompt(md: md, page: page)
+        #endif
+        let out = try agent.runPrompt(extra + prompt(instruction, current, transcript), kind: "summary-edit", claudeModel: "sonnet")
         guard let split = out.range(of: "\n---\n") else { throw edit("The agent's reply wasn't a summary. Nothing changed.") }
-        let head = out[..<split.lowerBound], updated = CloudSync.keepMeetingSources(from: current, in: String(out[split.upperBound...])
+        let head = out[..<split.lowerBound]
+        var updated = CloudSync.keepMeetingSources(from: current, in: String(out[split.upperBound...])
             .trimmingCharacters(in: .whitespacesAndNewlines) + "\n")
         guard updated.hasPrefix("# ") else { throw edit("The agent's reply wasn't a summary. Nothing changed.") }
+        #if NIKXEL_PRIVATE
+        updated = PrivateEdits.applyNumberLines(head.split(separator: "\n").map(String.init), to: updated)
+        #endif
 
         var note = "Updated.", renames: [(String, String)] = []
         for line in head.split(separator: "\n") {

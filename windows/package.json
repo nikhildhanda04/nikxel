@@ -11,9 +11,9 @@
     "build": "tsc -p tsconfig.json && tsc -p tsconfig.renderer.json && node scripts/copy-static.js",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.renderer.json --noEmit",
     "start": "npm run build && electron .",
-    "dist": "npm run build && electron-builder --win nsis",
+    "dist": "npm run build && electron-builder --win nsis --x64",
     "check": "npm run build && node --test \"dist/checks/*.test.js\"",
-    "release": "npm run build && electron-builder --win nsis --publish always"
+    "release": "npm run build && electron-builder --win nsis --x64 --publish always"
   },
   "dependencies": {
     "electron-updater": "6.8.12",

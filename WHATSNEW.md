@@ -16,6 +16,29 @@ the first time someone opens Nikxel after updating (and again from Show me).
   meeting summary, pointing at its Push to dashboard bar.
 -->
 
+## 2026-12-03
+
+### The chat makes documents
+Ask me to make a SOW, proposal, letter or report (from a meeting summary, say) and I write it in full and hand it over as a file. Open it as a PDF or Word file from the card under my reply. Ask for changes and I rewrite the same file. Want it to look like another document, such as your company's brief? Point me at it and I'll match its colours and layout.
+tour: chat | Documents from the chat | Ask for a SOW, proposal or letter. It comes back as a card you can open as a PDF or Word file.
+
+### Your chat, kept by day
+Today's conversation stays when you close and reopen the chat, and earlier days are a click away under the chat. Automations post their results here too, with suggested to-dos you can add to Tasks in one tap.
+tour: chat | Kept by day | Earlier days sit under the chat, and your automations post here.
+
+### Move ERP tasks from the chat
+Ask "move my tasks to In Progress" and I list them and move them on your yes. If the ERP wants time logged or a merge request link first, I suggest them, ask, and log them before moving.
+
+### Work apps
+Sign in once to any web tool you use (a CRM, a tracker, another ERP) under Connections, and I can read it when you ask about it. I only read; nothing is clicked or typed.
+tour: connections | Work apps | Add a CRM or tracker here, sign in once, and ask me about it in the chat.
+
+### Profiles are yours
+A profile is named after you now, with your organization shown beside it, instead of taking the organization's name.
+
+### Fixes
+Deleting a summary also removes its transcript and other files. Org chart: people without a name show their email instead of "Someone".
+
 ## 2026-12-02.3
 
 ### Clicks and typing never get stuck

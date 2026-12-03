@@ -45,3 +45,9 @@ test("scan", () => {
   assert.equal(SummaryLibrary.entryDict(byName.get("sample.html")!).ext, "html");
   fs.rmSync(tmp, { recursive: true });
 });
+
+test("deleting a summary takes every file of it (notes, page, transcript), never a neighbour with a longer stamp", () => {
+  const parts = SummaryLibrary.parts("/d/2026-11-24-153012.html",
+    ["2026-11-24-153012.md", "2026-11-24-153012.html", "2026-11-24-153012.transcript.txt", "2026-11-24-1530.md", "2026-11-24-153012-b.md"]);
+  assert.deepEqual(parts.sort(), ["2026-11-24-153012.html", "2026-11-24-153012.md", "2026-11-24-153012.transcript.txt"]);
+});

@@ -24,6 +24,7 @@ import * as Attachments from "./attachments";
 import { TourCoach } from "./tourCoach";
 import { Automations } from "./automations";
 import { ChatSession } from "./chatSession";
+import * as ChatFiles from "./chatFiles";
 import * as WhatsNew from "./whatsNew";
 import { EXTRACT_JS, pageMarkdown } from "./selfKnowledge";
 import { NotePage } from "../recording/notePage";
@@ -38,6 +39,8 @@ import * as Learning from "./learning";
 import * as Slack from "./slack";
 import { spriteRows } from "./spriteFrames";
 import * as SummaryLibrary from "./summaryLibrary";
+import * as ChatLog from "./chatLog";
+import * as WorkApps from "./workApps";
 
 /// Port of DashboardWindow.swift: the Nikxel window, every setting the tray
 /// used to hold, the Library with summaries in tabs, Chat, Tasks, People,
@@ -111,7 +114,7 @@ export function init(h: DashboardHost): void {
   Automations.onChange = push;
   // A profile switch (here or from the tray): the page reads the Organization side again.
   bus.on("profile-changed", push);
-  Automations.onOpen = () => show("automations");
+  Automations.onOpen = () => show("chat");
   ipcMain.on("dashboard:msg", (e, m) => { if (win && e.sender === win.webContents) handle(m); });
   ipcMain.on("dashboard:reply", (e, id: number, v: unknown) => { if (win && e.sender === win.webContents) reply(id, v); });
   ipcMain.handle("dashboard:recording", () => host?.isRecording() ?? false);
@@ -279,7 +282,13 @@ function handle(m: Record<string, any>): void {   // eslint-disable-line @typesc
     case "chat": {
       startChat();
       const id = m.id;
-      void chat?.send(String(m.text ?? ""), "", false, Array.isArray(m.files) ? m.files.map(String) : []).then(r => reply(id, r));
+      void chat?.send(String(m.text ?? ""), "", false, Array.isArray(m.files) ? m.files.map(String) : []).then(r => { reply(id, r); push(); });
+      break;
+    }
+    case "chatDoc": {
+      // A document card's button in the chat: PDF, Word, or show the file. "" when done, else what went wrong.
+      const id = m.id;
+      void ChatFiles.open(String(m.text ?? ""), String(m.as ?? "pdf")).then(err => reply(id, err ?? ""));
       break;
     }
     case "attachAdd":
@@ -295,6 +304,30 @@ function handle(m: Record<string, any>): void {   // eslint-disable-line @typesc
       break;
     }
     case "chatNew": chat = null; startChat(); break;
+    case "workApp": {
+      // Connections → Work apps: add one (and open its sign-in), sign in again, or remove it.
+      const op = String(m.op ?? "");
+      if (op === "add") { const a = WorkApps.add(String(m.name ?? ""), String(m.url ?? "")); if (a) WorkApps.signIn(a); }
+      else if (op === "signIn") { const a = WorkApps.all().find(x => x.id === m.id); if (a) WorkApps.signIn(a); }
+      else if (op === "remove") WorkApps.remove(String(m.id ?? ""));
+      push();
+      break;
+    }
+    case "chatSeen":
+      // Only while the window is on screen: a hidden window's page still gets state pushes.
+      if (win?.isVisible() && !win.isMinimized()) { ChatLog.markSeen(); push(); }
+      break;
+    case "chatDay":
+      // An earlier day's thread, to read back.
+      reply(m.id, { msgs: ChatLog.load(String(m.text ?? "")) });
+      break;
+    case "chatTask": {
+      // Yes or No on a task an automation suggested in the chat; Yes files it in Tasks.
+      const t = ChatLog.answer(String(m.day ?? ""), Number(m.m), Number(m.i), m.add === true);
+      if (t) ChatTasks.add("Nikxel · " + t.from, t.text);
+      push();
+      break;
+    }
     case "task":
       if (typeof m.md === "string" && m.md.startsWith("chat:")) ChatTasks.setDone(m.md.slice(5), !!m.done);
       else if (typeof m.md === "string" && typeof m.n === "number") tickItem(m.md, m.n, !!m.done);
@@ -498,6 +531,16 @@ function run(name: string): void {
     case "closeSummary": showSection(); return push();
     case "openInBrowser": if (active) void shell.openPath(active.file); return;
     case "revealSummary": if (active) revealFile(active.file); return;
+    case "deleteSummary": {
+      // To the Recycle Bin, every file of it, so it can be put back from there.
+      if (!active) return;
+      const file = active.file, dir = path.dirname(file);
+      let names: string[] = [];
+      try { names = fs.readdirSync(dir); } catch { /* gone already */ }
+      void Promise.all(SummaryLibrary.parts(file, names).map(n => shell.trashItem(path.join(dir, n)).catch(() => {})))
+        .then(() => { closeTab(file); push(); });
+      return;
+    }
     default: host?.action(name);
   }
 }
@@ -822,6 +865,10 @@ function state(): Record<string, unknown> {
     automations: Automation.load().map(a => ({ ...Automation.dict(a),
       files: (a.files ?? []).flatMap(id => { const name = Attachments.name(id); return name ? [{ id, name }] : []; }) })),
     automationRuns: Automations.runs,
+    // Today's chat thread (what automations posted and what was asked), and the days there is one for.
+    chatDay: ChatLog.day(), chatToday: ChatLog.load(ChatLog.day()), chatDays: ChatLog.days(),
+    chatUnread: ChatLog.unread(ChatLog.load(ChatLog.day()), ChatLog.seen()),
+    workApps: WorkApps.all(),
     automationRunning: Automations.running ?? "",
     nikxelSuggested: Learning.history(),
     ideas: Automation.IDEAS.map(Automation.dict),

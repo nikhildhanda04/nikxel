@@ -4,6 +4,7 @@ import { MOMGenerator } from "../recording/momGenerator";
 import { Transcriber } from "../recording/transcriber";
 import { wavHeader } from "../recording/wavWriter";
 import { ChatSession } from "./chatSession";
+import * as ChatFiles from "./chatFiles";
 
 /// The chat a single click on the avatar opens (no panel, just bubbles and a field floating beside it): ask about your last two weeks of meetings, days, notes and
 /// projects. Clicking the avatar again or Esc closes it, and forgets the conversation. Port of src/AvatarChat.swift.
@@ -47,6 +48,8 @@ export function toggle(avatar: Rectangle, pinnedTo: BrowserWindow, agent: MOMGen
   const session = new ChatSession(agent);
 
   ipcMain.handle(`chat:send:${id}`, (_e, text: string) => session.send(text));
+  // A document card's button: PDF, Word, or show the file. "" when done, else what went wrong.
+  ipcMain.handle(`chat:doc:${id}`, async (_e, file: string, as: string) => (await ChatFiles.open(String(file), String(as))) ?? "");
   // 16 kHz mono 16-bit PCM from the page's mic, as whisper.cpp wants it.
   ipcMain.handle(`chat:voice:${id}`, async (_e, pcm: Uint8Array) => {
     const wav = nikxelPath("edits", "chat-voice.wav");
@@ -81,7 +84,7 @@ export function toggle(avatar: Rectangle, pinnedTo: BrowserWindow, agent: MOMGen
     clearInterval(hitTimer);
     pinnedTo.removeListener("move", follow);
     ipcMain.removeAllListeners(`chat:hit:${id}`);
-    for (const ch of ["send", "voice", "close"]) ipcMain.removeHandler(`chat:${ch}:${id}`);
+    for (const ch of ["send", "voice", "close", "doc"]) ipcMain.removeHandler(`chat:${ch}:${id}`);
     if (current === win) current = null;
   });
   win.once("ready-to-show", () => { win.show(); win.focus(); });

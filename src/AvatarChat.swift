@@ -118,6 +118,9 @@ final class AvatarChat: NSObject, NSWindowDelegate, WKScriptMessageHandler {
             session.send(text) { [weak self] in self?.resolve(id, $0) }
         case "mic":
             session.mic(meeting: recording()) { [weak self] in self?.resolve(id, $0) }
+        case "doc":
+            // A document card's button: PDF, Word, or show the file. "" when done, else what went wrong.
+            ChatFiles.open(text, as: body["as"] as? String ?? "pdf") { [weak self] in self?.resolve(id, $0 ?? "") }
         default:
             break
         }
@@ -128,13 +131,13 @@ final class AvatarChat: NSObject, NSWindowDelegate, WKScriptMessageHandler {
         web.evaluateJavaScript("nx.resolve(\(id), \(json)[0])")
     }
 
-    /// esc(), md(): replies in a small, safe markdown subset. Also used by the
+    /// mdEsc(), md(): replies in a small, safe markdown subset. Also used by the
     /// Nikxel window's Chat section (DashboardPage).
     static let markdownJS = #"""
 // A small, safe markdown subset so replies (bold, bullets, headings, code) read
 // cleanly instead of showing raw ** and - . Everything is escaped first.
-function esc(s){return String(s).replace(/[&<>]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;"}[c];});}
-function mdInline(s){return esc(s)
+function mdEsc(s){return String(s).replace(/[&<>]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;"}[c];});}
+function mdInline(s){return mdEsc(s)
   .replace(/\*\*([^*]+)\*\*/g,"<strong>$1</strong>")
   .replace(/`([^`]+)`/g,"<code>$1</code>")
   .replace(/(^|[^*])\*([^*\n]+)\*/g,"$1<em>$2</em>");}
@@ -181,6 +184,10 @@ body.flip .me{align-self:flex-start;border-bottom-right-radius:18px;border-botto
 .cp{position:absolute;top:6px;right:8px;border:1px solid var(--rim);background:var(--glass);color:var(--muted);font:500 11px/1 system-ui,-apple-system,"Segoe UI",sans-serif;padding:4px 8px;border-radius:999px;cursor:pointer;opacity:0;transition:opacity .15s;box-shadow:var(--shade);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
 .bot.md:hover .cp,.cp:focus-visible{opacity:1}
 .cp:hover{color:var(--fg)}
+.doc{display:flex;align-items:center;gap:6px;margin-top:8px;padding-top:8px;border-top:1px solid var(--line)}
+.doc span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.doc button{border:1px solid var(--rim);background:var(--glass);color:var(--fg);font:500 11.5px/1 system-ui,-apple-system,"Segoe UI",sans-serif;padding:5px 9px;border-radius:999px;cursor:pointer}
+.doc button:hover{border-color:var(--muted)}
 body.flip .cp{right:auto;left:8px}
 .dots{display:inline-flex;gap:4px;padding:4px 0}
 .dots i{width:6px;height:6px;border-radius:50%;background:var(--muted);animation:bob 1.1s infinite}
@@ -220,7 +227,8 @@ var api = {
   copy: function (t) { webkit.messageHandlers.nx.postMessage({ type: "copy", text: t }); },
   micStart: function () { return ask("mic").then(function (r) { return r === "recording"; }); },
   micStop: function () { return ask("mic"); },
-  hit: function (r) { webkit.messageHandlers.nx.postMessage({ type: "hit", rects: r }); }
+  hit: function (r) { webkit.messageHandlers.nx.postMessage({ type: "hit", rects: r }); },
+  doc: function (p, as) { return new Promise(function (r) { var id = ++seq; pending[id] = r; webkit.messageHandlers.nx.postMessage({ type: "doc", id: id, text: p, as: as }); }); }
 };
 var flipped = typeof flip !== "undefined" && flip;
 </script>
@@ -253,6 +261,20 @@ function settle(d, text) {
   b.onclick = function () { api.copy(text); b.textContent = "Copied"; setTimeout(function () { b.textContent = "Copy"; }, 1200); };
   d.appendChild(b); log.scrollTop = log.scrollHeight;
 }
+// A document the reply made (ChatFiles): open it as a PDF or Word file, or show where it's saved.
+function docs(d, list) {
+  (list || []).forEach(function (f) {
+    var c = document.createElement("div"); c.className = "doc";
+    var n = document.createElement("span"); n.textContent = "📄 " + f.name; n.title = f.path; c.appendChild(n);
+    [["pdf", "PDF"], ["word", "Word"], ["show", "Show"]].forEach(function (k) {
+      var b = document.createElement("button"); b.type = "button"; b.textContent = k[1];
+      b.onclick = function () { api.doc(f.path, k[0]).then(function (err) { if (err) bubble("bot", err); }); };
+      c.appendChild(b);
+    });
+    d.appendChild(c);
+  });
+  log.scrollTop = log.scrollHeight;
+}
 // ↑ and ↓ in the field step through earlier questions, like a terminal.
 var asked = [], back = 0;
 input.addEventListener("keydown", function (e) {
@@ -268,7 +290,7 @@ function run(text) {
   bubble("me", text);
   var w = typing("thinking…"); busy = true; sync();
   api.send(text).then(function (r) {
-    settle(w, r.text); document.getElementById("offline").classList.toggle("on", !!r.offline);
+    settle(w, r.text); docs(w, r.docs); document.getElementById("offline").classList.toggle("on", !!r.offline);
     if (r.error && !input.value) input.value = text;  // keep the question to try again
     busy = false; sync(); input.focus();
   });

@@ -240,10 +240,15 @@ enum ERP {
         if let err = resp["error"] as? [String: Any] {
             let name = (err["data"] as? [String: Any])?["name"] as? String ?? ""
             if (err["code"] as? Int) == 100 || name.contains("SessionExpired") { markDisconnected() }
-            cblog("ERP: \(model).\(method) failed — \(err["message"] ?? err)"); return nil
+            // The ERP's own words ("Log your time before Testing"), for the chat to pass on.
+            let said = (err["data"] as? [String: Any])?["message"] as? String ?? err["message"] as? String ?? "The ERP refused it."
+            Thread.current.threadDictionary["nikxel.erp.error"] = said
+            cblog("ERP: \(model).\(method) failed — \(said)"); return nil
         }
         return resp["result"]
     }
+    /// Why this thread's last callKw failed, in the ERP's words.
+    static var lastError: String { Thread.current.threadDictionary["nikxel.erp.error"] as? String ?? "No answer from the ERP." }
 
     struct Employee { let name: String; let email: String; let role: String; let department: String }
 
@@ -351,7 +356,9 @@ enum ERP {
             return "- " + parts.joined(separator: " · ")
         }
         guard !lines.isEmpty else { return "" }
-        return "### ERP: open tasks (live, read just now; the \(lines.count) newest)\n" + lines.joined(separator: "\n")
+        // Who "my tasks" means: the ERP's signed-in user, not a guess from an email or a name.
+        let me = sessionUID().flatMap { names[$0] }.map { "Signed in to this ERP as \($0): \"my tasks\" means tasks for \($0).\n" } ?? ""
+        return "### ERP: open tasks (live, read just now; the \(lines.count) newest)\n" + me + lines.joined(separator: "\n")
     }
 
     /// One "### <host>" group per ERP when there's more than one; the plain block when there's one.
@@ -537,6 +544,126 @@ enum ERP {
     /// Web URL for a task's form — opens the record in whatever browser the
     /// user clicks from. `/web#` is honoured across Odoo 17/18.
     static func taskURL(id: Int) -> String { "\(base)/web#id=\(id)&model=project.task&view_type=form" }
+
+    // MARK: - Moving tasks between stages
+    // The chat lists what it will move and waits for a yes (ChatSession.handleMove). When the
+    // ERP refuses a move (Testing wants time logged and an MR link), it suggests those, asks,
+    // then logs the time, sets the link and moves it again.
+
+    /// "move my tasks from assigned to in progress", "change X to testing", "mark … as delivered".
+    // ponytail: this ERP's stage names; other ERPs with other names need adding here.
+    static func looksLikeMoveRequest(_ text: String) -> Bool {
+        text.range(of: #"\b(move|change|shift|put|set|mark|push|send)\b[^.?!\n]{0,160}\b(to|into|as)\s+([a-z]+\s+){0,3}(specifications?|assigned|in[ -]?prog[a-z]*|mr review|testing( failed| passed)?|delivered)\b"#,
+                   options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    struct MoveTask: Equatable { let id: Int; let name: String; let projectID: Int; let project: String; let stage: String; let who: String }
+
+    /// The open tasks the chat can pick from, with ids.
+    static func movableTasks() -> [MoveTask] {
+        guard let rows = callKw("project.task", "search_read", args: [[["is_closed", "=", false]], ["name", "project_id", "stage_id", "user_ids"]],
+                                kwargs: ["limit": 200, "order": "create_date desc"]) as? [[String: Any]] else { return [] }
+        let names = Dictionary(assignableUsers().map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+        func m2o(_ v: Any?) -> (Int, String) { let a = v as? [Any]; return (a?.first as? Int ?? 0, a?.last as? String ?? "") }
+        return rows.compactMap { r in
+            guard let id = r["id"] as? Int, let name = r["name"] as? String else { return nil }
+            let p = m2o(r["project_id"])
+            return MoveTask(id: id, name: name, projectID: p.0, project: p.1, stage: m2o(r["stage_id"]).1,
+                            who: ((r["user_ids"] as? [Int]) ?? []).compactMap { names[$0] }.joined(separator: ", "))
+        }
+    }
+
+    /// The prompt that picks which tasks a move request means, and the stage it names.
+    static func movePrompt(request: String, tasks: [MoveTask]) -> String {
+        let me = sessionUID().flatMap { uid in assignableUsers().first { $0.id == uid }?.name } ?? "unknown"
+        return """
+        Pick the ERP tasks this request wants moved, and the stage it wants them in. Reply with ONLY JSON, no prose:
+        {"ids": [task ids], "stage": "stage name as the request says it, e.g. In Progress"}
+        - The user is signed in as \(me): "my tasks" means tasks whose "for" includes \(me).
+        - "from <stage>" means only tasks now in that stage. A task named in the request means just that one.
+        - If nothing matches, {"ids": [], "stage": ""}.
+
+        Request: \(request)
+
+        Tasks (id | name | for | project | stage):
+        \(tasks.map { "\($0.id) | \($0.name) | \($0.who) | \($0.project) | \($0.stage)" }.joined(separator: "\n"))
+        """
+    }
+
+    static func parseMove(_ reply: String, from tasks: [MoveTask]) -> (tasks: [MoveTask], stage: String)? {
+        guard let o = jsonObject(reply), let ids = o["ids"] as? [Int],
+              let stage = (o["stage"] as? String)?.trimmingCharacters(in: .whitespaces), !stage.isEmpty else { return nil }
+        let picked = tasks.filter { ids.contains($0.id) }   // only ids it was shown
+        return picked.isEmpty ? nil : (picked, stage)
+    }
+
+    private static func jsonObject(_ s: String) -> [String: Any]? {
+        guard let a = s.firstIndex(of: "{"), let b = s.lastIndex(of: "}"), a < b else { return nil }
+        return (try? JSONSerialization.jsonObject(with: Data(s[a...b].utf8))) as? [String: Any]
+    }
+
+    /// Move one task; nil when it moved, else why not (the ERP's words).
+    static func move(_ t: MoveTask, to stage: String) -> String? {
+        guard let rows = callKw("project.task.type", "search_read",
+                                args: [[["name", "=ilike", stage], ["project_ids", "in", [t.projectID]]], ["id"]], kwargs: ["limit": 1]) as? [[String: Any]],
+              let sid = rows.first?["id"] as? Int else { return "\(t.project.isEmpty ? "Its project" : t.project) has no “\(stage)” stage." }
+        return callKw("project.task", "write", args: [[t.id], ["stage_id": sid]]) == nil ? lastError : nil
+    }
+
+    /// What a refused move needs, and what to fill in: suggested by the chat, then confirmed or corrected by the user.
+    struct TaskFix: Equatable { let task: MoveTask; let reason: String; let needsTime: Bool; let needsMR: Bool
+        var hours: Double = 0; var note = ""; var mrLink = "" }
+
+    /// A refusal this can fix: it asks for time logged or an MR link. nil for anything else (the reason is passed on as it is).
+    static func fix(for t: MoveTask, reason: String) -> TaskFix? {
+        let r = reason.lowercased()
+        let time = ["timesheet", "time", "hour", "log"].contains { r.contains($0) }
+        var mr = ["mr", "merge", "link", "commit"].contains { r.range(of: "\\b\($0)", options: .regularExpression) != nil }
+        if mr, let row = (callKw("project.task", "read", args: [[t.id], ["mr_link"]]) as? [[String: Any]])?.first,
+           let have = row["mr_link"] as? String, !have.isEmpty { mr = false }
+        return time || mr ? TaskFix(task: t, reason: reason, needsTime: time, needsMR: mr) : nil
+    }
+
+    /// Fill in hours / note / MR link for each fix: from the context (what was worked on today, git, chats), or from the user's answer.
+    static func fixPrompt(_ fixes: [TaskFix], answer: String?, context: String) -> String {
+        """
+        These ERP tasks can't change stage until time is logged and/or an MR link is set. Reply with ONLY JSON, no prose:
+        {"fixes": [{"id": task id, "hours": number, "note": "one line on what was done", "mr_link": "https://… or empty"}]}
+        \(answer.map { "The user answered: \($0)\nUse their hours and links; keep the earlier values where they didn't say." } ??
+          "Suggest from the context: hours worked on each task (today's apps, code and meetings), and an MR / merge request / pull request link if one appears. Never make up a link: leave it empty.")
+
+        \(fixes.map { "- id \($0.task.id): “\($0.task.name)” (\($0.task.project)). ERP said: \($0.reason). Needs: \([$0.needsTime ? "time" : nil, $0.needsMR ? "MR link" : nil].compactMap { $0 }.joined(separator: " and ")). Now: \($0.hours)h, “\($0.note)”, link \($0.mrLink.isEmpty ? "none" : $0.mrLink)" }.joined(separator: "\n"))
+
+        Context:
+        \(answer == nil ? context : "")
+        """
+    }
+
+    static func parseFixes(_ reply: String, into fixes: [TaskFix]) -> [TaskFix] {
+        let got = (jsonObject(reply)?["fixes"] as? [[String: Any]]) ?? []
+        return fixes.map { f in
+            guard let g = got.first(where: { ($0["id"] as? Int) == f.task.id }) else { return f }
+            var f = f
+            if let h = (g["hours"] as? NSNumber)?.doubleValue, h > 0, h <= 24 { f.hours = h }
+            if let n = g["note"] as? String, !n.isEmpty { f.note = n }
+            if let l = g["mr_link"] as? String, l.hasPrefix("http") { f.mrLink = l }
+            return f
+        }
+    }
+
+    /// Log the time, set the link, move it. nil when it moved, else why not.
+    static func apply(_ f: TaskFix, to stage: String, today: Date) -> String? {
+        if f.needsTime && f.hours <= 0 { return "How many hours should I log?" }
+        if f.needsMR && f.mrLink.isEmpty { return "It needs the MR link." }
+        if f.needsTime {
+            let df = DateFormatter(); df.locale = Locale(identifier: "en_US_POSIX"); df.dateFormat = "yyyy-MM-dd"
+            guard callKw("account.analytic.line", "create", args: [["task_id": f.task.id, "project_id": f.task.projectID, "unit_amount": f.hours,
+                                                                     "name": f.note.isEmpty ? f.task.name : f.note, "date": df.string(from: today)]]) != nil
+            else { return "Couldn't log the time: \(lastError)" }
+        }
+        if f.needsMR, callKw("project.task", "write", args: [[f.task.id], ["mr_link": f.mrLink]]) == nil { return "Couldn't set the MR link: \(lastError)" }
+        return move(f.task, to: stage)
+    }
 
     /// Best-effort match of an action-item assignee name to an internal user.
     /// Exact/first-name match on name, else the local part of the login.

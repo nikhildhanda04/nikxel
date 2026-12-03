@@ -47,7 +47,8 @@ export const NoteExporter = {
 
 /// Prints the HTML from a hidden, script-less window. The page goes through a
 /// temp file rather than a data: URL, which Chromium caps at 2 MB.
-async function renderPDF(html: string): Promise<Buffer> {
+/// `ownPage`: a page with its own look (a chat document) sets its own size and margins with CSS.
+export async function renderPDF(html: string, ownPage = false): Promise<Buffer> {
   const tmp = path.join(os.tmpdir(), `nikxel-note-${process.pid}-${Date.now()}.html`);
   await fs.promises.writeFile(tmp, html, "utf8");
   const win = new BrowserWindow({
@@ -61,7 +62,8 @@ async function renderPDF(html: string): Promise<Buffer> {
     // US Letter with a 0.75" margin, as the Mac build laid it out.
     return await win.webContents.printToPDF({
       pageSize: "Letter",
-      margins: { top: 0.75, bottom: 0.75, left: 0.75, right: 0.75 },
+      margins: ownPage ? { top: 0, bottom: 0, left: 0, right: 0 } : { top: 0.75, bottom: 0.75, left: 0.75, right: 0.75 },
+      preferCSSPageSize: ownPage,
       printBackground: true,
       generateDocumentOutline: true,
     });

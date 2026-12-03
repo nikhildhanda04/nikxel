@@ -56,7 +56,7 @@ export function waUnreadable(connected: boolean, running: boolean, loggedIn: boo
   if (!connected) return "WhatsApp isn't connected to Nikxel. Connect it in the Nikxel window under WhatsApp → Connect, by scanning a QR code with your phone.";
   if (!running) return "Nikxel's WhatsApp window isn't running, so your chats can't be read right now. It starts about a minute after Nikxel opens; if it doesn't, open it under WhatsApp → WhatsApp window → Open in the Nikxel window, or quit and reopen Nikxel.";
   if (!loggedIn) return "WhatsApp has signed this computer out (it does that after a while, or when the device is removed from Linked devices on the phone). Reconnect in the Nikxel window under WhatsApp → Connect and scan the QR code.";
-  return "WhatsApp is open and signed in, but no chats could be read just now. Try again in a minute; if it keeps happening, send the log from Advanced → Logs.";
+  return "WhatsApp is open and signed in, but no chats could be read just now. Try again in a minute; if it keeps happening, send the log from Settings → Logs.";
 }
 
 /// WhatsApp for the chat when it can't be read live: `why` first, then each chat's latest message from the day logs
@@ -153,5 +153,5 @@ export function failureText(raw: string): string {
     "econnreset", "etimedout", "getaddrinfo", "network", "offline", "failed to connect", "unable to connect"];
   if (offline.some(w => s.includes(w))) return "I can't reach the AI right now. It looks like the internet is down. Try again once you're back online.";
   if (s.includes("did not finish within")) return "The AI took too long to answer. Try again in a moment.";
-  return "Something went wrong getting an answer. Try again; if it keeps happening, send the log from Advanced → Logs.";
+  return "Something went wrong getting an answer. Try again; if it keeps happening, send the log from Settings → Logs.";
 }

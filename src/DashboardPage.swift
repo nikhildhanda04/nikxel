@@ -82,6 +82,9 @@ html{caret-color:var(--color-accent);scrollbar-color:var(--color-line-2) transpa
 .mark{font:600 24px/1 var(--font-display);letter-spacing:-.02em}
 /* The sections scroll when the window is short; the brand and the record/mute footer stay put. */
 .nav{display:flex;flex-direction:column;gap:4px;flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;margin:0 -8px;padding:0 8px}
+/* The sidebar fades at an edge with more to scroll past it (navFade sets ft / fb). */
+.nav{--ft:0px;--fb:0px;-webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 var(--ft),#000 calc(100% - var(--fb)),transparent 100%);mask-image:linear-gradient(to bottom,transparent 0,#000 var(--ft),#000 calc(100% - var(--fb)),transparent 100%)}
+.nav.ft{--ft:32px}.nav.fb{--fb:32px}
 .nav .label{font:600 11.5px/1 var(--font-body);letter-spacing:.08em;text-transform:uppercase;color:var(--color-faint);padding:16px 12px 8px}
 .nav button{display:block;width:100%;text-align:left;border:0;background:transparent;border-radius:12px;padding:10px 12px;cursor:pointer;font:500 15px/1.2 var(--font-body);color:var(--color-ink-2);
   transition:background-color .5s var(--ease),color .5s var(--ease)}
@@ -127,6 +130,7 @@ main.reading .inner{display:none}
 .row:first-child{border-top:0}
 .row.stack{grid-template-columns:minmax(0,1fr)}
 .wnb p{margin:4px 0 0;color:var(--color-ink-2);font-size:14.5px;line-height:1.5;max-width:64ch}
+.nav button[data-badge]::after{content:attr(data-badge);flex:none;min-width:18px;height:18px;padding:0 5px;margin-left:auto;border-radius:9px;background:var(--color-accent);color:#fff;font-size:11px;font-weight:600;line-height:18px;text-align:center;box-sizing:border-box}
 .nav button.new::after{content:'';flex:none;width:8px;height:8px;margin-left:auto;border-radius:50%;background:var(--color-accent)}
 .row b{display:block;font-weight:600;font-size:15px}
 .row small{display:block;color:var(--color-muted);font-size:13.5px;line-height:1.45;margin-top:2px;max-width:52ch}
@@ -208,7 +212,7 @@ main.chatting{overflow:hidden}
 main.chatting .inner{max-width:1120px;height:100%;padding-bottom:32px}
 main.chatting .inner>div{height:100%;display:flex;flex-direction:column}
 .chat-head{display:flex;align-items:flex-end;justify-content:space-between;gap:24px}
-.chatwrap{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 280px;gap:16px;margin-top:24px}
+.chatwrap{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr);margin-top:24px}
 .convo{display:flex;flex-direction:column;min-height:0;overflow:hidden}
 .log{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:12px;padding:24px}
 .log>:first-child{margin-top:auto}
@@ -220,6 +224,14 @@ main.chatting .inner>div{height:100%;display:flex;flex-direction:column}
 .msg code{font:13px var(--font-code);background:var(--color-paper-2);padding:1px 5px;border-radius:4px}
 .msg .h{display:block;font-weight:600;margin:6px 0 2px}.msg .h:first-child{margin-top:0}
 .msg .hint{color:var(--color-muted);font-size:13px;margin-left:8px}
+.msg .from{display:block;font-size:12px;font-weight:600;color:var(--color-muted);margin-bottom:4px}
+.ctasks{display:flex;flex-direction:column;gap:6px;margin-top:10px;padding-top:10px;border-top:1px solid var(--color-line)}
+.ctask{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:14px}
+.ctask small{color:var(--color-muted);white-space:nowrap}
+.ctask .yn{display:flex;align-items:center;gap:8px;flex-shrink:0}
+.cdoc{display:flex;align-items:center;gap:8px;margin-top:10px;padding:10px 12px;border:1px solid var(--color-line);border-radius:12px;background:var(--color-paper);font-size:14px}
+.cdoc span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.pastday{margin:0;padding:12px 24px;border-top:1px solid var(--color-line);color:var(--color-muted);font-size:14px}
 .dots{display:inline-flex;gap:4px;padding:4px 0}
 .dots i{width:6px;height:6px;border-radius:50%;background:var(--color-faint);animation:bob 1.1s infinite}
 .dots i:nth-child(2){animation-delay:.15s}.dots i:nth-child(3){animation-delay:.3s}
@@ -247,16 +259,6 @@ body.dropping .convo,body.dropping #draft .card{outline:2px dashed var(--color-a
 .icon.go{background:var(--color-accent);color:var(--color-on-ink)}
 .icon.go:hover:not(:disabled){background:var(--color-accent-text)}
 .icon.rec{background:var(--color-rec);color:var(--color-on-ink);animation:pulse 1.4s ease-in-out infinite}
-.srcs{padding:20px;overflow-y:auto;min-height:0}
-.srcs h2{font:600 17px/1.25 var(--font-display);margin:0 0 4px}
-.srcs>p{margin:0 0 12px;font-size:13px;color:var(--color-muted)}
-.src{display:grid;grid-template-columns:10px minmax(0,1fr);gap:10px;padding:10px 0;border-top:1px solid var(--color-line)}
-.src i{width:8px;height:8px;border-radius:50%;margin-top:6px;background:var(--color-line-2)}
-.src.on i{background:var(--color-ok)}
-.src b{display:block;font-size:14px;font-weight:600}
-.src small{display:block;font-size:12.5px;line-height:1.4;color:var(--color-muted)}
-.src.off b{color:var(--color-muted)}
-@media (max-width:1000px){.chatwrap{grid-template-columns:minmax(0,1fr)}.srcs{display:none}}
 /* today, tasks, people, activity */
 .live{display:flex;align-items:center;gap:16px;padding:16px 20px;margin-top:24px;border-radius:16px;background:var(--color-card);border:1px solid var(--color-rec);box-shadow:var(--shadow)}
 .live .dot{flex:none;width:12px;height:12px;border-radius:3px;background:var(--color-rec);animation:pulse 1.6s ease-in-out infinite}
@@ -523,6 +525,17 @@ body.folded .nav .ws{flex-direction:column}body.folded .nav .chev,body.folded .n
 .rules{margin:0;padding:6px 20px 14px 38px;color:var(--color-ink-2)}.rules li{margin:8px 0}
 .orggrid{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(260px,1fr);gap:32px;align-items:start;margin-top:28px}
 @media (max-width:1000px){.orggrid{grid-template-columns:minmax(0,1fr)}}
+/* Projects as tiles: the Projects page and the Overview's own list. */
+.projgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
+.ptile{display:flex;flex-direction:column;align-items:flex-start;gap:12px;min-height:128px;padding:16px 18px;border-radius:16px;border:1px solid var(--color-line);background:var(--color-card);
+  box-shadow:var(--shadow);text-align:left;cursor:pointer;font:inherit;color:var(--color-ink);transition:transform .2s var(--ease),border-color .2s}
+.ptile:hover{transform:translateY(-1px);border-color:var(--color-line-2)}
+.ptile b{font-weight:600;font-size:15px;overflow-wrap:anywhere}
+.ptile small{margin-top:auto;color:var(--color-muted);font-size:12.5px}
+.ptile.new{cursor:default;box-shadow:none;border-style:dashed;justify-content:center}.ptile.new:hover{transform:none}
+.ptile.new .newproj{width:100%;margin:0}.ptile.new input{flex:1;min-width:0}
+.avstack{display:flex}.avstack .av{width:26px;height:26px;font-size:10.5px;box-shadow:0 0 0 2px var(--color-card)}.avstack .av+.av{margin-left:-7px}
+.avstack .more{background:var(--color-paper-2);color:var(--color-muted)}
 .tiers{display:flex;flex-direction:column;gap:26px}
 .tier{position:relative;border:1.5px dashed transparent;border-radius:20px;padding:14px 12px 18px;text-align:center;transition:border-color .2s,background-color .2s}
 .tier+.tier::before{content:'';position:absolute;top:-27px;left:50%;width:1.5px;height:26px;background:var(--color-line-2)}
@@ -542,11 +555,17 @@ body.dragging .can-drop{border-color:var(--color-line-2)}
 .pcard span{white-space:nowrap}
 .pcard.add{color:var(--color-accent-text);box-shadow:none;border-style:dashed;padding:9px 14px}
 .av{width:30px;height:30px;flex:none;border-radius:50%;display:inline-grid;place-items:center;font:600 12px/1 var(--font-body);color:#fff;background:hsl(var(--h) 42% 46%)}
-.teams h2{margin:0 0 12px}
-.team{border:1.5px solid var(--color-line);background:var(--color-card);border-radius:16px;padding:12px 14px;margin-bottom:12px;transition:border-color .2s,background-color .2s}
-.team header{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.team header .link{font-weight:600;color:var(--color-ink);padding:0}
-.team header small,.visible{color:var(--color-muted);font-size:12.5px}
+/* The org chart's projects stay beside the levels and scroll on their own, so people stay in reach while dragging. */
+.teams{position:sticky;top:56px;max-height:calc(100vh - 80px);display:flex;flex-direction:column}
+.addproj{margin:0 0 12px}.addproj h2{margin:0}
+.addproj summary{display:flex;align-items:center;justify-content:space-between;gap:8px;list-style:none;cursor:pointer}.addproj summary::-webkit-details-marker{display:none}
+.addproj summary span{color:var(--color-accent-text);font-weight:600;font-size:13.5px}.addproj[open] summary span{color:var(--color-muted)}
+.addproj .newproj{margin-top:10px}.addproj input{flex:1;min-width:0}
+.teamlist{overflow-y:auto;min-height:0;display:flex;flex-direction:column;gap:8px;padding:2px}
+.team{display:flex;align-items:center;gap:10px;border:1.5px solid var(--color-line);background:var(--color-card);border-radius:14px;padding:10px 12px;transition:border-color .2s,background-color .2s}
+.team .link{flex:1;min-width:0;text-align:left;font-weight:600;color:var(--color-ink);padding:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.visible{color:var(--color-muted);font-size:12.5px}
+@media (max-width:1000px){.teams{position:static;max-height:none;order:-1}.teamlist{flex-direction:row;overflow-x:auto;overflow-y:visible}.team{flex:0 0 220px}}
 .avs{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 6px}
 .chip-av{display:inline-flex;align-items:center;gap:6px;padding:3px 6px 3px 3px;border-radius:999px;background:var(--color-paper-2);font-size:13px}
 .chip-av .av{width:22px;height:22px;font-size:10px}
@@ -582,7 +601,7 @@ body.dragging .can-drop{border-color:var(--color-line-2)}
 (function () {
 'use strict';
 var reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-var SECTIONS = [['home', 'Home'], ['chat', 'Chat'], ['library', 'Library'], ['tasks', 'Tasks'], ['automations', 'Automations'], ['people', 'People'], ['activity', 'Activity'], ['whatsnew', 'What’s new'], null, ['you', 'You'], ['meetings', 'Recording & notes'], ['whatsapp', 'WhatsApp'], ['connections', 'Connections'], ['advanced', 'Advanced']];
+var SECTIONS = [['home', 'Home'], ['chat', 'Chat'], ['library', 'Library'], ['tasks', 'Tasks'], ['automations', 'Automations'], ['people', 'People'], ['activity', 'Activity'], ['whatsnew', 'What’s new'], null, ['you', 'You'], ['meetings', 'Recording & notes'], ['whatsapp', 'WhatsApp'], ['connections', 'Connections'], ['advanced', 'Settings']];
 var ICON = {
   home: '<path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/>',
   chat: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>',
@@ -614,6 +633,8 @@ var ICON = {
 function icon(name) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICON[name] || ICON.doc) + '</svg>'; }
 var KINDS = [['meetings', 'Meetings'], ['notes', 'Notes'], ['daily', 'Days'], ['weekly', 'Weeks']];
 var nav = document.getElementById('nav'), main = document.getElementById('main'), inner = document.getElementById('inner'), foot = document.getElementById('foot');
+nav.addEventListener('scroll', function () { navFade(); }, { passive: true });
+window.addEventListener('resize', function () { navFade(); });
 var S = null, current = null, rows = [], tick = 0, libKind = 'meetings', libQuery = '';
 var taskView = 'mine', person = null, found = { q: '', list: [] };
 var pickFor = null; // the automation whose "Run on…" list is open
@@ -710,6 +731,20 @@ function pairs(list) { return list.map(function (x) { return [x.id, x.name]; });
 // what's typed across state pushes; erpChange shows the form while connected.
 var erpDraft = null, erpChange = false;
 function erpHost(u) { return String(u || '').replace(/^[a-z]+:\/\//i, '').replace(/\/.*$/, ''); }
+// Connections → Work apps: any web tool signed in to once (a CRM, a tracker, another ERP), read when asked about.
+var workAppProblem = '';
+function workAppRows(list) {
+  return (list || []).map(function (a) {
+    return row(esc(a.name), esc(a.url.replace(/^https?:\/\//, '')),
+      '<button type="button" class="link" data-workapp="signIn" data-id="' + esc(a.id) + '">Sign in again</button><button type="button" class="link" data-workapp="remove" data-id="' + esc(a.id) + '">Remove</button>');
+  }).join('') +
+    '<div class="row stack erpform"><label for="wa-url"><b>Add a work app</b><small>Any tool you sign in to in a browser: a CRM, a tracker, another ERP. Add the page you want me to read, like your deals or tickets list, and add more pages if you like.</small></label>' +
+    '<div class="erpline"><input class="text" id="wa-name" placeholder="Name, like HubSpot deals" maxlength="60" autocomplete="off" spellcheck="false" style="max-width:220px" aria-label="Name">' +
+    '<input class="text" id="wa-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="app.hubspot.com/deals" aria-label="Its web address">' +
+    '<button type="button" class="btn primary" data-workapp="add">Add and sign in</button></div>' +
+    (workAppProblem ? '<p class="tpl-err" role="alert">' + esc(workAppProblem) + '</p>' : '') +
+    '<small>A window opens on that page: sign in, then close it. When you ask about it, or about your CRM or ERP, I open it out of sight and read what’s on screen. I never click or change anything there.</small></div>';
+}
 function erpRows(e) {
   var help = 'Your company’s ERP. I read its people and tasks, and make tasks when you ask.';
   if (e.waiting) {
@@ -748,7 +783,6 @@ function clock(since) {
   var s = Math.max(0, Math.floor(Date.now() / 1000 - since)), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
   return (h ? h + ':' + ('0' + m).slice(-2) : m) + ':' + ('0' + s % 60).slice(-2);
 }
-function initials(n) { return esc(String(n).split(/\s+/).filter(Boolean).slice(0, 2).map(function (w) { return w[0]; }).join('').toUpperCase()); }
 function liveCard(s) {
   if (!s.recording) return '';
   return '<div class="live" data-in><span class="dot"></span><div><b>Recording · ' + esc(s.captureLabel) + '</b><small>' + (s.micMuted ? 'Your mic is muted.' : 'Your mic and the call audio.') + ' The summary is written when you stop.</small></div>' +
@@ -812,13 +846,13 @@ function openDraft(a) {
   var el = document.getElementById('draft'); if (el) el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
 }
 function personCard(p, i) {
-  return '<button type="button" class="person" data-person="' + i + '"><span class="ini">' + initials(p.name) + '</span><b>' + esc(p.name) + '</b>' +
+  return '<button type="button" class="person" data-person="' + i + '"><span class="ini">' + esc(initials(p.name)) + '</span><b>' + esc(p.name) + '</b>' +
     '<small>' + p.meetings.length + ' meeting' + (p.meetings.length === 1 ? '' : 's') + ' · last ' + esc(when({ date: p.last, kind: 'daily' })) + '</small>' +
     '<span class="owe">' + (p.theirs.length ? '<span class="chip">They owe ' + p.theirs.length + '</span>' : '') + (p.mine.length ? '<span class="chip me">You owe ' + p.mine.length + '</span>' : '') + '</span></button>';
 }
 function personPage(p) {
   return '<div data-in><p style="margin:0 0 16px"><button type="button" class="link" data-person="">← People</button></p>' +
-    '<div class="who"><span class="ini">' + initials(p.name) + '</span><div><h1 class="display" style="margin:0">' + esc(p.name) + '</h1>' +
+    '<div class="who"><span class="ini">' + esc(initials(p.name)) + '</span><div><h1 class="display" style="margin:0">' + esc(p.name) + '</h1>' +
     '<p class="lead">' + p.meetings.length + ' meeting' + (p.meetings.length === 1 ? '' : 's') + ' together, the last ' + esc(when({ date: p.last, kind: 'daily' })) + '.</p></div></div>' +
     '<div class="actions" style="margin-top:16px"><button type="button" class="btn" data-chatwith="' + esc(p.name) + '">Open WhatsApp chat</button></div></div>' +
     '<section class="group" data-in><h2>You owe ' + esc(p.name.split(' ')[0]) + '</h2><div class="card">' + (p.mine.length ? p.mine.map(taskRow).join('') : '<p class="none" style="padding-top:16px">Nothing open.</p>') + '</div></section>' +
@@ -871,15 +905,16 @@ var VIEWS = {
   },
 
   chat: function (s) {
+    if (!chatView && !chatBusy && !chatListening) { chatLog = threadLog(s.chatToday); syncThread.k = JSON.stringify(s.chatToday || []); }
     return '<div class="chat-head" data-in><div><h1 class="display">Chat</h1><p class="lead">Ask about your meetings, days, projects, WhatsApp and mail, the same as clicking me on screen.</p></div>' +
-      btn('New chat', 'chatNew') + '</div>' +
+      chatDaysHTML(s) + '</div>' +
       '<div class="chatwrap" data-in><div class="card convo"><div class="log" id="log">' + logHTML() + '</div>' +
         '<div class="atts" id="atts">' + attsHTML(chatFiles, 'chat') + '</div>' +
-        '<form class="field" id="chatf"><button type="button" class="icon" data-chat="attach" aria-label="Attach a document or image" title="Attach a document or image (or drop one here)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button>' +
+        (chatView ? '<p class="pastday">This is ' + esc(day(chatView)) + '’s chat. Go back to Today to keep talking.</p>' : '') +
+        '<form class="field" id="chatf"' + (chatView ? ' hidden' : '') + '><button type="button" class="icon" data-chat="attach" aria-label="Attach a document or image" title="Attach a document or image (or drop one here)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button>' +
         '<input id="ci" placeholder="Ask anything…" autocomplete="off" spellcheck="false" aria-label="Message" value="' + esc(chatDraft) + '">' +
         '<button type="button" class="icon" data-chat="mic" aria-label="Speak"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5"/></svg></button>' +
-        '<button class="icon go" data-chat="send" aria-label="Send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button></form></div>' +
-      '<aside class="card srcs"><h2>What I can see</h2><p>Each question is answered from these.</p><div id="srcs">' + sourcesHTML() + '</div></aside></div>';
+        '<button class="icon go" data-chat="send" aria-label="Send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button></form></div></div>';
   },
 
   tasks: function (s) {
@@ -1062,13 +1097,13 @@ var VIEWS = {
         conn('Slack', 'The day’s messages go into your day summary.', st.slack, 'connectSlack') +
         conn(mac('Apple Reminders', 'Google Tasks reminders'), mac('New reminders bubble up when you open your Mac.', 'New Google Tasks bubble up on your PC.'), st.reminders, 'connectReminders') +
         conn('Team dashboard', 'Send your day and your meeting minutes to your team.', st.dashboard, 'connectDashboard')) +
-      group('ERP', erpRows(s.erp || {})) +
+      group('Work apps', erpRows(s.erp || {}) + workAppRows(s.workApps)) +
       profileGroups(s.profiles) +
       group('WhatsApp', row('WhatsApp', 'Replies, call links and tasks from chats.', chip(st.whatsapp) + go('Settings', 'whatsapp')));
   },
 
   advanced: function (s) {
-    return '<div data-in><h1 class="display">Advanced</h1><p class="lead">Folders, files and the things to share when something breaks.</p></div>' +
+    return '<div data-in><h1 class="display">Settings</h1><p class="lead">Folders, files and the things to share when something breaks.</p></div>' +
       group('Where I look',
         row('Projects folder', 'I scan it for git repos to see what you worked on.', '<code class="path">' + esc(s.projectsRoot) + '</code>' + btn('Choose…', 'chooseProjects'))) +
       group('Behind the scenes',
@@ -1276,6 +1311,10 @@ function maybeFeatureTour() {
 function markNew() {
   var b = nav.querySelector('[data-section="whatsnew"]');
   if (b) b.classList.toggle('new', !!(S && S.whatsNewUnseen && S.whatsNewUnseen.length));
+  // What Nikxel posted on its own since the chat was last open: a count on Chat. Looking at today's thread reads it.
+  var c = nav.querySelector('[data-section="chat"]'), n = (S && S.chatUnread) || 0;
+  if (n && current === 'chat' && !S.active && !chatView && !document.hidden) { post({ type: 'chatSeen' }); n = 0; }
+  if (c) { if (n) c.setAttribute('data-badge', n > 9 ? '9+' : n); else c.removeAttribute('data-badge'); }
 }
 function dayName(id) {
   var d = new Date(String(id).slice(0, 10) + 'T12:00:00'); // "2026-11-27.2", a second update that day, shows as the date
@@ -1312,7 +1351,8 @@ function drawTabs(s) {
       return '<button type="button" class="tab" role="tab" aria-selected="' + (t.id === s.active) + '" data-tab="' + esc(t.id) + '" title="' + esc(t.title + (t.date ? ' · ' + when(t) : '')) + '">' + icon('doc') +
         '<span class="tt">' + esc(t.title) + '</span><span class="x" role="button" aria-label="Close tab" data-closetab="' + esc(t.id) + '">' + icon('x') + '</span></button>';
     }).join('') + '</div>' +
-    (s.active ? '<div class="acts">' + link('Open in browser', 'openInBrowser') + link(mac('Show in Finder', 'Show in Explorer'), 'revealSummary') + '</div>' : '');
+    (s.active ? '<div class="acts">' + link('Open in browser', 'openInBrowser') + link(mac('Show in Finder', 'Show in Explorer'), 'revealSummary') +
+      '<button type="button" class="link" data-delsummary>Delete</button></div>' : '');
   if (bar._h === h) return;
   bar.innerHTML = h; bar._h = h; bar.hidden = false;
   var on = bar.querySelector('.tab[aria-selected="true"]');
@@ -1331,6 +1371,23 @@ function drawFoot(s) {
 
 // --- chat ------------------------------------------------------------------------
 var chatFiles = []; // attached for the next message: {id, name}, or {reading: name} while it's read
+// chatView: '' is today's thread, else the day being read back. The thread itself is kept by the app (ChatLog).
+var chatView = '';
+function threadLog(list) { return (list || []).map(function (m, i) { return { who: m.who, text: m.text, from: m.from, tasks: m.tasks, docs: m.docs, i: i }; }); }
+// Today's thread as the app has it: automation posts arrive while the page is open.
+function syncThread() {
+  if (chatView || chatBusy || chatListening || !S) return;
+  var k = JSON.stringify(S.chatToday || []);
+  if (k === syncThread.k) return;
+  syncThread.k = k; chatLog = threadLog(S.chatToday); drawLog();
+}
+function chatDaysHTML(s) {
+  var days = (s.chatDays || []).filter(function (d) { return d !== s.chatDay; }).slice(0, 6);
+  if (!days.length) return '';
+  return '<div class="seg chatdays" role="tablist">' + [['', 'Today']].concat(days.map(function (d) { return [d, day(d)]; })).map(function (x) {
+    return '<button type="button" role="tab" aria-selected="' + (chatView === x[0]) + '" data-chatday="' + x[0] + '">' + esc(x[1]) + '</button>';
+  }).join('') + '</div>';
+}
 var chatLog = [], chatDraft = '', chatBusy = false, chatListening = false, chatSources = null, chatSeq = 0, chatPending = {};
 var SUGGEST = ['What did I agree to in today’s meetings?', 'Who’s waiting on me on WhatsApp?', 'What did I work on this week?', 'Anything urgent in my inbox?'];
 function chatAsk(type, text, extra) {
@@ -1341,14 +1398,21 @@ function logHTML() {
     '<div class="suggest">' + SUGGEST.map(function (q) { return '<button type="button" data-chat="suggest">' + esc(q) + '</button>'; }).join('') + '</div></div>';
   return chatLog.map(function (m) {
     if (m.pending) return '<div class="msg bot"><span class="dots"><i></i><i></i><i></i></span><span class="hint">' + esc(m.pending) + '</span></div>';
-    return '<div class="msg ' + m.who + '">' + (m.who === 'bot' ? md(m.text) : esc(m.text)) +
-      (m.files && m.files.length ? '<span class="files">📎 ' + m.files.map(esc).join(', ') + '</span>' : '') + '</div>';
+    var tasks = (m.tasks || []).map(function (t, ti) {
+      var ans = t.state === 'ask' && m.i != null
+        ? '<span class="yn"><button type="button" class="btn" data-ctask="' + m.i + ':' + ti + ':1">Add to Tasks</button><button type="button" class="link" data-ctask="' + m.i + ':' + ti + ':0">No</button></span>'
+        : '<small>' + (t.state === 'added' ? 'Added to Tasks' : 'Not added') + '</small>';
+      return '<div class="ctask"><span>' + esc(t.text) + '</span>' + ans + '</div>';
+    }).join('');
+    return '<div class="msg ' + m.who + '">' + (m.from ? '<span class="from">⚡ ' + esc(m.from) + '</span>' : '') + (m.who === 'bot' ? md(m.text) : esc(m.text)) +
+      (m.files && m.files.length ? '<span class="files">📎 ' + m.files.map(esc).join(', ') + '</span>' : '') + (tasks ? '<div class="ctasks">' + tasks + '</div>' : '') + docCards(m.docs) + '</div>';
   }).join('');
 }
-function sourcesHTML() {
-  if (!chatSources) return '<p class="src"><i></i><small>Reading WhatsApp, your inbox and the team dashboard…</small></p>';
-  return chatSources.map(function (x) {
-    return '<div class="src ' + (x.on ? 'on' : 'off') + '"><i></i><div><b>' + esc(x.name) + '</b><small>' + esc(x.detail) + '</small></div></div>';
+// A document the reply made (ChatFiles): open it as a PDF or Word file, or show where it's saved.
+function docCards(list) {
+  return (list || []).map(function (f) {
+    var b = function (as, label, cls) { return '<button type="button" class="' + cls + '" data-cdoc="' + as + '" data-path="' + esc(f.path) + '">' + label + '</button>'; };
+    return '<div class="cdoc"><span title="' + esc(f.path) + '">📄 ' + esc(f.name) + '</span>' + b('pdf', 'PDF', 'btn') + b('word', 'Word', 'btn') + b('show', 'Show file', 'link') + '</div>';
   }).join('');
 }
 function drawLog() {
@@ -1376,7 +1440,7 @@ function chatRun(text) {
   var wait = { pending: files.length ? 'reading what you attached…' : 'thinking…' };
   chatLog.push(wait); chatBusy = true; drawLog();
   chatAsk('chat', text, { files: files.map(function (f) { return f.id; }) }).then(function (r) {
-    chatLog[chatLog.indexOf(wait)] = { who: 'bot', text: r.text };
+    chatLog[chatLog.indexOf(wait)] = { who: 'bot', text: r.text, docs: r.docs };
     chatBusy = false;
     var ci = document.getElementById('ci');
     if (r.error && ci && !ci.value) { ci.value = chatDraft = text; }   // keep the question to try again
@@ -1449,11 +1513,11 @@ function chatMic() {
 // The shared side, in its own room (body.org). Everything here is read live from
 // the team's server through this computer's pairing (post 'org' → nikxel-api);
 // nothing of the team's is kept on disk, and nothing leaves without a click.
-var ORG_SECTIONS = [['org-home', 'Overview', 'org'], ['org-chart', 'Org chart', 'chart'], ['org-projects', 'Projects', 'projects'], ['org-roles', 'Roles', 'roles'], ['org-shared', 'Shared by me', 'shared'], ['org-connection', 'Organizations', 'connections']];
+var ORG_SECTIONS = [['org-home', 'Overview', 'org'], ['org-chart', 'Org chart', 'chart'], ['org-projects', 'Projects', 'projects'], ['org-roles', 'Roles', 'roles'], ['org-shared', 'Shared by me', 'shared'], ['org-connection', 'Settings', 'connections']];
 // The org's roles, from the server (the owner can add and change them); these are the defaults until they load.
 var TIERS = [['owner', 'Owner'], ['cofounder', 'Co-founder'], ['admin', 'Admin'], ['member', 'Member']];
 var ROLE_NAME = { owner: 'Owner', cofounder: 'Co-founder', admin: 'Admin', member: 'Member' };
-var PERM_NAME = [['invite', 'Invite people'], ['people', 'Change roles, remove people'], ['all_projects', 'See every project'], ['day_summaries', 'Read teammates’ days'], ['chat_all', 'Every project in chat']];
+var PERM_NAME = [['invite', 'Invite people'], ['people', 'Change roles, remove people'], ['all_projects', 'See every project'], ['projects', 'Manage projects'], ['day_summaries', 'Read teammates’ days'], ['chat_all', 'Every project in chat']];
 var O = { erp: null, loaded: false, loading: false, error: '', org: null, me: null, members: [], projects: [], shared: null, sel: null, open: null, invite: null, note: '', newProj: '' };
 var dragId = null;
 
@@ -1541,18 +1605,24 @@ function orgGate(title, body) {
   return body();
 }
 
-function personCard(m) {
+function orgPersonCard(m) {   // not personCard: that name is the People tab's, and the later one would replace it
   var me = m.user_id === O.me.user_id;
   return '<button type="button" class="pcard' + (me ? ' me' : '') + (O.sel === m.user_id ? ' sel' : '') + '" data-org="person" data-id="' + esc(m.user_id) + '" draggable="true">' +
     av(m.user_id, nameOf(m)) + '<span>' + esc(nameOf(m)) + (me ? ' <small>(you)</small>' : '') + '</span></button>';
 }
+// A few faces, then +N. Taking someone off is in their panel and on the project's page.
+function avStack(ms) {
+  return '<span class="avstack" title="' + esc(ms.map(function (m) { return nameOf(m); }).join(', ')) + '">' + ms.slice(0, 5).map(function (m) { return av(m.user_id, m.name); }).join('') +
+    (ms.length > 5 ? '<span class="av more" aria-hidden="true">+' + (ms.length - 5) + '</span>' : '') + '</span>';
+}
 function teamCard(pr) {
-  var edit = canEditTeam(pr);
-  return '<div class="team" data-team="' + esc(pr.id) + '"><header><button type="button" class="link" data-org="openproj" data-id="' + esc(pr.id) + '">' + esc(pr.name) + '</button><small>' + pr.members.length + '</small></header>' +
-    '<div class="avs">' + (pr.members.map(function (m) {
-      return '<span class="chip-av">' + av(m.user_id, m.name) + esc(first(m.name) || 'Someone') +
-        (edit ? '<button type="button" data-org="unteam" data-team="' + esc(pr.id) + '" data-id="' + esc(m.user_id) + '" aria-label="Take ' + esc(m.name) + ' off ' + esc(pr.name) + '">×</button>' : '') + '</span>';
-    }).join('') || '<small class="visible">Nobody yet</small>') + '</div><p class="visible" style="margin:0">' + visibleTo(pr) + '</p></div>';
+  return '<div class="team" data-team="' + esc(pr.id) + '"><button type="button" class="link" data-org="openproj" data-id="' + esc(pr.id) + '">' + esc(pr.name) + '</button>' +
+    (pr.members.length ? avStack(pr.members) : '<small class="visible">Nobody yet</small>') + '</div>';
+}
+function projTile(p) {
+  var n = p.members.length;
+  return '<button type="button" class="ptile" data-org="openproj" data-id="' + esc(p.id) + '"><b>' + esc(p.name) + '</b>' + (n ? avStack(p.members) : '') +
+    '<small>' + n + ' ' + (n === 1 ? 'person' : 'people') + ' · ' + (p.last_activity ? 'last shared ' + day(p.last_activity) : 'nothing shared yet') + '</small></button>';
 }
 // Your ERP projects: the ones with a task assigned to you, or one you assigned. Shown before anything is sent.
 function erpImport() {
@@ -1613,7 +1683,7 @@ VIEWS['org-home'] = function () {
         '<li>Your day’s work summary, after you cross out anything you’d rather keep.</li>' +
         '<li>Never your recordings, transcripts, WhatsApp, email or what you do on this computer.</li>' +
         '<li>Anything you sent can be unshared from <b>Shared by me</b>.</li></ul></div></section>' +
-      group('Your projects', mine.map(function (p) { return row(esc(p.name), visibleTo(p), '<button type="button" class="link" data-org="openproj" data-id="' + esc(p.id) + '">Open</button>'); }).join('') || '<p class="empty">You’re not on a project yet.</p>');
+      '<section class="group" data-in><h2>Your projects</h2>' + (mine.length ? '<div class="projgrid">' + mine.map(projTile).join('') + '</div>' : '<div class="card"><p class="empty">You’re not on a project yet.</p></div>') + '</section>';
   });
 };
 VIEWS['org-chart'] = function () {
@@ -1623,16 +1693,24 @@ VIEWS['org-chart'] = function () {
       var add = inviteRoles().indexOf(t[0]) >= 0 ? '<button type="button" class="pcard add" data-org="invite" data-role="' + esc(t[0]) + '">+ Invite</button>' : '';
       if (!ppl.length && !add) return '';
       return '<div class="tier" data-tier="' + esc(t[0]) + '" data-in><h3>' + esc(t[1]) + '<span>' + ppl.length + '</span></h3><div class="row">' +
-        (ppl.map(personCard).join('') || '<span class="hint">' + (can('people') ? 'Drag someone here' : 'Nobody yet') + '</span>') + add + '</div></div>';
+        (ppl.map(orgPersonCard).join('') || '<span class="hint">' + (can('people') ? 'Drag someone here' : 'Nobody yet') + '</span>') + add + '</div></div>';
     }).join('');
     return orgHead('Org chart', can('people')
         ? 'Drag people between levels to change their role, and onto a project to add them. Click anyone for the details.'
         : 'Who’s who in ' + esc(O.org.name) + ', and the projects you’re on. Drag a teammate onto one of your projects to add them.') +
       (O.invite ? inviteBox() : '') +
-      '<div class="orggrid"><div class="tiers">' + tiers + '</div><div class="teams" data-in><h2>Projects</h2>' + (O.projects.map(teamCard).join('') || '<p class="visible">No projects yet.</p>') + newProjectForm() + '</div></div>' +
+      '<div class="orggrid"><div class="tiers">' + tiers + '</div><div class="teams" data-in><details class="addproj"' + (O.newProj ? ' open' : '') + '><summary><h2>Projects</h2><span>+ New</span></summary>' + newProjectForm() + '</details>' +
+        '<div class="teamlist">' + (O.projects.map(teamCard).join('') || '<p class="visible">No projects yet.</p>') + '</div></div></div>' +
       personPanel();
   });
 };
+// Who can be put on a project: the organization's people not on it yet.
+function projectAdd(p) {
+  var on = p.members.map(function (m) { return m.user_id; }), rest = O.members.filter(function (m) { return on.indexOf(m.user_id) < 0; });
+  if (!rest.length) return '';
+  return '<form class="newproj" id="projadd" data-proj="' + esc(p.id) + '" style="padding:0 16px 14px"><select aria-label="Add someone to ' + esc(p.name) + '">' +
+    rest.map(function (m) { return '<option value="' + esc(m.user_id) + '">' + esc(nameOf(m)) + '</option>'; }).join('') + '</select><button class="btn">Add to project</button></form>';
+}
 VIEWS['org-projects'] = function () {
   return orgGate('Projects', function () {
     if (O.open) {
@@ -1640,14 +1718,16 @@ VIEWS['org-projects'] = function () {
       O.open.days.forEach(function (d) { d.meetings.forEach(function (m) { meetings.push(Object.assign({ date: d.date }, m)); }); });
       return '<p data-in style="margin:0 0 12px"><button type="button" class="link" data-org="closeproj">← All projects</button></p>' + orgHead(esc(p.name), esc(p.description || '')) +
         '<p class="visible" data-in>' + visibleTo(p) + '</p>' +
-        group('People', '<div class="avs" style="padding:12px 16px">' + p.members.map(function (m) { return '<span class="chip-av">' + av(m.user_id, m.name) + esc(m.name || 'Someone') + '</span>'; }).join('') + '</div>') +
-        '<section class="group" data-in><h2>Shared minutes</h2><div class="card">' + (meetings.map(function (m) { return sharedMeeting(p.id, m, m.user_id === O.me.user_id); }).join('') || '<p class="empty">Nothing shared yet. After a meeting, send its minutes here from the summary.</p>') + '</div></section>';
+        group('People', '<div class="avs" style="padding:12px 16px">' + p.members.map(function (m) {
+            return '<span class="chip-av">' + av(m.user_id, m.name) + esc(nameOf(m)) +
+              (p.can_manage ? '<button type="button" class="dlg-x" style="width:20px;height:20px;margin-left:4px" data-org="projout" data-proj="' + esc(p.id) + '" data-id="' + esc(m.user_id) + '" aria-label="Take ' + esc(m.name || 'them') + ' off ' + esc(p.name) + '">×</button>' : '') + '</span>';
+          }).join('') + '</div>' + (p.can_manage ? projectAdd(p) : '')) +
+        '<section class="group" data-in><h2>Shared minutes</h2><div class="card">' + (meetings.map(function (m) { return sharedMeeting(p.id, m, m.user_id === O.me.user_id); }).join('') || '<p class="empty">Nothing shared yet. After a meeting, send its minutes here from the summary.</p>') + '</div></section>' +
+        (p.can_manage ? group('Remove', row('Remove ' + esc(p.name), 'Deletes the project and every set of minutes shared into it, for everyone on it. Days that mention it keep their lines.',
+          '<button type="button" class="btn" data-org="delproj" data-id="' + esc(p.id) + '">Remove project…</button>')) : '');
     }
     return orgHead('Projects', can('all_projects') ? 'Every project in ' + esc(O.org.name) + '. Open one to see what’s been shared into it.' : 'The projects you’re on. Open one to see what your teammates shared.') +
-      '<section class="group" data-in><div class="card">' + (O.projects.map(function (p) {
-        return row(esc(p.name), visibleTo(p) + (p.last_activity ? ' · last shared ' + day(p.last_activity) : ''), '<button type="button" class="link" data-org="openproj" data-id="' + esc(p.id) + '">Open</button>');
-      }).join('') || '<p class="empty">No projects yet.</p>') + '</div></section>' +
-      '<section class="group" data-in><h2>New project</h2>' + newProjectForm() + '</section>' + erpImport();
+      '<section class="group" data-in><div class="projgrid">' + O.projects.map(projTile).join('') + '<div class="ptile new">' + newProjectForm() + '</div></div></section>' + erpImport();
   });
 };
 VIEWS['org-roles'] = function () {
@@ -1681,15 +1761,13 @@ VIEWS['org-shared'] = function () {
 };
 VIEWS['org-connection'] = function () {
   return orgGate('Connection', function () {
-    return orgHead('Organizations', 'Every organization you’re in, like Slack workspaces. Each has its own people, roles and projects; this computer works in one at a time, and what you send goes only to that one.') +
-      group('Your organizations', (O.orgs || []).map(function (o) {
-          return row(esc(o.name), esc(o.role_name), o.active ? chip(true, 'This computer') : '<button type="button" class="btn" data-orgpick="' + esc(o.id) + '"' + (O.signing ? ' disabled' : '') + '>Switch</button>');
-        }).join('') +
-        row('Add an organization', 'Start a new one, or join one with an invite link. You stay in these too.', '<button type="button" class="btn" data-section="org-new">Add…</button>')) +
+    // Only the organization you're in: the others and Add an organization are in the switcher at the top of the sidebar.
+    return orgHead(esc(O.org.name) + ' settings', 'How this computer works with ' + esc(O.org.name) + '. Your other organizations and Add an organization are in the switcher on Back to my Nikxel.') +
       group('This computer', row('Organization', esc(O.org.name), O.me.role === 'owner'
           ? '<form class="newproj" id="orgname-form"><input value="' + esc(O.org.name) + '" maxlength="80" autocomplete="off" aria-label="Organization name"><button class="btn">Rename</button></form>' : chip(true)) + row('You', esc(nameOf(O.me)) + (O.me.email ? ' · ' + esc(O.me.email) : ''), chip(true, esc(roleName(O.me.role)))) +
         row('Disconnect this computer', 'Stops sharing from here. You stay in the organization and can connect again.', '<button type="button" class="btn" data-org="disconnect">Disconnect</button>')) +
-      (O.me.role === 'owner' ? '' : group('Leave', row('Leave ' + esc(O.org.name), 'You lose access to its projects. Choose whether what you shared stays for the team.',
+      (O.me.role === 'owner' ? group('Dissolve', row('Dissolve ' + esc(O.org.name), 'Deletes the organization for everyone: its people, roles, projects and everything shared to it. This can’t be undone.',
+        '<form class="newproj" id="dissolve-form"><input placeholder="Type ' + esc(O.org.name) + ' to confirm" maxlength="80" autocomplete="off" aria-label="Type the organization’s name to dissolve it"><button class="btn">Dissolve</button></form>')) : group('Leave', row('Leave ' + esc(O.org.name), 'You lose access to its projects. Choose whether what you shared stays for the team.',
         '<button type="button" class="btn" data-org="leave">Leave, keep what I shared</button><button type="button" class="btn" data-org="leaveall">Leave and delete it</button>')));
   });
 };
@@ -1744,6 +1822,14 @@ function orgClick(t) {
   if (a === 'unshare') { if (!confirm('Unshare this? It’s deleted from the server for everyone on the project.')) return; return orgDo(orgCall('DELETE', '/api/projects/' + encodeURIComponent(t.dataset.proj) + '/meetings/' + encodeURIComponent(id)), 'Unshared.'); }
   if (a === 'unday') { if (!confirm('Delete your day summary for ' + day(id) + ' from the server?')) return; return orgDo(orgCall('DELETE', '/api/summaries/mine/' + id), 'Deleted.'); }
   if (a === 'disconnect') { if (!confirm('Disconnect this computer from ' + O.org.name + '? Nothing more is shared from here until you connect again.')) return; O.loaded = false; return post({ type: 'orgDisconnect' }); }
+  if (a === 'projout') {
+    var pid = t.dataset.proj;
+    return orgDo(orgCall('DELETE', '/api/projects/' + encodeURIComponent(pid) + '/members/' + encodeURIComponent(id)), 'Taken off the project.');
+  }
+  if (a === 'delproj') {
+    if (!confirm('Remove ' + (proj(id) || O.open.project).name + '? The project and every set of minutes shared into it are deleted for everyone on it.')) return;
+    O.open = null; return orgDo(orgCall('DELETE', '/api/projects/' + encodeURIComponent(id)), 'Project removed.');
+  }
   if (a === 'leave' || a === 'leaveall') {
     var all = a === 'leaveall';
     if (!confirm('Leave ' + O.org.name + (all ? ' and delete everything you shared to it?' : '? What you shared stays for the team.'))) return;
@@ -1808,6 +1894,22 @@ function orgSubmit(form) {
     orgDo(orgCall('PATCH', '/api/roles/' + encodeURIComponent(key), { name: name, perms: perms }), 'Saved ' + (name || 'the role') + '.');
     return true;
   }
+  if (form.id === 'projadd') {
+    var sel = form.querySelector('select'), pid = form.dataset.proj;
+    if (sel && sel.value) orgDo(orgCall('PUT', '/api/projects/' + encodeURIComponent(pid) + '/members/' + encodeURIComponent(sel.value)), 'Added to the project.');
+    return true;
+  }
+  if (form.id === 'dissolve-form') {
+    if (v !== O.org.name) { O.note = 'Type ' + O.org.name + ' exactly to dissolve it.'; orgRedraw(); return true; }
+    if (!confirm('Dissolve ' + O.org.name + '? It’s deleted for everyone, with its people, roles, projects and everything shared to it. This can’t be undone.')) return true;
+    O.note = 'Dissolving…'; orgRedraw();
+    orgCall('DELETE', '/api/org', { name: v }).then(function (r) {
+      if (!ok(r)) { O.note = orgErr(r); return orgRedraw(); }
+      if (r.data && r.data.moved) { post({ type: 'orgMoved' }); return orgSwitched({}); } // still in another org: this computer moved there
+      O.loaded = false; post({ type: 'orgDisconnect' });
+    });
+    return true;
+  }
   if (form.id === 'orgname-form') {
     if (v && v !== O.org.name) orgCall('PATCH', '/api/org', { name: v }).then(function (r) { O.note = ok(r) ? 'Renamed.' : orgErr(r); O.loaded = false; orgRedraw(); });
     return true;
@@ -1865,15 +1967,19 @@ function drawNav() {
   if (navMode === key) return;
   navMode = key;
   document.body.classList.toggle('org', org);
-  nav.innerHTML = org
-    ? '<button type="button" class="back" data-section="home" title="Back to my Nikxel">' + icon('back') + '<span class="lbl">Back to my Nikxel</span></button>' +
-      (profileSwitcher() || '<div class="label">Organization</div>') +
-      ORG_SECTIONS.map(function (x) { return '<button type="button" data-section="' + x[0] + '" title="' + x[1] + '">' + icon(x[2]) + '<span class="lbl">' + x[1] + '</span></button>'; }).join('')
-    : profileSwitcher() + SECTIONS.map(function (x) {
-        return x ? '<button type="button" data-section="' + x[0] + '" title="' + x[1] + '">' + icon(x[0]) + '<span class="lbl">' + x[1] + '</span></button>' : '<div class="label">Settings</div>';
-      }).join('') + '<div class="label">Shared</div>' + (orgs.length // data-section is for the tour's pointer; data-orgmenu wins on click
+  // Organizations first, then this computer's sections, the profile at the bottom.
+  var orgEntry = (orgs.length // data-section is for the tour's pointer; data-orgmenu wins on click
         ? '<button type="button" class="org-entry" data-orgmenu data-section="org-home" aria-expanded="' + open + '" title="Organizations">' + icon('org') + '<span class="lbl">Organizations</span>' + '<span class="chev">' + icon('chev') + '</span>' + '</button>' + (open ? orgMenuHTML(orgs) : '')
         : '<button type="button" class="org-entry" data-section="org-home" title="Organization">' + icon('org') + '<span class="lbl">Organization</span></button>');
+  nav.innerHTML = org
+    ? '<button type="button" class="back" data-section="home" title="Back to my Nikxel">' + icon('back') + '<span class="lbl">Back to my Nikxel</span></button>' +
+      '<div class="label">Organization</div>' +
+      ORG_SECTIONS.map(function (x) { return '<button type="button" data-section="' + x[0] + '" title="' + x[1] + '">' + icon(x[2]) + '<span class="lbl">' + x[1] + '</span></button>'; }).join('') +
+      profileSwitcher()
+    : '<div class="label">Organization</div>' + orgEntry +
+      '<div class="label">Nikxel</div>' + SECTIONS.map(function (x) {
+        return x ? '<button type="button" data-section="' + x[0] + '" title="' + x[1] + '">' + icon(x[0]) + '<span class="lbl">' + x[1] + '</span></button>' : '<div class="label">Setup</div>';
+      }).join('') + profileSwitcher();
 }
 // The orgs this account is in (read once per connection, again after a switch); [] when not connected.
 function orgList() {
@@ -1907,8 +2013,12 @@ function orgPick(id) {
     open();
   });
 }
+function navFade() {
+  nav.classList.toggle('ft', nav.scrollTop > 2);
+  nav.classList.toggle('fb', nav.scrollTop + nav.clientHeight < nav.scrollHeight - 2);
+}
 function markNav() {
-  drawNav();
+  drawNav(); navFade();
   var at = S && S.active ? null : current;
   nav.querySelectorAll('button').forEach(function (b) {
     if (b.dataset.section === at) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
@@ -1917,7 +2027,7 @@ function markNav() {
 }
 function render() {
   main.classList.toggle('reading', !!S.active && !inOrg());
-  main.classList.toggle('orgwide', current === 'org-chart');
+  main.classList.toggle('orgwide', current === 'org-chart' || (current === 'org-projects' && !O.open));
   main.classList.toggle('chatting', !S.active && current === 'chat');
   drawTabs(S);
   if (inOrg()) return VIEWS[current](S);   // the org side never shows your tabs or files
@@ -1966,7 +2076,7 @@ function show(section, animateIn) {
 function patch() {
   if (flying) return;   // a ticked task is on its way to Done; flyToDone redraws when it lands
   markNav();
-  if (current === 'chat' && !S.active) { drawTabs(S); return syncChat(); }
+  if (current === 'chat' && !S.active) { drawTabs(S); syncThread(); return syncChat(); }
   if (current === 'automations' && draft && !S.active) { drawTabs(S); return; }   // keep what's being written   // the conversation draws itself
   var a = document.activeElement;
   if (a && inner.contains(a) && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA')) return;
@@ -2374,7 +2484,7 @@ window.nx = {
       show(s.section || 'home', !reduce);
       return syncDialogs();
     }
-    if (s.tour && !was.tour) whenShown(startTour);   // replayed from Advanced
+    if (s.tour && !was.tour) whenShown(startTour);   // replayed from Settings
     if (!s.tour && was.tour) whenShown(maybeFeatureTour);
     document.body.classList.toggle('folded', !!s.sideCollapsed);
     syncDialogs();
@@ -2394,7 +2504,7 @@ window.nx = {
     if (el && current === 'library' && !S.active) el.innerHTML = libraryList(S);
   },
   reply: function (id, v) { var f = chatPending[id]; delete chatPending[id]; if (f) f(v); },
-  sources: function (list) { chatSources = list; var el = document.getElementById('srcs'); if (el) el.innerHTML = sourcesHTML(); }
+  sources: function (list) { chatSources = list; }
 };
 
 // --- input ------------------------------------------------------------------------
@@ -2417,6 +2527,12 @@ document.addEventListener('click', function (e) {
   var tb = e.target.closest('[data-tour]');
   if (tb) {
     if (tb.dataset.tour === 'next' && tourAt < tourSteps.length - 1) { tourAt++; showTourStep(); } else endTour();
+    return;
+  }
+  var ds = e.target.closest('[data-delsummary]');
+  if (ds) {
+    var open = S.tabs.filter(function (t) { return t.id === S.active; })[0];
+    if (confirm('Delete “' + (open ? open.title : 'this summary') + '”? Its notes, page and transcript go to the ' + mac('Trash', 'Recycle Bin') + ', so you can put them back from there.')) post({ type: 'action', name: 'deleteSummary' });
     return;
   }
   var x = e.target.closest('[data-closetab]');
@@ -2458,10 +2574,32 @@ document.addEventListener('click', function (e) {
   if (t.dataset.autopick) { pickFor = pickFor === t.dataset.autopick ? null : t.dataset.autopick; redrawAutomations(); return; }
   if (t.dataset.copyrun) { post({ type: 'copyText', text: S.automationRuns[+t.dataset.copyrun].text }); t.textContent = 'Copied'; return; }
   if (t.dataset.chat === 'send') return;   // the form's submit sends
-  if (t.dataset.act === 'chatNew') {
-    chatLog = []; chatDraft = ''; chatFiles = []; chatSources = null; chatBusy = chatListening = false; chatPending = {};
-    post({ type: 'chatNew' });
-    drawLog(); document.getElementById('srcs').innerHTML = sourcesHTML();
+  if (t.dataset.chatday != null) {
+    chatView = t.dataset.chatday;
+    if (!chatView) { syncThread.k = null; return show('chat', false); }
+    return chatAsk('chatDay', chatView).then(function (r) { chatLog = threadLog(r && r.msgs); show('chat', false); });
+  }
+  if (t.dataset.workapp) {
+    var op = t.dataset.workapp;
+    if (op === 'remove' && !confirm('Remove this work app? Its sign-in is forgotten on this computer.')) return;
+    if (op === 'add') {
+      var nm = document.getElementById('wa-name'), u = document.getElementById('wa-url');
+      if (!u || !/\S+\.\S+|localhost/.test(u.value.trim())) { workAppProblem = 'Add its web address, like app.hubspot.com/deals.'; return show('connections', false); }
+      workAppProblem = '';
+      post({ type: 'workApp', op: 'add', name: nm ? nm.value.trim() : '', url: u.value.trim() });
+      if (nm) nm.value = ''; u.value = ''; u.blur();
+      return;
+    }
+    return post({ type: 'workApp', op: op, id: t.dataset.id });
+  }
+  if (t.dataset.cdoc) {
+    chatAsk('chatDoc', t.dataset.path, { as: t.dataset.cdoc }).then(function (err) { if (err) { chatLog.push({ who: 'bot', text: err }); drawLog(); } });
+    return;
+  }
+  if (t.dataset.ctask) {
+    var c = t.dataset.ctask.split(':');
+    post({ type: 'chatTask', day: chatView || S.chatDay, m: +c[0], i: +c[1], add: c[2] === '1' });
+    if (chatView) { var tk = chatLog[+c[0]].tasks[+c[1]]; tk.state = c[2] === '1' ? 'added' : 'no'; drawLog(); }
     return;
   }
   if (t.dataset.section) return goTo(t.dataset.section);

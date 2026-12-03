@@ -23,6 +23,13 @@ export function entryDict(e: LibraryEntry): { id: string; kind: string; title: s
   return { id: e.file, kind: e.kind, title: e.title, date: e.date, snippet: e.snippet, ext: path.extname(e.file).slice(1) };
 }
 
+/// Every file of the summary `file` opens, among the `names` in its folder: its notes, page, transcript
+/// and anything else sharing its stem. Deleting a summary trashes these.
+export function parts(file: string, names: string[]): string[] {
+  const stem = path.basename(file, path.extname(file)) + ".";
+  return names.filter(n => n.startsWith(stem));
+}
+
 export function scan(root: string = libraryRoot()): LibraryEntry[] {
   return KINDS.flatMap(k => scanKind(k, path.join(root, k))).sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : 0);
 }

@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld("nikxelChat", {
   send: (text: string) => ipcRenderer.invoke(`chat:send:${id}`, text),
   voice: (pcm: Uint8Array) => ipcRenderer.invoke(`chat:voice:${id}`, pcm),
   close: () => ipcRenderer.invoke(`chat:close:${id}`),
+  doc: (file: string, as: string) => ipcRenderer.invoke(`chat:doc:${id}`, file, as),
   onRecording: (cb: (on: boolean) => void) => ipcRenderer.on("chat:recording", (_e, on: boolean) => cb(on)),
   hit: (rects: number[][]) => ipcRenderer.send(`chat:hit:${id}`, rects),
 });

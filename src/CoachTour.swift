@@ -126,7 +126,7 @@ final class CoachPointer: NSObject, WKScriptMessageHandler, WKNavigationDelegate
 
 /// The first-run tour: arrows at the avatar and at the menu bar icon, then the
 /// Nikxel window, where the page's own tour points at its sections
-/// (DashboardPage, `tour` in its state). Once; Advanced → "Show me around
+/// (DashboardPage, `tour` in its state). Once; Settings → "Show me around
 /// again" replays it.
 enum CoachTour {
     private static var pointer: CoachPointer?
@@ -224,7 +224,7 @@ enum CoachTour {
         render()
     }
 
-    /// Replays both tours, from Advanced → "Show me around again".
+    /// Replays both tours, from Settings → "Show me around again".
     static func replay() {
         NikxelSettings.tourDone = false
         NikxelSettings.dashboardTourDone = false

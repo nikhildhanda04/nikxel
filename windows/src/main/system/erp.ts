@@ -157,6 +157,9 @@ function post(urlPath: string, params: Record<string, unknown>, timeout: number,
 /// session cookie — no browser. Returns the decoded result (a bare id for
 /// create, a list for search_read, …), or null on error (logged, not thrown).
 /// A SessionExpired clears the session so the UI can prompt a reconnect.
+/// Why the last callKw failed, in the ERP's words.
+// ponytail: module-wide, so two failing calls at once can swap reasons; thread it through the result if that bites.
+export let lastError = "No answer from the ERP.";
 async function callKw(model: string, method: string, args: unknown[], kwargs: Record<string, unknown> = {}, host?: string): Promise<unknown> {
   if (!storedSession(host)) { cblog(`ERP: ${model}.${method} — not connected`); return null; }
   // Writes can be slow when Odoo fires assignment notifications — give them
@@ -164,10 +167,12 @@ async function callKw(model: string, method: string, args: unknown[], kwargs: Re
   const slow = method === "create" || method === "write" || method === "unlink";
   const resp = await post("/web/dataset/call_kw", { model, method, args, kwargs }, slow ? 30000 : 15000, host);
   if (!resp) { cblog(`ERP: ${model}.${method} — no response`); return null; }
-  const err = resp.error as { code?: number; message?: string; data?: { name?: string } } | undefined;
+  const err = resp.error as { code?: number; message?: string; data?: { name?: string; message?: string } } | undefined;
   if (err) {
     if (err.code === 100 || String(err.data?.name ?? "").includes("SessionExpired")) markDisconnected(host);
-    cblog(`ERP: ${model}.${method} failed — ${err.message || JSON.stringify(err)}`);
+    // The ERP's own words ("Log your time before Testing"), for the chat to pass on.
+    lastError = err.data?.message || err.message || "The ERP refused it.";
+    cblog(`ERP: ${model}.${method} failed — ${lastError}`);
     return null;
   }
   return resp.result ?? null;
@@ -257,7 +262,10 @@ export async function openTasksBlock(limit = 150, host?: string): Promise<string
     return ["- " + parts.join(" · ")];
   });
   if (!lines.length) return "";
-  return `### ERP: open tasks (live, read just now; the ${lines.length} newest)\n` + lines.join("\n");
+  // Who "my tasks" means: the ERP's signed-in user, not a guess from an email or a name.
+  const meName = names.get((await sessionUID(host)) ?? -1);
+  const me = meName ? `Signed in to this ERP as ${meName}: "my tasks" means tasks for ${meName}.\n` : "";
+  return `### ERP: open tasks (live, read just now; the ${lines.length} newest)\n` + me + lines.join("\n");
 }
 
 /// One "### <host>" group per ERP when there's more than one; the plain block when there's one.
@@ -356,6 +364,120 @@ export async function createTaskFromDraft(draft: TaskDraft): Promise<{ url?: str
 }
 
 /// Best-effort match of an action-item assignee name to an internal user.
+// MARK: - Moving tasks between stages
+// The chat lists what it will move and waits for a yes (ChatSession.handleMove). When the
+// ERP refuses a move (Testing wants time logged and an MR link), it suggests those, asks,
+// then logs the time, sets the link and moves it again.
+
+/// "move my tasks from assigned to in progress", "change X to testing", "mark … as delivered".
+// ponytail: this ERP's stage names; other ERPs with other names need adding here.
+export function looksLikeMoveRequest(text: string): boolean {
+  return /\b(move|change|shift|put|set|mark|push|send)\b[^.?!\n]{0,160}\b(to|into|as)\s+([a-z]+\s+){0,3}(specifications?|assigned|in[ -]?prog[a-z]*|mr review|testing( failed| passed)?|delivered)\b/i.test(text);
+}
+
+export interface MoveTask { id: number; name: string; projectID: number; project: string; stage: string; who: string }
+
+/// The open tasks the chat can pick from, with ids.
+export async function movableTasks(): Promise<MoveTask[]> {
+  const rows = await callKw("project.task", "search_read", [[["is_closed", "=", false]], ["name", "project_id", "stage_id", "user_ids"]], { limit: 200, order: "create_date desc" });
+  if (!Array.isArray(rows)) return [];
+  const names = new Map((await assignableUsers()).map(u => [u.id, u.name]));
+  const m2o = (v: unknown): [number, string] => Array.isArray(v) ? [Number(v[0]) || 0, String(v[1] ?? "")] : [0, ""];
+  return rows.flatMap((r: any) => typeof r?.id === "number" && typeof r.name === "string" ? [{
+    id: r.id, name: r.name, projectID: m2o(r.project_id)[0], project: m2o(r.project_id)[1], stage: m2o(r.stage_id)[1],
+    who: (Array.isArray(r.user_ids) ? r.user_ids : []).map((id: number) => names.get(id)).filter(Boolean).join(", "),
+  }] : []);
+}
+
+/// The prompt that picks which tasks a move request means, and the stage it names.
+export async function movePrompt(request: string, tasks: MoveTask[]): Promise<string> {
+  const uid = await sessionUID();
+  const me = (await assignableUsers()).find(u => u.id === uid)?.name ?? "unknown";
+  return `Pick the ERP tasks this request wants moved, and the stage it wants them in. Reply with ONLY JSON, no prose:
+{"ids": [task ids], "stage": "stage name as the request says it, e.g. In Progress"}
+- The user is signed in as ${me}: "my tasks" means tasks whose "for" includes ${me}.
+- "from <stage>" means only tasks now in that stage. A task named in the request means just that one.
+- If nothing matches, {"ids": [], "stage": ""}.
+
+Request: ${request}
+
+Tasks (id | name | for | project | stage):
+${tasks.map(t => `${t.id} | ${t.name} | ${t.who} | ${t.project} | ${t.stage}`).join("\n")}`;
+}
+
+function jsonObject(s: string): any {
+  const a = s.indexOf("{"), b = s.lastIndexOf("}");
+  if (a < 0 || b <= a) return null;
+  try { return JSON.parse(s.slice(a, b + 1)); } catch { return null; }
+}
+
+export function parseMove(reply: string, tasks: MoveTask[]): { tasks: MoveTask[]; stage: string } | null {
+  const o = jsonObject(reply), stage = typeof o?.stage === "string" ? o.stage.trim() : "";
+  if (!Array.isArray(o?.ids) || !stage) return null;
+  const picked = tasks.filter(t => o.ids.includes(t.id)); // only ids it was shown
+  return picked.length ? { tasks: picked, stage } : null;
+}
+
+/// Move one task; null when it moved, else why not (the ERP's words).
+export async function moveTask(t: MoveTask, stage: string): Promise<string | null> {
+  const rows = await callKw("project.task.type", "search_read", [[["name", "=ilike", stage], ["project_ids", "in", [t.projectID]]], ["id"]], { limit: 1 });
+  const sid = Array.isArray(rows) ? (rows[0] as any)?.id : null;
+  if (typeof sid !== "number") return `${t.project || "Its project"} has no “${stage}” stage.`;
+  return (await callKw("project.task", "write", [[t.id], { stage_id: sid }])) === null ? lastError : null;
+}
+
+/// What a refused move needs, and what to fill in: suggested by the chat, then confirmed or corrected by the user.
+export interface TaskFix { task: MoveTask; reason: string; needsTime: boolean; needsMR: boolean; hours: number; note: string; mrLink: string }
+
+/// A refusal this can fix: it asks for time logged or an MR link. null for anything else (the reason is passed on as it is).
+export async function fixFor(t: MoveTask, reason: string): Promise<TaskFix | null> {
+  const r = reason.toLowerCase();
+  const time = ["timesheet", "time", "hour", "log"].some(w => r.includes(w));
+  let mr = /\b(mr|merge|link|commit)/.test(r);
+  if (mr) {
+    const row = await callKw("project.task", "read", [[t.id], ["mr_link"]]);
+    if (Array.isArray(row) && (row[0] as any)?.mr_link) mr = false;
+  }
+  return time || mr ? { task: t, reason, needsTime: time, needsMR: mr, hours: 0, note: "", mrLink: "" } : null;
+}
+
+/// Fill in hours / note / MR link for each fix: from the context (what was worked on today, git, chats), or from the user's answer.
+export function fixPrompt(fixes: TaskFix[], answer: string | null, context: string): string {
+  return `These ERP tasks can't change stage until time is logged and/or an MR link is set. Reply with ONLY JSON, no prose:
+{"fixes": [{"id": task id, "hours": number, "note": "one line on what was done", "mr_link": "https://… or empty"}]}
+${answer !== null ? `The user answered: ${answer}\nUse their hours and links; keep the earlier values where they didn't say.`
+    : "Suggest from the context: hours worked on each task (today's apps, code and meetings), and an MR / merge request / pull request link if one appears. Never make up a link: leave it empty."}
+
+${fixes.map(f => `- id ${f.task.id}: “${f.task.name}” (${f.task.project}). ERP said: ${f.reason}. Needs: ${[f.needsTime ? "time" : "", f.needsMR ? "MR link" : ""].filter(Boolean).join(" and ")}. Now: ${f.hours}h, “${f.note}”, link ${f.mrLink || "none"}`).join("\n")}
+
+Context:
+${answer === null ? context : ""}`;
+}
+
+export function parseFixes(reply: string, fixes: TaskFix[]): TaskFix[] {
+  const got: any[] = Array.isArray(jsonObject(reply)?.fixes) ? jsonObject(reply).fixes : [];
+  return fixes.map(f => {
+    const g = got.find(x => x?.id === f.task.id);
+    if (!g) return f;
+    const h = Number(g.hours);
+    return { ...f, hours: h > 0 && h <= 24 ? h : f.hours, note: typeof g.note === "string" && g.note ? g.note : f.note,
+      mrLink: typeof g.mr_link === "string" && g.mr_link.startsWith("http") ? g.mr_link : f.mrLink };
+  });
+}
+
+/// Log the time, set the link, move it. null when it moved, else why not.
+export async function applyFix(f: TaskFix, stage: string, today: Date): Promise<string | null> {
+  if (f.needsTime && f.hours <= 0) return "How many hours should I log?";
+  if (f.needsMR && !f.mrLink) return "It needs the MR link.";
+  if (f.needsTime) {
+    const date = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+    if ((await callKw("account.analytic.line", "create", [{ task_id: f.task.id, project_id: f.task.projectID, unit_amount: f.hours, name: f.note || f.task.name, date }])) === null)
+      return `Couldn't log the time: ${lastError}`;
+  }
+  if (f.needsMR && (await callKw("project.task", "write", [[f.task.id], { mr_link: f.mrLink }])) === null) return `Couldn't set the MR link: ${lastError}`;
+  return moveTask(f.task, stage);
+}
+
 export function matchUser(name: string, users: User[]): User | null {
   const n = name.toLowerCase().replace(/\(me\)/, "").trim();
   if (!n) return null;

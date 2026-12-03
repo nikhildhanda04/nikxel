@@ -1,5 +1,6 @@
 import * as crypto from "crypto";
 import * as fs from "fs";
+import * as os from "os";
 import * as path from "path";
 import { bus } from "../core/bus";
 import { NIKXEL_DIR, writeAtomic } from "../core/paths";
@@ -12,7 +13,8 @@ export interface Profile { id: string; name: string; google?: string | null; erp
 /// Where ~/.nikxel is; checks point it at a temp dir.
 export const profileHome = { dir: NIKXEL_DIR };
 
-interface Store { active?: string | null; profiles: Profile[] }
+/// `ownerNamed`: profiles that took their org's name have been given back the user's (once).
+interface Store { active?: string | null; profiles: Profile[]; ownerNamed?: boolean }
 const OUR_GOOGLE_CLIENT = "565089263477-94ghbjslgfp64b7pvgh69vcascqob8os";
 const p = (...parts: string[]) => path.join(profileHome.dir, ...parts);
 
@@ -26,6 +28,14 @@ function save(s: Store): void {
 const rm = (f: string) => fs.rmSync(f, { recursive: true, force: true });
 
 export function allProfiles(): Profile[] { return load().profiles; }
+
+/// A profile is the user's, so one Nikxel names is named after them: the name set in
+/// Nikxel's settings, else the Windows account's. The org shows beside it, never as it.
+export function ownerName(): string {
+  let set = "";
+  try { const s = JSON.parse(fs.readFileSync(p("settings.json"), "utf8")); if (typeof s.userName === "string") set = s.userName.trim(); } catch { /* none yet */ }
+  return set || os.userInfo().username || "Me";
+}
 export function activeProfile(): Profile | undefined { const s = load(); return s.profiles.find(x => x.id === s.active) ?? s.profiles[0]; }
 
 export function setActive(id: string): void {
@@ -127,7 +137,15 @@ function erpHost(input: string): string | null {
 
 /// Turns the old single-account files into one profile. No-op once profiles.json exists.
 export function migrateProfiles(): void {
-  if (fs.existsSync(p("profiles.json"))) return;
+  if (fs.existsSync(p("profiles.json"))) {
+    // Profiles used to be renamed to their org; those go back to the user's name, once.
+    const s = load();
+    if (!s.ownerNamed) {
+      for (const x of s.profiles) if (x.orgName && x.name === x.orgName) x.name = ownerName();
+      save({ ...s, ownerNamed: true });
+    }
+    return;
+  }
   const move = (from: string, to: string): boolean => {
     if (!fs.existsSync(p(from))) return false;
     try {
@@ -144,7 +162,7 @@ export function migrateProfiles(): void {
   const host = (typeof settings.erpURL === "string" ? erpHost(settings.erpURL) : null)
     ?? (settings.erpConnected || fs.existsSync(p("erp_session")) || fs.existsSync(p("twin", "erp.md")) ? "erp.forklyft.in" : null);
   const id = crypto.randomBytes(4).toString("hex");
-  const pr: Profile = { id, name: typeof settings.orgName === "string" && settings.orgName ? settings.orgName : "Personal", google: null, erp: host, orgId: null, orgName: null };
+  const pr: Profile = { id, name: ownerName(), google: null, erp: host, orgId: null, orgName: null };
 
   // A leftover bring-your-own Google client: its token only works with that client.
   if (fs.existsSync(p("google_creds.json"))) {
@@ -154,5 +172,5 @@ export function migrateProfiles(): void {
   if (move("google_token.json", path.join("google", "_pending.json"))) pr.google = "_pending";
   if (host) { move("erp_session", path.join("erp", host, "session")); move(path.join("twin", "erp.md"), path.join("twin", `erp-${host}.md`)); }
   move("cloud-token", path.join("cloud", id));
-  save({ active: id, profiles: [pr] });
+  save({ active: id, profiles: [pr], ownerNamed: true });
 }

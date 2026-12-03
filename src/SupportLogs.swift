@@ -15,6 +15,9 @@ enum SupportLogs {
         if let repo = Updater.repoRoot {
             out += "Commit: \(run("/usr/bin/git", ["-C", repo.path, "log", "--oneline", "-1"]))"
         }
+        // The commit this binary was built from: behind the clone's when a pull worked but the build didn't.
+        let built = Bundle.main.url(forResource: "commit", withExtension: nil).flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+        out += "Built from: \(built.map { String($0.prefix(7)) } ?? "unknown")\n"
         out += "Signature: " + run("/usr/bin/codesign", ["-dvv", Bundle.main.bundlePath])
             .components(separatedBy: "\n").filter { $0.hasPrefix("Authority=") || $0.hasPrefix("Signature=") }
             .prefix(1).joined() + "\n"
@@ -23,6 +26,7 @@ enum SupportLogs {
         out += "Memory: " + memory() + "\n"
 
         out += section("chatbot.log", tail(nx.appendingPathComponent("chatbot.log"), 60))
+        out += section("Google (chatbot.log)", tail(nx.appendingPathComponent("chatbot.log"), 15, matching: "Google"))
         out += section("debug.log", tail(nx.appendingPathComponent("debug.log"), 40))
         out += section("update.log", tail(nx.appendingPathComponent("update.log"), 30))
 
@@ -58,9 +62,9 @@ enum SupportLogs {
         body.isEmpty ? "" : "\n--- \(name) ---\n\(body)\n"
     }
 
-    private static func tail(_ url: URL, _ n: Int) -> String {
+    private static func tail(_ url: URL, _ n: Int, matching: String? = nil) -> String {
         guard let s = try? String(contentsOf: url, encoding: .utf8) else { return "" }
-        return s.components(separatedBy: "\n").suffix(n).joined(separator: "\n")
+        return s.components(separatedBy: "\n").filter { matching.map($0.contains) ?? true }.suffix(n).joined(separator: "\n")
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 

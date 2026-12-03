@@ -4,7 +4,8 @@
 declare global {
   interface Window {
     nikxelChat: {
-      send(text: string): Promise<{ text: string; offline: boolean; error: boolean }>;
+      send(text: string): Promise<{ text: string; offline: boolean; error: boolean; docs?: { name: string; path: string }[] }>;
+      doc(file: string, as: string): Promise<string>;
       voice(pcm: Uint8Array): Promise<string>;
       close(): Promise<void>;
       onRecording(cb: (on: boolean) => void): void;
@@ -119,6 +120,21 @@ function settle(d: HTMLElement, text: string): void {
   log.scrollTop = log.scrollHeight;
 }
 
+// A document the reply made (chatFiles): open it as a PDF or Word file, or show where it's saved.
+function docs(d: HTMLElement, list: { name: string; path: string }[] = []): void {
+  for (const f of list) {
+    const c = document.createElement("div"); c.className = "doc";
+    const n = document.createElement("span"); n.textContent = "📄 " + f.name; n.title = f.path; c.appendChild(n);
+    for (const [as, label] of [["pdf", "PDF"], ["word", "Word"], ["show", "Show"]]) {
+      const b = document.createElement("button"); b.type = "button"; b.textContent = label;
+      b.onclick = () => { void bridge.doc(f.path, as).then(err => { if (err) bubble("bot", err); }); };
+      c.appendChild(b);
+    }
+    d.appendChild(c);
+  }
+  log.scrollTop = log.scrollHeight;
+}
+
 // ↑ and ↓ in the field step through earlier questions, like a terminal.
 const asked: string[] = [];
 let back = 0;
@@ -137,7 +153,7 @@ async function run(text: string): Promise<void> {
   const w = typing("thinking…");
   busy = true; sync();
   const r = await api.send(text);
-  settle(w, r.text);
+  settle(w, r.text); docs(w, r.docs);
   document.getElementById("offline")!.classList.toggle("on", r.offline);
   if (r.error && !input.value) input.value = text;  // keep the question to try again
   busy = false; sync(); input.focus();

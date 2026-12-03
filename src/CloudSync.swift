@@ -128,7 +128,6 @@ enum CloudSync {
               let o = (get("/api/org", tok).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any])?["org"] as? [String: Any],
               let id = o["id"] as? String else { return }
         p.orgId = id; p.orgName = (o["name"] as? String) ?? p.orgName
-        if p.name == "Personal", let n = p.orgName, !n.isEmpty { p.name = n }   // the migrated profile takes its org's name
         Profiles.upsert(p)
     }
 
@@ -163,7 +162,7 @@ enum CloudSync {
         }
         guard let prev = Profiles.active else { return done("Connect this computer to your organization first.") }
         let id = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(8)).lowercased()
-        Profiles.upsert(Profile(id: id, name: "Organization", google: prev.google == "_pending" ? nil : prev.google, erp: nil, orgId: nil, orgName: nil))
+        Profiles.upsert(Profile(id: id, name: Profiles.ownerName, google: prev.google == "_pending" ? nil : prev.google, erp: nil, orgId: nil, orgName: nil))
         Profiles.setActive(id)
         func fail(_ msg: String) { Profiles.remove(id); Profiles.setActive(prev.id); done(msg) }
         identity(id) { idToken in
@@ -172,7 +171,6 @@ enum CloudSync {
                 let err = signIn(idToken: idToken, extra: extra, for: id, send: send, get: get)
                 DispatchQueue.main.async {
                     if let err { return fail(err) }
-                    if var p = Profiles.all().first(where: { $0.id == id }), let n = p.orgName { p.name = n; Profiles.upsert(p) }
                     done(nil)
                 }
             }

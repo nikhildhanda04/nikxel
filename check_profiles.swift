@@ -19,11 +19,11 @@ import Foundation
     static func main() {
         var d = fresh()
         w(d + "google_token.json", "{}"); w(d + "erp_session", "abc"); w(d + "cloud-token", "tok"); w(d + "twin/erp.md", "x")
-        w(d + "settings.json", "{\"erpURL\":\"https://erp.forklyft.in/odoo\"}")
+        w(d + "settings.json", "{\"erpURL\":\"https://erp.forklyft.in/odoo\",\"userName\":\"Asha\",\"orgName\":\"Acme\"}")
         Profiles.migrate()
         check(Profiles.all().count == 1, "one profile")
         let a = Profiles.active!
-        check(a.erp == "erp.forklyft.in" && a.google == "_pending" && a.name == "Personal", "active fields")
+        check(a.erp == "erp.forklyft.in" && a.google == "_pending" && a.name == "Asha", "active fields, named after the user (not the org)")
         check(ex(d + "google/_pending.json"), "google moved")
         check(r(d + "erp/erp.forklyft.in/session") == "abc", "erp session moved")
         check(r(d + "cloud/" + a.id) == "tok", "cloud token moved")
@@ -45,7 +45,16 @@ import Foundation
 
         d = fresh()
         Profiles.migrate()
-        check(Profiles.all().count == 1 && Profiles.active?.name == "Personal" && Profiles.active?.google == nil && Profiles.active?.erp == nil, "empty home -> empty Personal")
+        check(Profiles.all().count == 1 && Profiles.active?.name == Profiles.ownerName && Profiles.active?.google == nil && Profiles.active?.erp == nil, "empty home -> empty profile named after the account")
+
+        // A profile that took its org's name gets the user's back, once; a later rename sticks.
+        d = fresh()
+        w(d + "settings.json", "{\"userName\":\"Asha\"}")
+        w(d + "profiles.json", "{\"active\":\"x\",\"profiles\":[{\"id\":\"x\",\"name\":\"Acme\",\"orgId\":\"o1\",\"orgName\":\"Acme\"},{\"id\":\"y\",\"name\":\"Work\",\"orgId\":\"o2\",\"orgName\":\"Beta\"}]}")
+        Profiles.migrate()
+        check(Profiles.all().map(\.name) == ["Asha", "Work"], "org-named profile renamed to the user; own name kept: \(Profiles.all().map(\.name))")
+        var x = Profiles.all()[0]; x.name = "Acme"; Profiles.upsert(x); Profiles.migrate()
+        check(Profiles.all()[0].name == "Acme", "renamed only once")
 
         d = fresh()
         w(d + "google_token.json", "{}"); w(d + "google_creds.json", "{\"client_id\":\"other.apps.googleusercontent.com\"}")

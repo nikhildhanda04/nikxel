@@ -494,7 +494,7 @@ final class OnboardingWindowController: NSWindowController, WKScriptMessageHandl
         stopPolling()
         close()
         // Then show them where everything is: the whole tour on every finish,
-        // even for someone who saw it before (setup run again from Advanced).
+        // even for someone who saw it before (setup run again from Settings).
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { CoachTour.replay() }
     }
 

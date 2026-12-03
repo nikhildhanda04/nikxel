@@ -28,6 +28,10 @@ body.flip .me{align-self:flex-start;border-bottom-right-radius:18px;border-botto
 .cp{position:absolute;top:6px;right:8px;border:1px solid var(--rim);background:var(--glass);color:var(--muted);font:500 11px/1 system-ui,-apple-system,"Segoe UI",sans-serif;padding:4px 8px;border-radius:999px;cursor:pointer;opacity:0;transition:opacity .15s;box-shadow:var(--shade);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
 .bot.md:hover .cp,.cp:focus-visible{opacity:1}
 .cp:hover{color:var(--fg)}
+.doc{display:flex;align-items:center;gap:6px;margin-top:8px;padding-top:8px;border-top:1px solid var(--line)}
+.doc span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.doc button{border:1px solid var(--rim);background:var(--glass);color:var(--fg);font:500 11.5px/1 system-ui,-apple-system,"Segoe UI",sans-serif;padding:5px 9px;border-radius:999px;cursor:pointer}
+.doc button:hover{border-color:var(--muted)}
 body.flip .cp{right:auto;left:8px}
 .dots{display:inline-flex;gap:4px;padding:4px 0}
 .dots i{width:6px;height:6px;border-radius:50%;background:var(--muted);animation:bob 1.1s infinite}

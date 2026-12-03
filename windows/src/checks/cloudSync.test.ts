@@ -167,7 +167,7 @@ test("CloudSync: dayItems, stable id, no-token no-op, pair, pushDay body", async
   const before = PR.allProfiles().length;
   assert.equal(await CS.addOrgProfile({ org_name: "Newco" }, async (pid: string) => { gotFor = pid; PR.setActive("A"); return "idtok"; }, startSend, async () => null), null);
   const nc = PR.allProfiles().find((x: any) => x.id === gotFor);
-  assert.deepEqual([PR.allProfiles().length, nc.name, nc.google, nc.erp], [before + 1, "Newco", "a@x.com", null], "start from a profile with an org: new profile named after the org");
+  assert.deepEqual([PR.allProfiles().length, nc.name, nc.orgName, nc.google, nc.erp], [before + 1, PR.ownerName(), "Newco", "a@x.com", null], "start from a profile with an org: new profile named after the user, not the org");
   assert.deepEqual([paths, asked], [["/api/auth/app"], { org_name: "Newco", id_token: "idtok" }], "signed in via /api/auth/app with {org_name, id_token}");
   assert.deepEqual([CS.tokenFor(gotFor), CS.tokenFor("A")], ["tN", "tokA2"], "token lands on the new profile though A became active mid-sign-in");
   // Leave while in other orgs: the token moved, so the org id is cleared and read again.
@@ -175,10 +175,10 @@ test("CloudSync: dayItems, stable id, no-token no-op, pair, pushDay body", async
   await CS.orgMoved("B", async () => ({ org: { id: "o8", name: "Eight" } }));
   const bm = PR.allProfiles().find((x: any) => x.id === "B");
   assert.deepEqual([bm.orgId, bm.orgName], ["o8", "Eight"], "orgMoved re-reads the org");
-  // The migrated profile, still called "Personal", takes its org's name; a named one keeps its own.
+  // A profile is the user's: reading its org never renames it.
   PR.upsertProfile({ ...bm, name: "Personal" });
   await CS.orgMoved("B", async () => ({ org: { id: "o8", name: "Eight" } }));
-  assert.deepEqual([PR.allProfiles().find((x: any) => x.id === "B").name, PR.allProfiles().find((x: any) => x.id === "A").name], ["Eight", "A"], "fillOrg renames a migrated Personal profile to its org");
+  assert.deepEqual([PR.allProfiles().find((x: any) => x.id === "B").name, PR.allProfiles().find((x: any) => x.id === "A").name], ["Personal", "A"], "fillOrg never renames a profile to its org");
   PR.setActive("A");
   CS.unpair();
   assert.deepEqual([CS.token(), CS.tokenFor("B")], [null, "tokB5"], "unpair clears only the active profile");

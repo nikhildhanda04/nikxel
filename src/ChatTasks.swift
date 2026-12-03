@@ -120,7 +120,7 @@ enum ChatTasks {
         f.dateFormat = "yyyy-MM-dd HH:mm"
         return load().map { t in
             ["md": "chat:" + t.id, "n": 0, "text": t.text, "owner": "", "due": "", "done": t.done, "mine": true,
-             "meeting": ["id": "", "title": "WhatsApp · " + t.contact, "date": f.string(from: Date(timeIntervalSince1970: t.at))]]
+             "meeting": ["id": "", "title": t.contact.hasPrefix("Nikxel · ") ? t.contact : "WhatsApp · " + t.contact, "date": f.string(from: Date(timeIntervalSince1970: t.at))]]
         }
     }
 

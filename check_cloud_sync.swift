@@ -170,17 +170,17 @@ import Foundation
         CloudSync.addOrgProfile(extra: ["org_name": "Newco"], identity: { pid, cb in gotFor = pid; Profiles.setActive("A"); cb("idtok") }, send: startSend, get: { _, _ in nil }, done: { res = $0 })
         var tries4 = 0; while res == "pending" && tries4 < 100 { tries4 += 1; RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
         let nc = Profiles.all().first { $0.id == gotFor }
-        check(res == nil && Profiles.all().count == before + 1 && nc?.name == "Newco" && nc?.google == "a@x.com" && nc?.erp == nil, "start from a profile with an org: new profile named after the org")
+        check(res == nil && Profiles.all().count == before + 1 && nc?.name == Profiles.ownerName && nc?.orgName == "Newco" && nc?.google == "a@x.com" && nc?.erp == nil, "start from a profile with an org: new profile named after the user, not the org")
         check(paths == ["/api/auth/app"] && (asked?["org_name"] as? String) == "Newco" && (asked?["id_token"] as? String) == "idtok", "signed in via /api/auth/app with {org_name, id_token}")
         check(gotFor.flatMap { CloudSync.token(for: $0) } == "tN" && CloudSync.token(for: "A") == "tokA2", "token lands on the new profile though A became active mid-sign-in")
         // Leave while in other orgs: the token moved, so the org id is cleared and read again.
         Profiles.setActive("B")
         CloudSync.orgMoved("B", get: { _, _ in Data(#"{"org":{"id":"o8","name":"Eight"}}"#.utf8) })
         check(Profiles.all().first { $0.id == "B" }?.orgId == "o8" && Profiles.all().first { $0.id == "B" }?.orgName == "Eight", "orgMoved re-reads the org")
-        // The migrated profile, still called "Personal", takes its org's name; a named one keeps its own.
+        // A profile is the user's: reading its org never renames it.
         var bn = Profiles.all().first { $0.id == "B" }!; bn.name = "Personal"; Profiles.upsert(bn)
         CloudSync.orgMoved("B", get: { _, _ in Data(#"{"org":{"id":"o8","name":"Eight"}}"#.utf8) })
-        check(Profiles.all().first { $0.id == "B" }?.name == "Eight" && Profiles.all().first { $0.id == "A" }?.name == "A", "fillOrg renames a migrated Personal profile to its org")
+        check(Profiles.all().first { $0.id == "B" }?.name == "Personal" && Profiles.all().first { $0.id == "A" }?.name == "A", "fillOrg never renames a profile to its org")
         Profiles.setActive("A")
         CloudSync.unpair()
         check(CloudSync.token == nil && CloudSync.token(for: "B") == "tokB5", "unpair clears only the active profile")

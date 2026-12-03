@@ -18,7 +18,8 @@ enum Profiles {
     private static var file: String { dir + "/profiles.json" }
     private static let ourGoogleClient = "565089263477-94ghbjslgfp64b7pvgh69vcascqob8os"
 
-    private struct Store: Codable { var active: String?; var profiles: [Profile] }
+    /// `ownerNamed`: profiles that took their org's name have been given back the user's (once).
+    private struct Store: Codable { var active: String?; var profiles: [Profile]; var ownerNamed: Bool? = nil }
     private static var store: Store {
         get { (try? JSONDecoder().decode(Store.self, from: Data(contentsOf: URL(fileURLWithPath: file)))) ?? Store(active: nil, profiles: []) }
         set {
@@ -28,6 +29,14 @@ enum Profiles {
     }
 
     static func all() -> [Profile] { store.profiles }
+
+    /// A profile is the user's, so one Nikxel names is named after them: the name set in
+    /// Nikxel's settings, else the Mac account's full name. The org shows beside it, never as it.
+    static var ownerName: String {
+        let s = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: dir + "/settings.json")))) as? [String: Any]
+        let set = (s?["userName"] as? String)?.trimmingCharacters(in: .whitespaces) ?? ""
+        return !set.isEmpty ? set : (NSFullUserName().isEmpty ? "Me" : NSFullUserName())
+    }
     static var active: Profile? { let s = store; return s.profiles.first { $0.id == s.active } ?? s.profiles.first }
 
     static func setActive(_ id: String) {
@@ -123,7 +132,15 @@ enum Profiles {
     /// Turns the old single-account files into one profile. No-op once profiles.json exists.
     static func migrate() {
         let fm = FileManager.default
-        guard !fm.fileExists(atPath: file) else { return }
+        guard !fm.fileExists(atPath: file) else {
+            // Profiles used to be renamed to their org; those go back to the user's name, once.
+            var s = store
+            if s.ownerNamed != true {
+                for i in s.profiles.indices where s.profiles[i].orgName != nil && s.profiles[i].name == s.profiles[i].orgName { s.profiles[i].name = ownerName }
+                s.ownerNamed = true; store = s
+            }
+            return
+        }
         func move(_ from: String, _ to: String) -> Bool {
             guard fm.fileExists(atPath: dir + "/" + from) else { return false }
             try? fm.createDirectory(atPath: (dir + "/" + to as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
@@ -137,7 +154,7 @@ enum Profiles {
         let host = (settings?["erpURL"] as? String).flatMap { ERPAddress.host($0) }
             ?? (fm.fileExists(atPath: dir + "/erp_session") || fm.fileExists(atPath: dir + "/twin/erp.md") ? "erp.forklyft.in" : nil)
         let id = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(8)).lowercased()
-        var p = Profile(id: id, name: (settings?["orgName"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Personal",
+        var p = Profile(id: id, name: ownerName,
                         google: nil, erp: host, orgId: nil, orgName: nil)
 
         // A leftover bring-your-own Google client: its token only works with that client.
@@ -148,7 +165,7 @@ enum Profiles {
         if move("google_token.json", "google/_pending.json") { p.google = "_pending" }
         if let h = host { _ = move("erp_session", "erp/\(h)/session"); _ = move("twin/erp.md", "twin/erp-\(h).md") }
         _ = move("cloud-token", "cloud/\(id)")
-        store = Store(active: id, profiles: [p])
+        store = Store(active: id, profiles: [p], ownerNamed: true)
     }
 }
 

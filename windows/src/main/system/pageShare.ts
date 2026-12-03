@@ -282,7 +282,7 @@ function migrateWidgets(): void {
       if (e.isDirectory()) { walk(full); continue; }
       if (!e.name.toLowerCase().endsWith(".html")) continue;
       const html = readText(full);
-      if (!html || !html.includes("<!--nikxel-share-->") || html.includes("<!--nxw:4-->")) continue;
+      if (!html || !html.includes("<!--nikxel-share-->") || html.includes("<!--nxw:5-->")) continue;
       const block = widget(html.includes("nx-edit") || html.includes("nx-chat"));
       // Replacer function so "$1" inside the block isn't treated specially.
       const out = html.replace(/<!--nikxel-share-->[\s\S]*?<!--\/nikxel-share-->/, () => block);
@@ -329,7 +329,7 @@ function allowedFile(p: string | null): string | null {
 // MARK: - The button
 
 /// Same markup as src/PageShare.swift.
-const widgetTemplate = String.raw`<!--nikxel-share--><!--nxw:4--><div id="nx-share"><button class="nx-btn nx-sharebtn" type="button">Share</button><div class="nx-pop" hidden>
+const widgetTemplate = String.raw`<!--nikxel-share--><!--nxw:5--><p id="nx-local" style="margin:40px auto 24px;max-width:720px;padding:0 24px;text-align:center;font:13px/1.5 system-ui,-apple-system,'Segoe UI',sans-serif;color:#8a8a8e">🔒 Saved only on this computer. Nothing here leaves it unless you push or share it.</p><div id="nx-share"><button class="nx-btn nx-sharebtn" type="button">Share</button><div class="nx-pop" hidden>
 <button class="nx-copy" type="button">Copy file</button><div class="nx-or">or send on WhatsApp to</div>
 <input class="nx-q" placeholder="Search a chat or contact"><div class="nx-list"></div><div class="nx-msg"></div></div></div>
 __NIKXEL_CHAT__
@@ -647,7 +647,7 @@ li.task .nx-assign.done{background:#34c759;opacity:1}
         var dlg = el("dialog", "width:min(560px,calc(100vw - 32px));box-sizing:border-box;border:0;border-radius:16px;padding:20px;font:14px/1.45 system-ui,-apple-system,'Segoe UI',sans-serif;color:#1d1d1f;background:#fff;box-shadow:0 20px 60px rgba(0,0,0,.3)");
         dlg.onclose = function () { dlg.remove(); };
         dlg.appendChild(el("h3", "margin:0 0 10px;font-size:16px", "Exactly what's sent"));
-        dlg.appendChild(el("pre", "max-height:60vh;overflow:auto;white-space:pre-wrap;margin:0 0 14px;padding:10px 12px;background:#f5f5f7;border-radius:10px;font:12px/1.5 ui-monospace,Menlo,Consolas,monospace", r.body));
+        dlg.appendChild(el("pre", "max-height:60vh;overflow:auto;white-space:pre-wrap;margin:0 0 14px;padding:10px 12px;background:#f5f5f7;color:#1d1d1f;opacity:1;border-radius:10px;font:12px/1.5 ui-monospace,Menlo,Consolas,monospace", r.body));
         var close = el("button", "border:0;border-radius:10px;padding:9px 16px;font:600 14px/1 system-ui,-apple-system,'Segoe UI',sans-serif;cursor:pointer;background:#1d1d1f;color:#fff;float:right", "Close");
         close.type = "button"; close.onclick = function () { dlg.close(); }; dlg.appendChild(close);
         document.body.appendChild(dlg); dlg.showModal();

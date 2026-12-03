@@ -114,7 +114,7 @@ export function dicts(): Record<string, unknown>[] {
   const two = (n: number) => String(n).padStart(2, "0");
   const stamp = (s: number) => { const d = new Date(s * 1000); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`; };
   return load().map(t => ({ md: "chat:" + t.id, n: 0, text: t.text, owner: "", due: "", done: t.done, mine: true,
-    meeting: { id: "", title: "WhatsApp · " + t.contact, date: stamp(t.at) } }));
+    meeting: { id: "", title: t.contact.startsWith("Nikxel · ") ? t.contact : "WhatsApp · " + t.contact, date: stamp(t.at) } }));
 }
 
 /// Messages waiting for the next AI call: each chat's latest only.

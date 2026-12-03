@@ -18,6 +18,13 @@ enum SummaryLibrary {
     /// The file each summary opens as, in order of preference.
     private static let opens = ["html", "pdf", "docx", "md"]
 
+    /// Every file of the summary `file` opens, among the `names` in its folder: its notes, page, transcript
+    /// and anything else sharing its stem. Deleting a summary trashes these.
+    static func parts(of file: URL, among names: [String]) -> [String] {
+        let stem = file.deletingPathExtension().lastPathComponent + "."
+        return names.filter { $0.hasPrefix(stem) }
+    }
+
     static func scan(_ root: URL = root) -> [Entry] {
         kinds.flatMap { scan(kind: $0, in: root.appendingPathComponent($0)) }.sorted { $0.date > $1.date }
     }

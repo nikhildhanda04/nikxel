@@ -174,7 +174,7 @@ const PRACTICE: Practice[] = [
 
 /// The first-run tour: arrows at the avatar and at the tray icon (or the ^
 /// hiding it), then the Nikxel window, whose page points at its own sections.
-/// Once; Advanced → "Show me around again" replays it.
+/// Once; Settings → "Show me around again" replays it.
 export const CoachTour = {
   /// The avatar reports "drag", "click" and "double" here while the tour
   /// runs. True means the tour took it: no chat box, no recording.
@@ -267,7 +267,7 @@ export const CoachTour = {
     render();
   },
 
-  /// Replays both tours, from Advanced → "Show me around again".
+  /// Replays both tours, from Settings → "Show me around again".
   replay(host: TourHost): void {
     Settings.tourDone = false;
     Settings.dashboardTourDone = false;

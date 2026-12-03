@@ -2,7 +2,7 @@ import * as fs from "fs";
 import * as crypto from "crypto";
 import * as path from "path";
 import { writeAtomic, readText } from "../core/paths";
-import { activeProfile, allProfiles, profileForSource, upsertProfile, removeProfile, setActive, profileHome } from "./profiles";
+import { activeProfile, allProfiles, profileForSource, upsertProfile, removeProfile, setActive, profileHome, ownerName } from "./profiles";
 
 /// Pairs this PC with the org dashboard and pushes the derived work summary.
 /// DATA BOUNDARY: the only things that ever leave are {kind, date, headline, items:[{id,section,what,type,minutes,details,project}]}, sent on the user's Send click
@@ -108,7 +108,7 @@ export class CloudSync {
     const o = (await get("/api/org", tok))?.org;
     if (typeof o?.id !== "string") return;
     const orgName = typeof o.name === "string" ? o.name : p.orgName;
-    upsertProfile({ ...p, orgId: o.id, orgName, name: p.name === "Personal" && orgName ? orgName : p.name }); // the migrated profile takes its org's name
+    upsertProfile({ ...p, orgId: o.id, orgName });
   }
 
   /// The server moved this profile's device token to another org (Leave while in others): the old org id,
@@ -134,15 +134,13 @@ export class CloudSync {
     const prev = activeProfile();
     if (!prev) return "Connect this computer to your organization first.";
     const id = crypto.randomUUID().replace(/-/g, "").slice(0, 8);
-    upsertProfile({ id, name: "Organization", google: prev.google === "_pending" ? null : prev.google, erp: null, orgId: null, orgName: null });
+    upsertProfile({ id, name: ownerName(), google: prev.google === "_pending" ? null : prev.google, erp: null, orgId: null, orgName: null });
     setActive(id);
     const fail = (msg: string) => { removeProfile(id); setActive(prev.id); return msg; };
     const t = await identity(id);
     if (!t) return fail("Google sign-in didn’t finish. Try again.");
     const err = await CloudSync.signIn(t, extra, id, send, get);
     if (err) return fail(err);
-    const p = allProfiles().find(x => x.id === id);
-    if (p?.orgName) upsertProfile({ ...p, name: p.orgName });
     return null;
   }
 

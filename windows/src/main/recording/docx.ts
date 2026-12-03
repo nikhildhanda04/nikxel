@@ -185,3 +185,18 @@ export function markdownToDocx(markdown: string): Buffer {
     { name: "word/numbering.xml", data: w.numbering() },
   ]);
 }
+
+/// A whole HTML page (a chat document with its own look) as a .docx: the page rides along as an "altChunk",
+/// which Word converts into its own formatting when it opens the file.
+export function htmlToDocx(html: string): Buffer {
+  return zip([
+    { name: "[Content_Types].xml", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="html" ContentType="text/html"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>` },
+    { name: "_rels/.rels", data: ROOT_RELS },
+    { name: "word/document.xml", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="${W_NS}" xmlns:r="${R_NS}"><w:body><w:altChunk r:id="rIdPage"/><w:p/><w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>` },
+    { name: "word/_rels/document.xml.rels", data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdPage" Type="${REL}/aFChunk" Target="page.html"/></Relationships>` },
+    { name: "word/page.html", data: html },
+  ]);
+}

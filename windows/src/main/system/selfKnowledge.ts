@@ -24,7 +24,7 @@ export function filesMarkdown(documents: string, settings: string): string {
   const j = (s: string) => path.join(documents, s);
   return `# Where Nikxel keeps things
 
-All on this computer. In the Nikxel window, Library shows the summaries and Advanced opens the folders.
+All on this computer. In the Nikxel window, Library shows the summaries and Settings opens the folders.
 
 | What | Where |
 |---|---|
@@ -33,8 +33,8 @@ All on this computer. In the Nikxel window, Library shows the summaries and Adva
 | Notes (lectures, videos, voice notes) | ${j("notes")}. Library → Notes. |
 | Day summaries | ${j("daily")}. Library → Days. |
 | Week summaries | ${j("weekly")}. Library → Weeks. |
-| Settings, profiles and sign-ins | ${settings}. Advanced → Settings file. |
-| Logs | Advanced → Logs. |
+| Settings, profiles and sign-ins | ${settings}. Settings → Settings file. |
+| Logs | Settings → Logs. |
 
 ## Things no screen shows
 - Audio is deleted after it's transcribed; only the transcript and the summary are kept.

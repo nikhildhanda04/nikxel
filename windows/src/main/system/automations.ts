@@ -10,6 +10,7 @@ import * as Attachments from "./attachments";
 import { Automation } from "./automation";
 import { build, localBlocks } from "./chatContext";
 import { ChatSession } from "./chatSession";
+import * as ChatLog from "./chatLog";
 import { scan } from "./summaryLibrary";
 
 /// Runs the user's automations (automation.ts): the scheduled ones from a
@@ -64,7 +65,9 @@ async function next(): Promise<void> {
   // A one-time one is something they asked for on that day (a reminder): it always says something.
   const text = `Automation “${a.name}” (${A.when(a).toLowerCase()}): ${a.instruction}` +
     (picked ? "\n\nThe user picked this one themselves and asked for it now: do it, even if it doesn't look like the kind it's for."
-      : a.date ? "" : "\n\nIf there's nothing to do, reply only SKIP.");
+      : a.date ? "" : "\n\nIf there's nothing to do, reply only SKIP.") +
+    "\n\nYour answer is posted to the user's chat. If it names things they should do (reply to a mail, follow up with someone), " +
+    "end with one line per task, like \"TASK: Reply to Ravi about the invoice\". At most 5, and none when there's nothing to do.";
   let r = { text: "", error: true };
   try { r = await new ChatSession(agent).send(text, attach, true); } catch (e) { r = { text: "⚠︎ " + (e as Error).message, error: true }; }
   finished(a, file, r.text, r.error);
@@ -72,8 +75,10 @@ async function next(): Promise<void> {
 }
 
 function finished(a: Automation, file: string | null, reply: string, error: boolean): void {
-  const text = reply.trim();
+  const { text, tasks } = ChatLog.splitTasks(reply);
   const skipped = text.toUpperCase().startsWith("SKIP");
+  // Posted to today's chat, with what it suggests adding to Tasks.
+  if (!skipped && text) ChatLog.append({ who: "bot", text, from: a.name, tasks, error });
   const page = file ? withExt(file, ".html") : null;
   runs.unshift({ id: a.id, name: a.name, t: Date.now() / 1000, text: skipped ? "" : text,
     skipped, error, file: page && fs.existsSync(page) ? page : "" });
@@ -93,7 +98,7 @@ function finished(a: Automation, file: string | null, reply: string, error: bool
 export const Automations = {
   /// The window redraws when a run finishes.
   onChange: null as (() => void) | null,
-  /// Tapping a run's card: main.ts opens the window on Automations.
+  /// Tapping a run's card: the window opens on the chat, where the run was posted.
   onOpen: null as (() => void) | null,
   get runs(): any[] { return runs; },
   get running(): string | null { return running; },

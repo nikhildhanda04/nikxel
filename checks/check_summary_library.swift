@@ -41,6 +41,11 @@ import Foundation
         check(dated == dated.sorted(by: >), "newest first")
         try? fm.removeItem(at: tmp)
 
+        // Deleting a summary takes every file of it (notes, page, transcript), never a neighbour with a longer stamp.
+        let parts = SummaryLibrary.parts(of: URL(fileURLWithPath: "/d/2026-11-24-153012.html"),
+            among: ["2026-11-24-153012.md", "2026-11-24-153012.html", "2026-11-24-153012.transcript.txt", "2026-11-24-1530.md", "2026-11-24-153012-b.md"])
+        check(parts.sorted() == ["2026-11-24-153012.html", "2026-11-24-153012.md", "2026-11-24-153012.transcript.txt"], "parts: the summary's files only")
+
         print(fails == 0 ? "ALL OK" : "\(fails) FAILED"); exit(fails == 0 ? 0 : 1)
     }
 }

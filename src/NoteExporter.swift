@@ -68,8 +68,18 @@ enum NoteExporter {
 
     // MARK: - Rendering
 
+    /// A whole HTML page (a chat document with its own look) as a Word file.
+    static func word(html: String, to url: URL) throws {
+        let attributed = try attributedString(html: html)
+        try attributed.data(from: NSRange(location: 0, length: attributed.length),
+                            documentAttributes: [.documentType: NSAttributedString.DocumentType.officeOpenXML]).write(to: url)
+    }
+
     private static func attributedString(from markdown: String) throws -> NSAttributedString {
-        let html = Self.html(from: markdown)
+        try attributedString(html: Self.html(from: markdown))
+    }
+
+    private static func attributedString(html: String) throws -> NSAttributedString {
         guard let data = html.data(using: .utf8) else { throw ExportError.renderFailed }
 
         // NSAttributedString's HTML importer must run on the main thread --
@@ -143,6 +153,14 @@ enum NoteExporter {
             out += kind == "ol" ? "<ol>\n" : kind == "tasks" ? "<ul class=\"tasks\">\n" : "<ul>\n"
             listKind = kind
         }
+        // "| a | b |" rows, the first one the header; the "|---|" line under it is dropped.
+        var table: [[String]] = []
+        func closeTable() {
+            guard let head = table.first else { return }
+            let row = { (cells: [String], tag: String) in "<tr>" + cells.map { "<\(tag)>\(inline($0))</\(tag)>" }.joined() + "</tr>" }
+            out += "<table><thead>\(row(head, "th"))</thead><tbody>" + table.dropFirst().map { row($0, "td") }.joined() + "</tbody></table>\n"
+            table = []
+        }
 
         for rawLine in markdown.components(separatedBy: .newlines) {
             let line = rawLine.trimmingCharacters(in: .whitespaces)
@@ -158,6 +176,13 @@ enum NoteExporter {
                 continue
             }
 
+            if line.hasPrefix("|") {
+                closeList()
+                let cells = line.trimmingCharacters(in: CharacterSet(charactersIn: "| ")).components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+                if !cells.allSatisfy({ $0.range(of: #"^:?-+:?$"#, options: .regularExpression) != nil }) { table.append(cells) }
+                continue
+            }
+            closeTable()
             if line.isEmpty { closeList(); continue }
 
             if line.hasPrefix("#") {
@@ -210,6 +235,7 @@ enum NoteExporter {
             }
         }
         closeList()
+        closeTable()
         if inCodeBlock { out += "</pre>\n" }
         if inSection { out += "</section>\n" }
 
@@ -296,6 +322,9 @@ enum NoteExporter {
     code { font-family: Menlo, monospace; font-size: 9.5pt; background: #f6faf5; border-radius: 4px; padding: 0 3pt; }
     pre { font-family: Menlo, monospace; font-size: 9pt; line-height: 1.5; background: #f6faf5; border: 1px solid #d7e9d6; border-radius: 10px; padding: 10pt 12pt; white-space: pre-wrap; }
     hr { border: 0; border-top: 1px solid #d7e9d6; }
+    table { width: 100%; border-collapse: collapse; margin: 0 0 10pt 0; font-size: 10pt; }
+    th, td { border: 1px solid #d7e9d6; padding: 5pt 8pt; text-align: left; vertical-align: top; }
+    th { background: #f6faf5; font-weight: 700; }
     @media print { body { background: #fff; } main { border: 0; margin: 0; padding: 0; } }
     """
 

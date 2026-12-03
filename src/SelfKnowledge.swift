@@ -19,7 +19,7 @@ enum SelfKnowledge {
         """
         # Where Nikxel keeps things
 
-        All on this computer. In the Nikxel window, Library shows the summaries and Advanced opens the folders.
+        All on this computer. In the Nikxel window, Library shows the summaries and Settings opens the folders.
 
         | What | Where |
         |---|---|
@@ -28,8 +28,8 @@ enum SelfKnowledge {
         | Notes (lectures, videos, voice notes) | \(documents)/notes. Library → Notes. |
         | Day summaries | \(documents)/daily. Library → Days. |
         | Week summaries | \(documents)/weekly. Library → Weeks. |
-        | Settings, profiles and sign-ins | \(settings). Advanced → Settings file. |
-        | Logs | Advanced → Logs. |
+        | Settings, profiles and sign-ins | \(settings). Settings → Settings file. |
+        | Logs | Settings → Logs. |
 
         ## Things no screen shows
         - Audio is deleted after it's transcribed; only the transcript and the summary are kept.

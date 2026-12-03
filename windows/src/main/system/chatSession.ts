@@ -7,11 +7,14 @@ import { MOMError, MOMGenerator } from "../recording/momGenerator";
 import { CAP, build, failureText, localBlocks, openTarget, projectBlocks, prompt, waLogBlock, waUnreadable } from "./chatContext";
 import { WhatsAppActivityLogger } from "../whatsapp/whatsAppActivityLogger";
 import * as SummaryLibrary from "./summaryLibrary";
+import * as ChatLog from "./chatLog";
+import * as WorkApps from "./workApps";
 import { CloudSync } from "./cloudSync";
 import * as ERP from "./erp";
 import { looksLikeReminder } from "./automation";
 import { Automations } from "./automations";
 import * as Attachments from "./attachments";
+import * as ChatFiles from "./chatFiles";
 import * as Slack from "./slack";
 import { ChromeWhatsApp, WAMessage } from "../whatsapp/chromeWhatsApp";
 import { ChatbotEngine } from "../whatsapp/chatbotEngine";
@@ -38,11 +41,14 @@ const root = () => path.join(documentsRoot(), "nikxel");
 type MailOutcome = { kind: "none" } | { kind: "reply"; text: string } | { kind: "context"; text: string };
 
 export class ChatSession {
-  history: { q: string; a: string }[] = [];
+  /// Today's thread so far (ChatLog), so the chat picks up where it left off; the last 20 turns.
+  history: { q: string; a: string }[] = ChatLog.history(ChatLog.load(ChatLog.day())).slice(-20);
   private waSnapshot = "";   // the latest read of WhatsApp (unread, recent chats, open thread)
   private mailSnapshot = ""; // the inbox at open time, when Gmail is connected
   private knownMailIds = new Map<string, string>(); // id -> account, for what the chat has shown the model; labels only touch these
   private lastDraft: { id: string; account: string } | null = null; // what "send it" sends
+  private pendingMove: { tasks: ERP.MoveTask[]; stage: string } | null = null;   // listed, waiting for a yes
+  private pendingFix: { fixes: ERP.TaskFix[]; stage: string } | null = null;      // refused by the ERP, waiting for hours / MR links
   private files: string[] = [];              // what the user attached in this chat (attachments ids); in every answer's context
   private feed: { feed: any[]; offline: boolean } = { feed: [], offline: true };
   private readonly ready: Promise<void>;
@@ -77,7 +83,7 @@ export class ChatSession {
       { name: "Projects", detail: this.feed.offline ? "Team dashboard not reachable." : `${new Set(projects.map(p => p.name)).size} projects on your team dashboard.`, on: !this.feed.offline && projects.length > 0 },
       { name: "WhatsApp", detail: waLive ? "Unread, recent chats and the open thread." : "Can't read it live; I'll say why and use today's log.", on: waLive },
       { name: "Gmail", detail: this.mailSnapshot ? "Your inbox: search, draft, label, send." : (GoogleAuth.active?.isAuthorized ? "Reconnect Google to give me your mail." : "Connect Google to search, draft and tidy mail."), on: !!this.mailSnapshot },
-      { name: "ERP", detail: ERP.isConnected() ? "I read its open tasks live; say “make a task to …” to create one." : "Not connected.", on: ERP.isConnected() },
+      { name: "ERP", detail: ERP.isConnected() ? "I read its open tasks live; say “make a task to …” to create one, or “move … to In Progress”." : "Not connected.", on: ERP.isConnected() },
     ];
   }
 
@@ -98,18 +104,23 @@ export class ChatSession {
       const shelf = ({ meetings: "Meetings", daily: "Days", weekly: "Weeks", notes: "Notes" } as Record<string, string>)[e.kind] ?? "Library";
       const reply = `Opened “${e.title}” in the Nikxel window. You'll find it any time under Library → ${shelf}. It's saved only on this computer.`;
       this.history.push({ q: text, a: reply });
+      if (!automation) { ChatLog.append({ who: "me", text }); ChatLog.append({ who: "bot", text: reply }); }
       return { text: reply, offline: false, error: false };
     }
-    const history = [...this.history], today = new Date();
+    // An automation answers on its own, not as part of today's conversation.
+    const history = automation ? [] : [...this.history], today = new Date();
     await this.ready;
     const { feed, offline } = this.feed;
     // WhatsApp as it is now, not as it was when the chat opened, plus
     // any chat the question names, opened and read in full.
     this.waSnapshot = await ChatSession.waContextBlock();
     const named = (await this.waNamedThreads(text)) ?? "";
-    const finish = (reply: string, answered: boolean) => {
-      if (answered) this.history.push({ q: text, a: reply });
-      return { text: reply, offline, error: !answered };
+    // `docs`: documents the answer made (chatFiles), shown as cards and remembered by path for a revision.
+    const finish = (reply: string, answered: boolean, docs: string[] = []) => {
+      if (answered) this.history.push({ q: text, a: reply + ChatLog.docsNote(docs) });
+      // Kept in today's thread; an automation's own run is posted by Automations, once, as its result.
+      if (!automation) { ChatLog.append({ who: "me", text }); ChatLog.append({ who: "bot", text: reply, docs, error: !answered }); }
+      return { text: reply, offline, error: !answered, docs: docs.map(p => ({ name: path.basename(p, ".md"), path: p })) };
     };
     // What Nikxel has learned about the user (names, projects, people) goes first.
     // What Nikxel is doing right now and has done today (apps, code, agent asks),
@@ -123,12 +134,15 @@ export class ChatSession {
       `WhatsApp: ${yn(Settings.whatsappConnected)}; WhatsApp auto-reply: ${Settings.botEnabled ? "on" : "off"}; ` +
       `Slack: ${yn(Slack.isConnected())}; ERP: ${yn(ERP.isConnected())}; Organization: ${yn(CloudSync.token() !== null)}` +
       `\nProfiles: ${allProfiles().map(p => p.name + (p.id === activeProfile()?.id ? " (active)" : "")).join(", ")}` +
-      (ERP.isConnected() ? "\nWith ERP connected, I read its open tasks live (below, when the question is about tasks) and I create a task when asked to make or draft one. Never say I can't reach the ERP." : "");
+      `\nWork apps (read when a question names one, or the CRM / ERP): ${WorkApps.all().map(a => a.name).join(", ") || "none"}` +
+      (ERP.isConnected() ? "\nWith ERP connected, I read its open tasks live (below, when the question is about tasks) and I create a task when asked to make or draft one, and move tasks between stages when asked (I list them and wait for a yes; if the ERP wants time logged or an MR link first, I suggest them, ask, then log them and move it). Never say I can't reach the ERP." : "");
     // ERP tasks as they are now, when the question (or automation) is about them.
     const erp = ERP.asksAboutTasks(text) ? await ERP.openTasksBlockAll() : "";
+    // Work apps the question (or automation) names, read now as the user sees them.
+    const apps = await WorkApps.blocks(text);
     // What they attached comes first after who they are: it's what the question is usually about.
     const fileBlocks = attached.map(f => Attachments.block(f)).filter((b): b is string => !!b).join("\n\n");
-    let context = [Settings.userContextBlock, fileBlocks, attach, live, status, erp, named, this.waSnapshot, this.mailSnapshot,
+    let context = [Settings.userContextBlock, fileBlocks, attach, live, status, erp, apps, named, this.waSnapshot, this.mailSnapshot,
       build([...localBlocks(root(), today), ...projectBlocks(feed)], CAP)].filter(x => x).join("\n\n");
     // Mail: "send it", drafts and labels answer here; a search adds to the context.
     const m = await this.handleMail(text, context, history, today);
@@ -138,22 +152,92 @@ export class ChatSession {
     if (!automation && looksLikeReminder(text)) return finish(await Automations.remind(text, this.agent, attached), true);
     // "make a task to …" creates one in ERP, drafted from the same
     // meeting/WhatsApp/project context, then opens it to review.
+    // "move my tasks to In Progress": listed first, moved on a yes.
+    if (!automation) { const mv = await this.handleMove(text, context, today); if (mv !== null) return finish(mv, true); }
     if (ERP.looksLikeTaskRequest(text)) return finish(await ChatSession.makeERPTask(text, context, today, this.agent), true);
     try {
       // An automation writes more (an SOP, a follow-up email) and nobody's waiting on it.
       // The chat looks Nikxel and the user's files up itself (Claude Code); other AI tools get the description inlined.
       const lookup = !automation && Settings.connectedAgent === "claude";
-      const ask = (look: boolean) => this.agent.runPrompt(prompt(context, history, text, today, look || automation ? "" : inlineFallback()),
-        "chat", automation ? "sonnet" : "haiku", automation ? 180 : 60, look);
+      // "make a SOW from this": written in full on Sonnet, handed over as a file (chatFiles).
+      const doc = !automation && ChatFiles.isDocumentTurn(text, history[history.length - 1]?.a);
+      const ask = (look: boolean) => this.agent.runPrompt(prompt(context, history, doc ? text + "\n\n" + ChatFiles.instructions : text, today, look || automation ? "" : inlineFallback()),
+        "chat", automation || doc ? "sonnet" : "haiku", automation ? 180 : doc ? 240 : 60, look);
       // A Claude Code too old for the lookup flags fails the run; answer the old way instead.
       const a = (lookup ? await ask(true).catch(() => ask(false)) : await ask(false)).trim();
       cblog(`ChatSession: ${context.length} chars of context, answered`);
-      return finish(a, true);
+      const made = ChatFiles.extract(a);
+      return finish(made.text, true, made.files);
     } catch (e) {
       if (e instanceof MOMError && e.kind === "agentNotFound") return finish("Connect Claude in Settings to use chat.", false);
       cblog(`ChatSession: ${context.length} chars of context, failed — ${(e as Error).message}`);
       return finish("⚠︎ " + failureText((e as Error).message), false);
     }
+  }
+
+  private static isYes(t: string): boolean { return /^(yes|yep|yeah|y|ok(ay)?|sure|go ahead|do it|confirm(ed)?|move (them|it)|please do|log (it|them)|go)\b/i.test(t.trim()); }
+  private static isNo(t: string): boolean { return /^(no|nope|cancel|stop|don'?t|never ?mind|leave (it|them))\b/i.test(t.trim()); }
+  private static hours(h: number): string { return (Number.isInteger(h) ? String(h) : h.toFixed(1)) + "h"; }
+
+  /// ERP stage moves, decided here and never by the model: nothing moves until the user says yes
+  /// to the list, and time / MR links are only logged after they've seen them. null: not about a move.
+  private async handleMove(text: string, context: string, today: Date): Promise<string | null> {
+    const ask = (p: string, ms = 30) => this.agent.runPrompt(p, "erp-move", "haiku", ms).catch(() => "");
+    const p = this.pendingFix;
+    if (p) {
+      if (ChatSession.isNo(text)) { this.pendingFix = null; return "Okay, I left them where they are."; }
+      const answer = ChatSession.isYes(text) ? null : text;
+      // Something else entirely (no hours, no link): drop it and answer that instead.
+      this.pendingFix = null;
+      if (answer !== null && !/\d|https?:\/\//.test(text)) return null;
+      const fixes = answer === null ? p.fixes : ERP.parseFixes(await ask(ERP.fixPrompt(p.fixes, answer, "")), p.fixes);
+      const done: string[] = [], left: ERP.TaskFix[] = [], lines: string[] = [];
+      for (const f of fixes) {
+        const why = await ERP.applyFix(f, p.stage, today);
+        if (why) { left.push(f); lines.push(`- “${f.task.name}”: ${why}`); }
+        else done.push(`- “${f.task.name}”` + (f.needsTime ? ` · logged ${ChatSession.hours(f.hours)}` : "") + (f.needsMR ? " · MR link set" : ""));
+      }
+      const out = done.length ? [`Moved to ${p.stage}:`, ...done] : [];
+      if (left.length) { this.pendingFix = { fixes: left, stage: p.stage }; out.push("Still not moved:", ...lines, "Tell me what's missing and I'll try again."); }
+      return out.join("\n");
+    }
+    const m = this.pendingMove;
+    if (m) {
+      this.pendingMove = null;
+      if (ChatSession.isNo(text)) return "Okay, nothing moved.";
+      if (ChatSession.isYes(text)) return this.runMoves(m.tasks, m.stage, context);
+    }
+    if (!ERP.looksLikeMoveRequest(text)) return null;
+    if (!ERP.isConnected()) return "Connect your ERP under Connections in Nikxel first, then ask again.";
+    if (!(await ERP.hasLiveSession())) return "Your ERP session has ended. Reconnect it under Connections in Nikxel, then try again.";
+    const tasks = await ERP.movableTasks();
+    if (!tasks.length) return `I couldn't read your ERP tasks just now: ${ERP.lastError}`;
+    const plan = ERP.parseMove(await ask(await ERP.movePrompt(text, tasks)), tasks);
+    if (!plan) return "I couldn't tell which tasks to move. Name them or the stage they're in, like “move my Assigned tasks to In Progress”.";
+    this.pendingMove = plan;
+    return `Move ${plan.tasks.length === 1 ? "this task" : `these ${plan.tasks.length} tasks`} to ${plan.stage}?\n` +
+      plan.tasks.map(t => `- “${t.name}” (${t.project}, now ${t.stage})`).join("\n") + "\nSay “yes” to move them, or “no”.";
+  }
+
+  private async runMoves(tasks: ERP.MoveTask[], stage: string, context: string): Promise<string> {
+    const moved: string[] = [], failed: string[] = [], blocked: ERP.TaskFix[] = [];
+    for (const t of tasks) {
+      const why = await ERP.moveTask(t, stage);
+      if (!why) { moved.push(`- “${t.name}”`); continue; }
+      const f = await ERP.fixFor(t, why);
+      if (f) blocked.push(f); else failed.push(`- “${t.name}”: ${why}`);
+    }
+    const out = moved.length ? [`Moved to ${stage}:`, ...moved] : [];
+    if (failed.length) out.push("Not moved:", ...failed);
+    if (blocked.length) {
+      const s = ERP.parseFixes(await this.agent.runPrompt(ERP.fixPrompt(blocked, null, context), "erp-move", "haiku", 45).catch(() => ""), blocked);
+      this.pendingFix = { fixes: s, stage };
+      out.push(`The ERP needs more before ${s.length === 1 ? "this one goes" : "these go"} to ${stage}:`, ...s.map(f =>
+        `- “${f.task.name}”: ${f.reason}` +
+        (f.needsTime ? "\n  Log: " + (f.hours > 0 ? `${ChatSession.hours(f.hours)}, “${f.note || f.task.name}”` : "how many hours?") : "") +
+        (f.needsMR ? "\n  MR link: " + (f.mrLink || "send it to me") : "")), "Say “yes” to log these and move them, or tell me the right hours and MR link.");
+    }
+    return out.join("\n");
   }
 
   /// Draft an ERP task from the chat request plus context, create it, and open

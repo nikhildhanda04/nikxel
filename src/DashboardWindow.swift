@@ -242,7 +242,7 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
         case "chat":
             let id = body["id"] as? Int ?? 0
             startChat()
-            chat?.send(body["text"] as? String ?? "", files: body["files"] as? [String] ?? []) { [weak self] in self?.reply(id, $0) }
+            chat?.send(body["text"] as? String ?? "", files: body["files"] as? [String] ?? []) { [weak self] in self?.reply(id, $0); self?.push() }
         case "attachAdd":
             // A file dropped on the chat or an automation: read here, never uploaded.
             let id = body["id"] as? Int ?? 0, name = body["name"] as? String ?? "file"
@@ -269,6 +269,32 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
             let id = body["id"] as? Int ?? 0
             startChat()
             chat?.mic(meeting: app?.meetingCoordinator?.isRecording ?? false) { [weak self] in self?.reply(id, $0) }
+        case "workApp":
+            // Connections → Work apps: add one (and open its sign-in), sign in again, or remove it.
+            switch body["op"] as? String ?? "" {
+            case "add": if let a = WorkApps.add(name: body["name"] as? String ?? "", url: body["url"] as? String ?? "") { WorkApps.signIn(a) }
+            case "signIn": if let a = WorkApps.all().first(where: { $0.id == body["id"] as? String }) { WorkApps.signIn(a) }
+            case "remove": WorkApps.remove(body["id"] as? String ?? "")
+            default: break
+            }
+            push()
+        case "chatSeen":
+            // Only while the window is on screen: a closed window's page still gets state pushes.
+            if window?.isVisible == true && window?.isMiniaturized == false { ChatLog.markSeen(); push() }
+        case "chatDoc":
+            // A document card's button in the chat: PDF, Word, or show the file. "" when done, else what went wrong.
+            let id = body["id"] as? Int ?? 0
+            ChatFiles.open(body["text"] as? String ?? "", as: body["as"] as? String ?? "pdf") { [weak self] in self?.reply(id, $0 ?? "") }
+        case "chatDay":
+            // An earlier day's thread, to read back.
+            reply(body["id"] as? Int ?? 0, ["msgs": ChatLog.load(body["text"] as? String ?? "")])
+        case "chatTask":
+            // Yes or No on a task an automation suggested in the chat; Yes files it in Tasks.
+            if let day = body["day"] as? String, let m = body["m"] as? Int, let i = body["i"] as? Int,
+               let t = ChatLog.answer(day: day, message: m, task: i, add: body["add"] as? Bool ?? false) {
+                ChatTasks.add(contact: "Nikxel · " + t.from, text: t.text)
+            }
+            push()
         case "chatNew":
             chat?.stopMic()
             chat = nil
@@ -651,6 +677,10 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
                 return d
             },
             "automationRuns": Automations.shared.runs,
+            // Today's chat thread (what automations posted and what was asked), and the days there is one for.
+            "chatDay": ChatLog.day(), "chatToday": ChatLog.load(ChatLog.day()), "chatDays": ChatLog.days(),
+            "chatUnread": ChatLog.unread(ChatLog.load(ChatLog.day()), seen: ChatLog.seen),
+            "workApps": WorkApps.all().map { ["id": $0.id, "name": $0.name, "url": $0.url] },
             "automationRunning": Automations.shared.running ?? "",
             "nikxelSuggested": Learning.history(),
             "ideas": Automation.ideas.map(\.dict),
@@ -800,6 +830,14 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
         case "replayTour": CoachTour.replay()
         case "openInBrowser": if let url = active?.file { NSWorkspace.shared.open(url) }
         case "revealSummary": if let url = active?.file { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+        case "deleteSummary":
+            // To the Trash, every file of it, so it can be put back from there.
+            guard let url = active?.file else { break }
+            let dir = url.deletingLastPathComponent()
+            for name in SummaryLibrary.parts(of: url, among: (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []) {
+                try? FileManager.default.trashItem(at: dir.appendingPathComponent(name), resultingItemURL: nil)
+            }
+            closeTab(url.path); push()
         default: break
         }
     }

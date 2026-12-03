@@ -71,6 +71,8 @@ final class Automations {
         let text = "Automation “\(a.name)” (\(a.when.lowercased())): \(a.instruction)"
             + (picked ? "\n\nThe user picked this one themselves and asked for it now: do it, even if it doesn't look like the kind it's for."
                : a.date == nil ? "\n\nIf there's nothing to do, reply only SKIP." : "")
+            + "\n\nYour answer is posted to the user's chat. If it names things they should do (reply to a mail, follow up with someone), "
+            + "end with one line per task, like \"TASK: Reply to Ravi about the invoice\". At most 5, and none when there's nothing to do."
         ChatSession(agent: agent).send(text, attach: attach, automation: true) { [weak self] r in
             self?.finished(a, file: file, reply: r["text"] as? String ?? "", error: r["error"] as? Bool ?? false)
             self?.next()
@@ -78,8 +80,10 @@ final class Automations {
     }
 
     private func finished(_ a: Automation, file: URL?, reply: String, error: Bool) {
-        let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+        let (text, tasks) = ChatLog.splitTasks(reply)
         let skipped = text.uppercased().hasPrefix("SKIP")
+        // Posted to today's chat, with what it suggests adding to Tasks.
+        if !skipped && !text.isEmpty { ChatLog.append(who: "bot", text: text, from: a.name, tasks: tasks, error: error) }
         let page = file.map { $0.deletingPathExtension().appendingPathExtension("html") }.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
         runs.insert(["id": a.id, "name": a.name, "t": Date().timeIntervalSince1970, "text": skipped ? "" : text,
                      "skipped": skipped, "error": error, "file": page?.path ?? ""], at: 0)
@@ -94,7 +98,7 @@ final class Automations {
         let lines = text.split(separator: "\n").map { $0.replacingOccurrences(of: "**", with: "").trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         NikxelView.tell(icon: once ? "⏰" : "⚡️", title: a.name, lines: Array(lines.prefix(3)) + (lines.count > 3 ? ["…"] : []),
                         kind: error ? .warning : .info, lifetime: once ? .infinity : 40,
-                        action: { DashboardWindowController.show(section: "automations") })
+                        action: { DashboardWindowController.show(section: "chat") })
     }
 
     // MARK: - Making them

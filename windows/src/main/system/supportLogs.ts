@@ -30,6 +30,7 @@ async function report(): Promise<string> {
 
   out += section("chatbot.log", await tail(path.join(nx, "chatbot.log"), 60));
   // The health lines (errors, hangs, crashes, usage) live here: more of it.
+  out += section("Google (chatbot.log)", await tail(path.join(nx, "chatbot.log"), 15, "Google"));
   out += section("debug.log", await tail(path.join(nx, "debug.log"), 150));
   out += section("update.log", await tail(path.join(nx, "update.log"), 30));
 
@@ -83,7 +84,7 @@ function section(name: string, body: string): string {
 
 /// Last `n` lines. Reads at most the last 256 KB: debug.log grows without
 /// bound and only its end matters.
-async function tail(file: string, n: number): Promise<string> {
+async function tail(file: string, n: number, matching?: string): Promise<string> {
   let fh: fs.promises.FileHandle | null = null;
   try {
     fh = await fs.promises.open(file, "r");
@@ -92,7 +93,7 @@ async function tail(file: string, n: number): Promise<string> {
     const buf = Buffer.alloc(len);
     await fh.read(buf, 0, len, size - len);
     const lines = buf.toString("utf8").split(/\r?\n/);
-    return lines.slice(-n).join("\n").trim();
+    return (matching ? lines.filter(l => l.includes(matching)) : lines).slice(-n).join("\n").trim();
   } catch {
     return "";
   } finally {

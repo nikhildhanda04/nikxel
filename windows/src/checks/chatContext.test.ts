@@ -91,7 +91,7 @@ test("failureText: offline, slow and anything else read as plain words, never ra
   assert.match(failureText("getaddrinfo ENOTFOUND api.anthropic.com"), /internet is down/);
   assert.match(failureText("claude did not finish within 60 s and was killed."), /too long/);
   const other = failureText("exit 1: weird");
-  assert.match(other, /Advanced → Logs/);
+  assert.match(other, /Settings → Logs/);
   assert.ok(!other.includes("weird"));
 });
 
@@ -107,5 +107,5 @@ test("why WhatsApp can't be read, in words the chat passes on", () => {
   assert.ok(waUnreadable(false, false, false).includes("isn't connected"));
   assert.ok(waUnreadable(true, false, false).includes("window isn't running"));
   assert.ok(waUnreadable(true, true, false).includes("signed this computer out"));
-  assert.ok(waUnreadable(true, true, true).includes("Advanced → Logs"));
+  assert.ok(waUnreadable(true, true, true).includes("Settings → Logs"));
 });

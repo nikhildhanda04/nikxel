@@ -3,9 +3,10 @@ import AVFoundation
 import Network
 
 /// The Share button on summary pages. The page is a local file, so it can't
-/// reach WhatsApp itself: it asks Nikxel over localhost, and Nikxel sends the
-/// file from the WhatsApp window it already drives. "Copy" puts the file on
-/// the clipboard, to paste into any chat or group by hand.
+/// reach WhatsApp itself: it asks Nikxel over localhost. Sharing (a click) puts
+/// the page on the org's server as a link anyone who has it can open, phones
+/// included; Nikxel sends that link from the WhatsApp window it already drives,
+/// or "Copy link" puts it on the clipboard for any chat or group.
 ///
 /// Any web page can call localhost, so every request carries a per-install
 /// token that only pages Nikxel wrote contain, and only .html files under
@@ -66,7 +67,7 @@ enum PageShare {
               let re = try? NSRegularExpression(pattern: "<!--nikxel-share-->[\\s\\S]*?<!--/nikxel-share-->") else { return }
         for case let url as URL in en where url.pathExtension == "html" {
             guard let html = try? String(contentsOf: url, encoding: .utf8),
-                  html.contains("<!--nikxel-share-->"), !html.contains("<!--nxw:5-->") else { continue }
+                  html.contains("<!--nikxel-share-->"), !html.contains("<!--nxw:7-->") else { continue }
             let block = widget(editable: html.contains("nx-edit") || html.contains("nx-chat"))
             let out = re.stringByReplacingMatches(in: html, range: NSRange(html.startIndex..., in: html),
                                                   withTemplate: NSRegularExpression.escapedTemplate(for: block))
@@ -188,18 +189,13 @@ enum PageShare {
             let date = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
             return ["v": date?.timeIntervalSince1970 ?? 0]
         case "/copy":
-            let tmp = URL(fileURLWithPath: NSHomeDirectory() + "/.nikxel/share")
-            try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
-            let out = tmp.appendingPathComponent(file.lastPathComponent)
-            guard let html = try? String(contentsOf: file, encoding: .utf8),
-                  (try? strip(html).write(to: out, atomically: true, encoding: .utf8)) != nil else {
-                return ["error": "Couldn't read the page."]
-            }
+            let l = link(for: file)
+            guard let url = l.url else { return ["error": l.error] }
             DispatchQueue.main.sync {
                 NSPasteboard.general.clearContents()
-                NSPasteboard.general.writeObjects([out as NSURL])
+                NSPasteboard.general.setString(url, forType: .string)
             }
-            return ["ok": true]
+            return ["ok": true, "url": url]
         case "/chats", "/send":
             guard NikxelSettings.whatsappConnected else { return ["error": "WhatsApp isn't connected in Nikxel."] }
             var result: [String: Any] = [:]
@@ -209,14 +205,15 @@ enum PageShare {
                 }
                 return result
             }
-            guard let to = q("to"), !to.isEmpty,
-                  let html = try? String(contentsOf: file, encoding: .utf8) else { return ["error": "Nothing to send."] }
+            guard let to = q("to"), !to.isEmpty else { return ["error": "Nothing to send."] }
+            let l = link(for: file)
+            guard let url = l.url else { return ["error": l.error] }
             ChatbotEngine.shared.withPollingHeld {
                 guard ChromeWhatsApp.openChatBySearch(to) else {
                     result = ["error": "Couldn't open \(to)'s chat in WhatsApp."]; return true
                 }
-                result = ChromeWhatsApp.sendFile(named: file.lastPathComponent, data: Data(strip(html).utf8), type: "text/html")
-                    ? ["ok": true] : ["error": "WhatsApp didn't take the file."]
+                result = ChromeWhatsApp.sendMessage(l.title.isEmpty ? url : "\(l.title)\n\(url)")
+                    ? ["ok": true] : ["error": "WhatsApp didn't take the message."]
                 return true
             }
             cblog("PageShare: \(file.lastPathComponent) → '\(to)': \(result["ok"] != nil ? "sent" : "\(result["error"] ?? "")")")
@@ -249,7 +246,7 @@ enum PageShare {
             return ["ok": true]
         case "/projects", "/share-project":
             // A meeting page's Share to project dialog (list + exact body), then its Send.
-            ProjectShare.handle(project: route == "/projects" ? nil : q("project") ?? "", file: file, later: later)
+            ProjectShare.handle(project: route == "/projects" ? nil : q("project") ?? "", org: q("org"), file: file, later: later)
             return nil
         case "/dashboard-state", "/dashboard":
             // The daily page's Send bar. <stem>.sent.json beside it remembers what was crossed out.
@@ -345,6 +342,19 @@ enum PageShare {
     /// A one-line meeting context for a task description: the summary's
     /// headline and the meeting date, so an assignee who wasn't there has a
     /// pointer to what it was about.
+    /// The page as a link anyone who has it can open: posted to the org's server (sharing again updates the
+    /// same link). Needs this computer connected to an organization.
+    static func link(for file: URL, send: CloudSync.StatusPoster = CloudSync.httpSend) -> (url: String?, title: String, error: String) {
+        guard let token = CloudSync.token else { return (nil, "", "Connect this computer to your organization to share a link.") }
+        guard let html = try? String(contentsOf: file, encoding: .utf8) else { return (nil, "", "Couldn't read the page.") }
+        let title = html.range(of: #"(?<=<title>)[^<]*"#, options: .regularExpression).map { String(html[$0]).trimmingCharacters(in: .whitespaces) } ?? ""
+        guard let r = send("/api/device/pages", ["key": file.lastPathComponent, "title": title, "html": strip(html)], token),
+              (200..<300).contains(r.status),
+              let url = (r.data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any])?["url"] as? String
+        else { return (nil, title, "Couldn't make the link. Check your internet, then try again.") }
+        return (url, title, "")
+    }
+
     private static func meetingContext(_ file: URL) -> String {
         let stem = file.deletingPathExtension().lastPathComponent        // 2026-11-12-103105
         let date = NoteName.stamp(stem).prefix(10)
@@ -381,8 +391,8 @@ enum PageShare {
 
     /// Same markup in windows/src/main/system/pageShare.ts.
     private static let widgetTemplate = #"""
-<!--nikxel-share--><!--nxw:5--><p id="nx-local" style="margin:40px auto 24px;max-width:720px;padding:0 24px;text-align:center;font:13px/1.5 system-ui,-apple-system,'Segoe UI',sans-serif;color:#8a8a8e">🔒 Saved only on this computer. Nothing here leaves it unless you push or share it.</p><div id="nx-share"><button class="nx-btn nx-sharebtn" type="button">Share</button><div class="nx-pop" hidden>
-<button class="nx-copy" type="button">Copy file</button><div class="nx-or">or send on WhatsApp to</div>
+<!--nikxel-share--><!--nxw:7--><p id="nx-local" style="margin:40px auto 24px;max-width:720px;padding:0 24px;text-align:center;font:13px/1.5 system-ui,-apple-system,'Segoe UI',sans-serif;color:#8a8a8e">🔒 Saved only on this computer. Nothing here leaves it unless you push or share it.</p><div id="nx-share"><button class="nx-btn nx-sharebtn" type="button">Share</button><div class="nx-pop" hidden>
+<button class="nx-copy" type="button">Copy link</button><div class="nx-or">or send on WhatsApp to</div>
 <input class="nx-q" placeholder="Search a chat or contact"><div class="nx-list"></div><div class="nx-msg"></div></div></div>
 __NIKXEL_CHAT__
 <style>
@@ -484,7 +494,7 @@ li.task .nx-assign.done{background:#34c759;opacity:1}
       (r.chats || []).forEach(function (name) {
         var b = document.createElement("button"); b.type = "button"; b.textContent = name;
         b.onclick = function () {
-          if (!confirm("Send this page to " + name + " on WhatsApp?")) return;
+          if (!confirm("Send " + name + " a link to this page on WhatsApp? Anyone with the link can open it.")) return;
           say("Sending to " + name + "…");
           call("send", { to: name }).then(function (r) { say(r.error || "Sent to " + name + " ✓"); });
         };
@@ -606,7 +616,8 @@ li.task .nx-assign.done{background:#34c759;opacity:1}
   };
   q.oninput = function () { clearTimeout(timer); timer = setTimeout(load, 500); };
   root.querySelector(".nx-copy").onclick = function () {
-    call("copy").then(function (r) { say(r.error || "Copied. Paste it into any WhatsApp chat or group."); });
+    say("Making the link…");
+    call("copy").then(function (r) { say(r.error || "Link copied. Anyone with it can open this page, on a phone too."); });
   };
   document.addEventListener("click", function (e) { if (!root.contains(e.target)) pop.hidden = true; });
 
@@ -665,33 +676,76 @@ li.task .nx-assign.done{background:#34c759;opacity:1}
     var box = projBtn.parentNode, note = box.querySelector("p");
     function el(tag, css, text) { var e = document.createElement(tag); if (css) e.style.cssText = css; if (text != null) e.textContent = text; return e; }
     var hhmm = function (s) { var d = new Date(s * 1000); return d.toLocaleDateString(undefined, { day: "numeric", month: "short" }) + ", " + ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2); };
+    // A dropdown in the page's own look (not the system one): a button, and a list that opens under it.
+    if (!document.getElementById("nx-dd-css")) {
+      var css = el("style"); css.id = "nx-dd-css";
+      css.textContent = ".nx-dd{position:relative;display:inline-block}" +
+        ".nx-dd>button{display:inline-flex;align-items:center;gap:8px;font:600 14px/1 var(--sans);padding:9px 12px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--ink);cursor:pointer;max-width:240px}" +
+        ".nx-dd>button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.nx-dd>button:after{content:'';border:4px solid transparent;border-top-color:currentColor;margin-top:4px;opacity:.6}" +
+        ".nx-dd>button:disabled{opacity:.5;cursor:default}.nx-dd>button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}" +
+        ".nx-dd ul{position:absolute;z-index:50;left:0;top:calc(100% + 6px);min-width:100%;max-height:260px;overflow:auto;margin:0;padding:6px;list-style:none;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 36px rgba(0,0,0,.16)}" +
+        ".nx-dd li{padding:8px 10px;border-radius:8px;font:500 14px/1.3 var(--sans);cursor:pointer;white-space:nowrap}" +
+        ".nx-dd li:hover,.nx-dd li[aria-selected=true]{background:color-mix(in srgb,var(--ink) 8%,transparent)}.nx-dd li.on{font-weight:700}";
+      document.head.appendChild(css);
+    }
+    function dropdown(label, empty) {
+      var wrap = el("div"), btn = el("button"), list = el("ul"), items = [], value = "", onpick = null;
+      wrap.className = "nx-dd"; btn.type = "button"; btn.setAttribute("aria-haspopup", "listbox"); btn.setAttribute("aria-label", label);
+      list.setAttribute("role", "listbox"); list.hidden = true; btn.appendChild(el("span", "", empty));
+      wrap.appendChild(btn); wrap.appendChild(list);
+      function close() { list.hidden = true; btn.setAttribute("aria-expanded", "false"); }
+      function draw() {
+        list.innerHTML = "";
+        items.forEach(function (it) {
+          var li = el("li", "", it.name); li.setAttribute("role", "option"); if (it.id === value) li.className = "on";
+          li.onclick = function () { set(it.id); close(); btn.focus(); if (onpick) onpick(it.id); };
+          list.appendChild(li);
+        });
+      }
+      function set(id) { value = id; var it = items.filter(function (x) { return x.id === id; })[0]; btn.firstChild.textContent = it ? it.name : empty; draw(); }
+      btn.onclick = function () { if (list.hidden) { list.hidden = false; btn.setAttribute("aria-expanded", "true"); var on = list.querySelector(".on") || list.firstChild; if (on) on.scrollIntoView({ block: "nearest" }); } else close(); };
+      btn.onkeydown = function (e) {
+        if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+        e.preventDefault(); var i = items.map(function (x) { return x.id; }).indexOf(value);
+        var it = items[Math.max(0, Math.min(items.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))]; if (it && it.id !== value) { set(it.id); if (onpick) onpick(it.id); }
+      };
+      document.addEventListener("click", function (e) { if (!wrap.contains(e.target)) close(); });
+      document.addEventListener("keydown", function (e) { if (e.key === "Escape") close(); });
+      return { el: wrap, get value() { return value; }, set: set, disable: function (d) { btn.disabled = d; },
+        items: function (xs, v, empty2) { items = xs; if (empty2) empty = empty2; set(v || ""); }, onpick: function (f) { onpick = f; },
+        name: function () { var it = items.filter(function (x) { return x.id === value; })[0]; return it ? it.name : ""; } };
+    }
     projBtn.textContent = "Push to dashboard"; projBtn.disabled = true;
-    if (note) note.textContent = "Finding the project…";
+    if (note) note.textContent = "Finding your organizations…";
     call("projects").then(function (r) {
       if (!r || r.error) { if (note) note.textContent = (r && r.error) || "Couldn't reach Nikxel."; return; }
-      if (!r.paired) { if (note) note.textContent = "Connect Nikxel to your organization first, under Organization in the Nikxel window."; return; }
-      if (!r.projects || !r.projects.length) { if (note) note.textContent = "You're not on any project yet. Make one under Organization → Projects."; return; }
-      var pick = el("select", "font:600 14px/1 var(--sans);padding:9px 10px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--ink);max-width:260px");
-      pick.setAttribute("aria-label", "Project");
-      if (!r.suggested) pick.appendChild(el("option", "", "Pick a project")).value = "";
-      r.projects.forEach(function (p) { var o = el("option", "", p.name); o.value = p.id; o.selected = p.id === r.suggested; pick.appendChild(o); });
-      box.insertBefore(pick, projBtn);
+      if (!r.paired || !r.orgs || !r.orgs.length) { if (note) note.textContent = "Sign in to an organization first, under Organization in the Nikxel window."; return; }
+      // First the organization, then a project in it.
+      var orgPick = dropdown("Organization", "Pick an organization"), pick = dropdown("Project", "Pick a project");
+      box.insertBefore(orgPick.el, projBtn); box.insertBefore(pick.el, projBtn);
       var peek = el("button", "border:0;background:none;color:var(--muted);font:500 13px var(--sans);text-decoration:underline;cursor:pointer;padding:0", "See what's sent");
       peek.type = "button"; box.insertBefore(peek, projBtn.nextSibling);
+      function org() { return r.orgs.filter(function (o) { return o.id === orgPick.value; })[0]; }
       function status() {
-        var name = pick.options[pick.selectedIndex] && pick.value ? pick.options[pick.selectedIndex].textContent : "";
+        var o = org(), name = pick.name();
         projBtn.disabled = !pick.value;
         if (!note) return;
-        if (r.sent && r.sent.project === pick.value) note.textContent = "Pushed to " + (r.sent.name || name) + " on " + hhmm(r.sent.at) + " ✓ Push again to update it.";
-        else if (pick.value && pick.value === r.suggested && r.why) note.textContent = "Suggested: " + r.why + " Not right? Pick another.";
-        else note.textContent = pick.value ? "Sends these minutes to " + name + ", without the client summary or transcript." : "Which project is this meeting from?";
+        if (!o) note.textContent = "Which organization is this meeting for?";
+        else if (!o.projects.length) note.textContent = "You're not on any project in " + o.name + " yet. Make one under Organization → Projects.";
+        else if (o.sent && o.sent.project === pick.value) note.textContent = "Pushed to " + (o.sent.name || name) + " in " + o.name + " on " + hhmm(o.sent.at) + " ✓ Push again to update it.";
+        else if (pick.value && pick.value === o.suggested && o.why) note.textContent = "Suggested: " + o.why + " Not right? Pick another.";
+        else note.textContent = pick.value ? "Sends these minutes to " + name + " in " + o.name + ", without the client summary or transcript." : "Which project in " + o.name + "?";
       }
-      pick.onchange = status; status();
+      function showOrg() { var o = org(); pick.items(o ? o.projects : [], o && o.suggested, o && !o.projects.length ? "No projects yet" : "Pick a project"); pick.disable(!o || !o.projects.length); status(); }
+      orgPick.items(r.orgs, r.org); orgPick.onpick(showOrg); pick.onpick(status);
+      if (r.orgs.length === 1) orgPick.disable(true);
+      showOrg();
       projBtn.onclick = function () {
-        projBtn.disabled = true; pick.disabled = true; if (note) note.textContent = "Pushing…";
-        call("share-project", { project: pick.value }).then(function (s) {
-          projBtn.disabled = false; pick.disabled = false;
-          if (s && s.ok) { r.sent = s.sent; status(); }
+        var o = org(); if (!o) return;
+        projBtn.disabled = true; pick.disable(true); orgPick.disable(true); if (note) note.textContent = "Pushing…";
+        call("share-project", { project: pick.value, org: o.id }).then(function (s) {
+          projBtn.disabled = false; pick.disable(false); orgPick.disable(r.orgs.length === 1);
+          if (s && s.ok) { o.sent = s.sent; status(); }
           else if (note) note.textContent = (s && s.error) || "Couldn't push it.";
         });
       };

@@ -27,34 +27,39 @@ enum ProjectShare {
     /// The org an old-shape sent/shared file belongs to: the migrated (first) profile's.
     static func legacyOrgKey() -> String { orgKey(Profiles.all().first) }
 
-    /// `project` nil: {paired, projects, body, suggested, why, sent}: body is exactly what Push sends,
-    /// suggested the project Nikxel thinks it's from, sent where it last went. Otherwise sends to that
-    /// project. Answers through `later`, off the listener queue (both can block 20s).
-    static func handle(project: String?, file: URL, later: @escaping ([String: Any]) -> Void) {
+    /// `project` nil: {paired, orgs, org, body}: every organization signed in here ({id, name, projects, suggested, why,
+    /// sent}), `org` the one to show first (the meeting's own calendar account's, else the first), body exactly what
+    /// Push sends. Otherwise sends to that project in workspace `org` (nil: the meeting's own). Answers through
+    /// `later`, off the listener queue (both can block 20s).
+    static func handle(project: String?, org orgId: String? = nil, file: URL, later: @escaping ([String: Any]) -> Void) {
         guard let m = meeting(file) else { return later(["error": "Only saved meeting minutes can be shared to a project."]) }
         let sentURL = file.deletingPathExtension().appendingPathExtension("shared.json")
-        // The meeting's own profile (its calendar account's), not whichever is active now.
-        let profile = GoogleSync.profile(forNoteAt: file.deletingPathExtension().appendingPathExtension("md"))
+        // The meeting's own profile (its calendar account's), not whichever is open now.
+        let own = GoogleSync.profile(forNoteAt: file.deletingPathExtension().appendingPathExtension("md"))
         DispatchQueue.global().async {
-            let pid = profile?.id, token = pid.flatMap { CloudSync.token(for: $0) }
-            let org = orgKey(profile), legacy = legacyOrgKey()
+            let legacy = legacyOrgKey()
+            let signedIn = Profiles.all().filter { $0.orgId != nil && $0.signedOut == nil && CloudSync.token(for: $0.id) != nil }
             guard let project = project else {
-                let paired = token != nil, projects = CloudSync.projects(profileId: pid)
-                let sent = OrgRecord.read(sentURL, org: org, legacyOrg: legacy)
-                let pick = suggest(projects, title: m.title, body: m.body, picks: Picks.load())
-                return later(["paired": paired, "projects": projects.map { ["id": $0.id, "name": $0.name] }, "body": m.body,
-                              "suggested": (sent?["project"] as? String) ?? pick?.id ?? NSNull(), "why": sent == nil ? pick?.why ?? "" : "",
-                              "sent": sent ?? NSNull()])
+                let picks = Picks.load()
+                let orgs: [[String: Any]] = signedIn.map { p in
+                    let projects = CloudSync.projects(profileId: p.id)
+                    let sent = OrgRecord.read(sentURL, org: orgKey(p), legacyOrg: legacy)
+                    let pick = suggest(projects, title: m.title, body: m.body, picks: picks)
+                    return ["id": p.id, "name": p.title, "projects": projects.map { ["id": $0.id, "name": $0.name] },
+                            "suggested": (sent?["project"] as? String) ?? pick?.id ?? NSNull(), "why": sent == nil ? pick?.why ?? "" : "", "sent": sent ?? NSNull()]
+                }
+                let first = signedIn.first { $0.id == own?.id } ?? signedIn.first
+                return later(["paired": !signedIn.isEmpty, "orgs": orgs, "org": first?.id ?? NSNull(), "body": m.body])
             }
-            guard token != nil else { return later(["error": "Connect Nikxel to the dashboard first"]) }
+            guard let profile = signedIn.first(where: { $0.id == (orgId ?? own?.id) }) else { return later(["error": "Sign in to that organization first, under Organization in the Nikxel window."]) }
             guard !project.isEmpty else { return later(["error": "Pick a project."]) }
-            let ok = CloudSync.shareMeeting(projectID: project, meetingID: m.id, title: m.title, date: m.date, body: m.body, profileId: pid)
+            let ok = CloudSync.shareMeeting(projectID: project, meetingID: m.id, title: m.title, date: m.date, body: m.body, profileId: profile.id)
             cblog("ProjectShare: \(m.id) → \(project): \(ok ? "sent" : "failed")")
             guard ok else { return later(["error": "Couldn't push it. Check you're still on that project, then try again."]) }
             // Where it went (this page shows it), and what to suggest next time.
-            let name = CloudSync.projects(profileId: pid).first { $0.id == project }?.name ?? ""
+            let name = CloudSync.projects(profileId: profile.id).first { $0.id == project }?.name ?? ""
             let sent: [String: Any] = ["project": project, "name": name, "at": Date().timeIntervalSince1970]
-            OrgRecord.write(sentURL, org: org, legacyOrg: legacy, record: sent)
+            OrgRecord.write(sentURL, org: orgKey(profile), legacyOrg: legacy, record: sent)
             var picks = Picks.load(); picks.last = project; picks.titles[seriesKey(m.title)] = project; picks.save()
             later(["ok": true, "sent": sent])
         }

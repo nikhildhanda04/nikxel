@@ -56,7 +56,8 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     func applicationDidFinishLaunching(_ notification: Notification) {
         Profiles.migrate()
         // A migrated or code-paired profile learns its org id and name (and drops "Personal") once online.
-        DispatchQueue.global(qos: .utility).async { for p in Profiles.all() { CloudSync.fillOrg(p.id) } }
+        // Then two workspaces on one org become one.
+        DispatchQueue.global(qos: .utility).async { for p in Profiles.all() { CloudSync.fillOrg(p.id) }; CloudSync.mergeDuplicates() }
         DispatchQueue.global(qos: .background).async { AudioRecorder.pruneOld(); ChromeBot.cleanStorage() }
         // Daily too: Nikxel often runs for days without a relaunch.
         Timer.scheduledTimer(withTimeInterval: 86400, repeats: true) { _ in
@@ -364,7 +365,7 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         // Only what's needed in a hurry; every setting lives in the Nikxel window.
         let dashboard = NSMenuItem(title: "Open Nikxel…", action: #selector(openDashboard), keyEquivalent: ",")
         dashboard.target = self; menu.addItem(dashboard)
-        let profile = NSMenuItem(title: "Profile", action: nil, keyEquivalent: ""), profileMenu = NSMenu()
+        let profile = NSMenuItem(title: "Organization", action: nil, keyEquivalent: ""), profileMenu = NSMenu()
         profile.submenu = profileMenu; menu.addItem(profile)
         self.profileMenu = profileMenu
         rebuildProfileMenu()
@@ -402,22 +403,24 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { SelfKnowledge.refresh(menu: menu) }
     }
 
-    /// Profile ▸ the profiles with a tick on the active one, then Add profile…
+    /// Organization ▸ the organizations you're in (picking one opens it in the Nikxel window), then Join or create…
     private func rebuildProfileMenu() {
         guard let m = profileMenu else { return }
         m.removeAllItems()
-        let active = Profiles.active?.id
-        for p in Profiles.all() {
-            let i = NSMenuItem(title: p.name, action: #selector(pickProfile(_:)), keyEquivalent: "")
-            i.target = self; i.representedObject = p.id; i.state = p.id == active ? .on : .off
+        for p in Profiles.all() where p.orgId != nil {
+            let i = NSMenuItem(title: p.title + (p.signedOut != nil ? " (signed out)" : ""), action: #selector(pickProfile(_:)), keyEquivalent: "")
+            i.target = self; i.representedObject = p.id
             m.addItem(i)
         }
         m.addItem(NSMenuItem.separator())
-        let add = NSMenuItem(title: "Add profile…", action: #selector(addProfile), keyEquivalent: "")
+        let add = NSMenuItem(title: "Join or create an organization…", action: #selector(addProfile), keyEquivalent: "")
         add.target = self; m.addItem(add)
     }
-    @objc private func pickProfile(_ item: NSMenuItem) { if let id = item.representedObject as? String { Profiles.setActive(id) } }
-    @objc private func addProfile() { DashboardWindowController.show(section: "profile-new") }
+    @objc private func pickProfile(_ item: NSMenuItem) {
+        guard let id = item.representedObject as? String else { return }
+        Profiles.setActive(id); DashboardWindowController.show(section: "org-home")
+    }
+    @objc private func addProfile() { DashboardWindowController.show(section: "workspace-new") }
 
     @objc func toggleVisibility() {
         if window.isVisible {

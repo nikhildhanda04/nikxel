@@ -37,6 +37,12 @@ test("a follow-up on a document stays one; a styled page saves as .html", () => 
   assert.deepEqual(r.files, [path.join(dir, "Brief.html")]);
 });
 
+test("a styled page is PDF only: Word is declined", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "chatfiles-"));
+  const r = ChatFiles.extract("<<<FILE: Brief.html>>>\n<html><body><h1>Brief</h1></body></html>\n<<<END>>>", dir);
+  assert.match((await ChatFiles.open(r.files[0], "word", dir)) ?? "", /PDF/);
+});
+
 test("safe file names", () => {
   assert.equal(ChatFiles.fileName("../../etc/passwd"), "etc passwd");
   assert.equal(ChatFiles.fileName("  "), "Document");

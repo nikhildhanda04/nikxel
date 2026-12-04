@@ -10,7 +10,7 @@ import { promptText } from "./core/prompt";
 import { powershell } from "./core/proc";
 import { CAPTURE_MODE_NAMES, Settings } from "./core/settings";
 import { StateMachine } from "./core/stateMachine";
-import { activeProfile, allProfiles, migrateProfiles, setActive } from "./system/profiles";
+import { activeProfile, allProfiles, migrateProfiles, setActive, workspaceTitle } from "./system/profiles";
 import { CardKind, ui } from "./core/ui";
 import { createAvatarWindow } from "./avatar/avatarWindow";
 import * as AvatarChat from "./system/avatarChat";
@@ -164,7 +164,8 @@ class NikxelApp {
     // Daily too: Nikxel often runs for days without a relaunch.
     setInterval(() => { void pruneOldRecordings(); ChromeWhatsApp.cleanStorage(); }, 86_400_000).unref();
     // A migrated or code-paired profile learns its org id and name (and drops "Personal") once online.
-    void (async () => { for (const p of allProfiles()) await CloudSync.fillOrg(p.id).catch(() => {}); })();
+    // Then two workspaces on one org become one.
+    void (async () => { for (const p of allProfiles()) await CloudSync.fillOrg(p.id).catch(() => {}); CloudSync.mergeDuplicates(); })();
     // Auto-replies became off by default; someone already set up had them on, so pin that.
     if (Settings.onboardingCompleted && Settings.botEnabledUnset) Settings.botEnabled = true;
     const sm = this.stateMachine;
@@ -385,11 +386,11 @@ class NikxelApp {
     const bot = this.chatbotEngine.isEnabled;
     const template: MenuItemConstructorOptions[] = [
       { label: "Open Nikxel…", click: () => Dashboard.show() },
-      // Profile ▸ the profiles with a tick on the active one, then Add profile…
-      { label: "Profile", submenu: [
-        ...allProfiles().map(p => ({ label: p.name, type: "checkbox" as const, checked: p.id === activeProfile()?.id, click: () => setActive(p.id) })),
+      // Organization ▸ the organizations you're in (picking one opens it in the Nikxel window), then Join or create…
+      { label: "Organization", submenu: [
+        ...allProfiles().filter(p => p.orgId).map(p => ({ label: workspaceTitle(p) + (p.signedOut ? " (signed out)" : ""), click: () => { setActive(p.id); Dashboard.show("org-home"); } })),
         { type: "separator" as const },
-        { label: "Add profile…", click: () => Dashboard.show("profile-new") },
+        { label: "Join or create an organization…", click: () => Dashboard.show("workspace-new") },
       ] },
       { type: "separator" },
       // The tray is the deliberate path, so it isn't blocked while a summary

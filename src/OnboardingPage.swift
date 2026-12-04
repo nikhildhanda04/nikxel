@@ -844,7 +844,11 @@ var VIEWS = {
       return '<p class="note">Still to set up: <b>' + list + '</b>. Finish any time from ' + menu() + '.</p>';
     },
     inlineLive: true,
-    nav: function () { return btn('Start using Nikxel', 'finish', '', 'primary') + back('agent'); }
+    // Signed in to Google but in no organization yet: the join sheet lists the ones their email is in.
+    nav: function (s) {
+      return (s && s.google && s.google.connected && !s.org ? btn('Join or create your organization', 'finishOrg', '', 'primary') + btn('Start using Nikxel', 'finish', '', '')
+        : btn('Start using Nikxel', 'finish', '', 'primary')) + back('agent');
+    }
   }
 };
 

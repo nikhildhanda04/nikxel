@@ -8,7 +8,7 @@ import CryptoKit
 /// Mirrors cloudSync.ts.
 enum CloudSync {
     /// Production dashboard API; set NIKXEL_BACKEND to point at a local dev server.
-    static var backendBase: String { ProcessInfo.processInfo.environment["NIKXEL_BACKEND"] ?? "https://nikxel-api.viziontools.com" }
+    static var backendBase: String { ProcessInfo.processInfo.environment["NIKXEL_BACKEND"] ?? "https://api.nikxel.ai" }
     private static func tokenFile(_ id: String) -> String { Profiles.home + "/.nikxel/cloud/" + id }
 
     /// One device token per profile (cloud/<id>); nil when that profile isn't connected to an org.
@@ -16,21 +16,26 @@ enum CloudSync {
         let t = (try? String(contentsOfFile: tokenFile(profileId), encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
         return (t?.isEmpty ?? true) ? nil : t
     }
-    static var token: String? { Profiles.active.flatMap { token(for: $0.id) } }
+    /// The current workspace's device token; nil when it has none or was signed out (a 401 said so).
+    static var token: String? { Profiles.active.flatMap { $0.signedOut == nil ? token(for: $0.id) : nil } }
 
     /// Blocking POST (callers are off the main thread). Returns the 2xx body, nil on any failure.
     typealias Poster = (_ path: String, _ body: [String: Any], _ bearer: String?) -> Data?
     /// Blocking POST: the HTTP status and body, nil when the server can't be reached.
     typealias StatusPoster = (_ path: String, _ body: [String: Any], _ bearer: String?) -> (status: Int, data: Data?)?
 
-    static let httpSend: StatusPoster = { path, body, bearer in
-        guard let url = URL(string: backendBase + path),
-              let data = try? JSONSerialization.data(withJSONObject: body) else { return nil }
-        var req = URLRequest(url: url, timeoutInterval: 20)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    static let httpSend: StatusPoster = { path, body, bearer in send("POST", path, body, bearer) }
+
+    /// One blocking call to the org server; nil when it can't be reached. A 401 for a workspace's token signs it out.
+    static func send(_ method: String, _ path: String, _ body: Any?, _ bearer: String?, timeout: TimeInterval = 20) -> (status: Int, data: Data?)? {
+        guard let url = URL(string: backendBase + path) else { return nil }
+        var req = URLRequest(url: url, timeoutInterval: timeout)
+        req.httpMethod = method
         if let b = bearer { req.setValue("Bearer \(b)", forHTTPHeaderField: "Authorization") }
-        req.httpBody = data
+        if let body, !(body is NSNull), let data = try? JSONSerialization.data(withJSONObject: body) {
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = data
+        }
         var out: (status: Int, data: Data?)?
         let sem = DispatchSemaphore(value: 0)
         URLSession.shared.dataTask(with: req) { d, r, _ in
@@ -38,7 +43,14 @@ enum CloudSync {
             sem.signal()
         }.resume()
         sem.wait()
+        if out?.status == 401, let b = bearer { signedOut(token: b) }
         return out
+    }
+
+    /// The server no longer accepts this token (removed, org dissolved, computer removed elsewhere): its workspace
+    /// shows "signed out" with Sign in again, instead of looking connected while every call fails.
+    static func signedOut(token b: String) {
+        for p in Profiles.all() where token(for: p.id) == b { Profiles.setSignedOut(p.id, "revoked") }
     }
 
     /// The Nikxel window's Organization side: one call to the org API as this device, any method.
@@ -47,22 +59,8 @@ enum CloudSync {
     static func orgRequest(method: String, path: String, body: Any?) -> (status: Int, data: Any?) {
         guard ["GET", "POST", "PATCH", "PUT", "DELETE"].contains(method),
               path.range(of: orgRoutes, options: .regularExpression) != nil,
-              let tok = token, let url = URL(string: backendBase + path) else { return (0, nil) }
-        var req = URLRequest(url: url, timeoutInterval: 20)
-        req.httpMethod = method
-        req.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
-        if let body, !(body is NSNull), let data = try? JSONSerialization.data(withJSONObject: body) {
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.httpBody = data
-        }
-        var out: (status: Int, data: Any?) = (0, nil)
-        let sem = DispatchSemaphore(value: 0)
-        URLSession.shared.dataTask(with: req) { d, r, _ in
-            if let h = r as? HTTPURLResponse { out = (h.statusCode, d.flatMap { try? JSONSerialization.jsonObject(with: $0, options: .fragmentsAllowed) }) }
-            sem.signal()
-        }.resume()
-        sem.wait()
-        return out
+              let tok = token, let r = send(method, path, body, tok) else { return (0, nil) }
+        return (r.status, r.data.flatMap { try? JSONSerialization.jsonObject(with: $0, options: .fragmentsAllowed) })
     }
 
     /// Forgets the active profile's pairing and the team's names cached for tags; other profiles keep theirs.
@@ -93,7 +91,7 @@ enum CloudSync {
     /// `extra` starts an organization ({org_name}) or joins one ({invite}) when the account isn't in one yet.
     /// The token goes to profile `profileId`: the one that started the sign-in, not whichever is active when it answers.
     static func signIn(idToken: String, extra: [String: String] = [:], for profileId: String, send: StatusPoster = httpSend, get: Getter = httpGet) -> String? {
-        guard let r = send("/api/auth/app", extra.merging(["id_token": idToken]) { $1 }, nil) else { return "Couldn’t reach your organization’s server. Check your internet, then try again." }
+        guard let r = send("/api/auth/app", extra.merging(["id_token": idToken, "name": Profiles.ownerName]) { $1 }, nil) else { return "Couldn’t reach your organization’s server. Check your internet, then try again." }
         let obj = r.data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         if r.status == 403 { return "Your Google account isn’t in an organization yet. Start one below, or paste an invite link from your admin." }
         if r.status == 404 { return "That invite link doesn’t work any more. Ask your admin for a new one." }
@@ -116,19 +114,65 @@ enum CloudSync {
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: f)
         try? FileManager.default.removeItem(atPath: projectsFile(p.id)) // this profile's last org's project names; others keep theirs
         try? FileManager.default.removeItem(atPath: projectFeedFile(p.id))
-        p.orgId = orgId; p.orgName = org ?? p.orgName
+        p.orgId = orgId; p.orgName = org ?? p.orgName; p.signedOut = nil
         Profiles.upsert(p)
         return true
     }
 
-    /// Fills orgId/orgName from GET /api/org with this profile's device token when it has a token but no orgId
-    /// (paired by code, org_name, invite, or migrated). Blocking; call off the main thread.
+    // MARK: - Workspaces
+
+    /// Before choosing: the orgs this Google account is in ([{id, name, role_name}]), so joining offers them.
+    /// nil when the server can't be reached or doesn't know the token.
+    static func orgs(idToken: String, send: StatusPoster = httpSend) -> (email: String, orgs: [[String: Any]])? {
+        guard let r = send("/api/auth/app/orgs", ["id_token": idToken], nil), (200..<300).contains(r.status),
+              let o = r.data.flatMap({ try? JSONSerialization.jsonObject(with: $0) }) as? [String: Any] else { return nil }
+        return (o["email"] as? String ?? "", o["orgs"] as? [[String: Any]] ?? [])
+    }
+
+    /// "Remove from this computer": the server forgets this computer's token (the membership stays), then the
+    /// workspace goes. Blocking; call off the main thread. The workspace goes even when the server can't be reached.
+    @discardableResult static func removeWorkspace(_ id: String, send: StatusPoster = httpSend) -> String? {
+        if let tok = token(for: id) { _ = send("/api/device/logout", [:], tok) }
+        return Profiles.remove(id)
+    }
+
+    /// A declined invite stops working on the server too. Fire and forget.
+    static func declineInvite(_ token: String, send: StatusPoster = httpSend) {
+        guard token.range(of: "^[0-9a-f]{16,128}$", options: .regularExpression) != nil else { return }
+        _ = send("/api/invites/\(token)/decline", [:], nil)
+    }
+
+    /// The user's name, edited in Nikxel, reaches every org they're signed in to. Blocking; call off the main thread.
+    static func pushName(_ name: String) {
+        let n = name.trimmingCharacters(in: .whitespaces)
+        guard !n.isEmpty else { return }
+        for p in Profiles.all() where p.signedOut == nil { if let tok = token(for: p.id) { _ = send("PUT", "/api/device/me", ["name": n], tok) } }
+    }
+
+    /// Two workspaces on one org (a pairing code on top of a sign-in, or an older build) become one: the one with an
+    /// ERP, else the current, else the most recent stays, taking the other's token if it has none. Logins are kept.
+    static func mergeDuplicates() {
+        let groups = Dictionary(grouping: Profiles.all().filter { $0.orgId != nil }, by: { $0.orgId! }).values.filter { $0.count > 1 }
+        for g in groups {
+            let keep = g.first { $0.erp != nil } ?? g.first { $0.id == Profiles.active?.id } ?? g.max { ($0.lastUsed ?? 0) < ($1.lastUsed ?? 0) }!
+            for p in g where p.id != keep.id {
+                if token(for: keep.id) == nil, token(for: p.id) != nil { try? FileManager.default.moveItem(atPath: tokenFile(p.id), toPath: tokenFile(keep.id)) }
+                if var k = Profiles.all().first(where: { $0.id == keep.id }), k.google == nil, let g = p.google { k.google = g; Profiles.upsert(k) }
+                if Profiles.active?.id == p.id { Profiles.setActive(keep.id) }
+                Profiles.remove(p.id, keepAccounts: true)
+            }
+        }
+    }
+
+    /// Fills orgId/orgName from GET /api/org with this profile's device token (paired by code, org_name, invite, or
+    /// migrated), and refreshes a known org's name, so a renamed org's workspace shows its new name. Blocking; call off the main thread.
     static func fillOrg(_ profileId: String, get: Getter = httpGet) {
-        guard var p = Profiles.all().first(where: { $0.id == profileId }), p.orgId == nil, let tok = token(for: profileId),
+        guard var p = Profiles.all().first(where: { $0.id == profileId }), p.signedOut == nil, let tok = token(for: profileId),
               let o = (get("/api/org", tok).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any])?["org"] as? [String: Any],
               let id = o["id"] as? String else { return }
+        let was = p
         p.orgId = id; p.orgName = (o["name"] as? String) ?? p.orgName
-        Profiles.upsert(p)
+        if p != was { Profiles.upsert(p) }
     }
 
     /// The server moved this profile's device token to another org (Leave while in others): the old org id,
@@ -140,29 +184,57 @@ enum CloudSync {
         fillOrg(profileId, get: get)
     }
 
-    /// Another organization for the same Google account gets its own profile, signed in with its own device token
-    /// (never /me/switch, which would revoke this profile's token): picking one of the user's orgs (`extra` {org}),
-    /// or starting ({org_name}) or joining ({invite}) one from a profile that already has an org. An org that
-    /// already has a profile just becomes active. `identity` hands over the new profile's Google ID token
-    /// (GoogleAuth.identity); on any failure the new profile goes and the previous one is active again.
-    /// `done` gets nil on success, else what to tell them.
-    static func addOrgProfile(extra: [String: String], identity: @escaping (_ profileId: String, _ done: @escaping (String?) -> Void) -> Void,
+    /// Joins or opens a workspace as `email` (nil: the current workspace's): one of the user's orgs (`extra` {org}),
+    /// a new ({org_name}) or joined ({invite}) one, or (none of those) the org the account used last. An org that
+    /// already has a workspace just becomes current. The current workspace signs in itself when it's "Just me" with
+    /// nothing signed in (and no other email); otherwise a new workspace is made, with its own device token (never
+    /// /me/switch, which would revoke another workspace's). `identity` hands over that workspace's Google ID token
+    /// (GoogleAuth.identity); on any failure a new workspace goes and the previous one is current again. Two
+    /// workspaces that end up on one org (an invite to an org already joined) merge. `done`: nil, else what to say.
+    static func addOrgProfile(extra: [String: String], email: String? = nil, identity: @escaping (_ profileId: String, _ done: @escaping (String?) -> Void) -> Void,
                               send: @escaping StatusPoster = httpSend, get: @escaping Getter = httpGet, done: @escaping (String?) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
             for p in Profiles.all() { fillOrg(p.id, get: get) } // so an org entered by code, invite or migration is recognised
-            DispatchQueue.main.async { addOrg(extra: extra, identity: identity, send: send, get: get, done: done) }
+            DispatchQueue.main.async {
+                addOrg(extra: extra, email: email, identity: identity, send: send, get: get) { err in
+                    if err != nil { return done(err) }
+                    DispatchQueue.global(qos: .userInitiated).async {
+                        mergeDuplicates()
+                        // An empty "Just me" goes once they're in an org; its email stays connected.
+                        for p in Profiles.all() where p.orgId == nil && p.erp == nil && token(for: p.id) == nil && p.id != Profiles.active?.id {
+                            Profiles.remove(p.id, keepAccounts: true)
+                        }
+                        DispatchQueue.main.async { done(nil) }
+                    }
+                }
+            }
         }
     }
 
-    private static func addOrg(extra: [String: String], identity: @escaping (String, @escaping (String?) -> Void) -> Void,
+    private static func addOrg(extra: [String: String], email: String?, identity: @escaping (String, @escaping (String?) -> Void) -> Void,
                                send: @escaping StatusPoster, get: @escaping Getter, done: @escaping (String?) -> Void) {
-        if let org = extra["org"], let have = Profiles.all().first(where: { $0.orgId == org }) {
+        if let org = extra["org"], let have = Profiles.all().first(where: { $0.orgId == org }), have.signedOut == nil {
             if have.id != Profiles.active?.id { Profiles.setActive(have.id) }
             return done(nil)
         }
         guard let prev = Profiles.active else { return done("Connect this computer to your organization first.") }
+        let email = email ?? (prev.google == "_pending" ? nil : prev.google)
+        // Signed out of this org, or "Just me" with nothing signed in: that workspace signs in itself.
+        let again = extra["org"].flatMap { o in Profiles.all().first { $0.orgId == o && $0.signedOut != nil } }
+        let fresh = prev.orgId == nil && token(for: prev.id) == nil && (prev.google == nil || prev.google == email) ? prev : nil
+        if let w = again ?? fresh {
+            if w.google == nil, let e = email { Profiles.setGoogle(e, for: w.id) }
+            if w.id != prev.id { Profiles.setActive(w.id) }
+            return identity(w.id) { idToken in
+                guard let idToken else { return done("Google sign-in didn’t finish. Try again.") }
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let err = signIn(idToken: idToken, extra: extra, for: w.id, send: send, get: get)
+                    DispatchQueue.main.async { done(err) }
+                }
+            }
+        }
         let id = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(8)).lowercased()
-        Profiles.upsert(Profile(id: id, name: Profiles.ownerName, google: prev.google == "_pending" ? nil : prev.google, erp: nil, orgId: nil, orgName: nil))
+        Profiles.upsert(Profile(id: id, name: Profiles.ownerName, google: email, erp: nil, orgId: nil, orgName: nil))
         Profiles.setActive(id)
         func fail(_ msg: String) { Profiles.remove(id); Profiles.setActive(prev.id); done(msg) }
         identity(id) { idToken in
@@ -233,17 +305,7 @@ enum CloudSync {
 
     /// httpGet with its own timeout: the chat box's feed fetch gives up after a few seconds (the cache covers it).
     static func getter(timeout: TimeInterval) -> Getter { { path, bearer in
-        guard let url = URL(string: backendBase + path) else { return nil }
-        var req = URLRequest(url: url, timeoutInterval: timeout)
-        if let b = bearer { req.setValue("Bearer \(b)", forHTTPHeaderField: "Authorization") }
-        var out: Data?
-        let sem = DispatchSemaphore(value: 0)
-        URLSession.shared.dataTask(with: req) { d, r, _ in
-            if let h = r as? HTTPURLResponse, (200..<300).contains(h.statusCode) { out = d }
-            sem.signal()
-        }.resume()
-        sem.wait()
-        return out
+        send("GET", path, nil, bearer, timeout: timeout).flatMap { (200..<300).contains($0.status) ? $0.data : nil }
     } }
 
     struct Project: Equatable { let id, name: String }

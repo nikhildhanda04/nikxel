@@ -367,35 +367,26 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
                 DispatchQueue.main.async { self.reply(id, info ?? NSNull()) }
             }
         case "orgSignIn", "orgSwitch":
-            // Sign in to an organization with Google: another of the user's orgs ({org}), a new ({org_name}) or joined
-            // ({invite}) one, or (none of those) the one the account is in. A profile that already has an org gets a
-            // new profile for it, never /me/switch; a profile without one signs in itself. Both target the profile
-            // active now, whatever is active when Google or the server answers.
+            // The Organization page's Sign in with Google, join and start: through the same path as the join sheet.
+            // A signed-out workspace signs in again to its own org.
             let id = body["id"] as? Int ?? 0
-            let req = ["org": body["org"], "org_name": body["orgName"], "invite": body["invite"]].compactMapValues { ($0 as? String).flatMap { $0.isEmpty ? nil : $0 } }
-            guard let pid = Profiles.active?.id else { return reply(id, ["error": "Add a profile first."]) }
-            let finish: (String?) -> Void = { error in
+            var req = ["org": body["org"], "org_name": body["orgName"], "invite": body["invite"]].compactMapValues { ($0 as? String).flatMap { $0.isEmpty ? nil : $0 } }
+            if req.isEmpty, let a = Profiles.active, a.signedOut != nil, let o = a.orgId { req["org"] = o }
+            CloudSync.addOrgProfile(extra: req, identity: GoogleAuth.identity) { [weak self] error in
                 cblog("Dashboard: organization sign-in \(error == nil ? "done" : "failed")")
-                self.reply(id, ["error": (error as Any?) ?? NSNull()]); self.push()
-            }
-            if !req.isEmpty, CloudSync.token(for: pid) != nil {
-                CloudSync.addOrgProfile(extra: req, identity: GoogleAuth.identity, done: finish)
-                return
-            }
-            GoogleAuth.identity(for: pid) { idToken in
-                guard let idToken else { return finish("Google sign-in didn’t finish. Try again.") }
-                DispatchQueue.global(qos: .userInitiated).async {
-                    let error = CloudSync.signIn(idToken: idToken, extra: req, for: pid)
-                    DispatchQueue.main.async { finish(error) }
-                }
+                self?.reply(id, ["error": (error as Any?) ?? NSNull()]); self?.push()
             }
         case "orgMoved":
-            // Left an org while in others: the server moved this profile's token, so its org is read again.
+            // Left an org while in others. With other workspaces, this one just goes; as the only one, the server
+            // moved its token to another org, which is read again.
             if let pid = Profiles.active?.id {
-                DispatchQueue.global(qos: .userInitiated).async { CloudSync.orgMoved(pid); DispatchQueue.main.async { self.push() } }
+                DispatchQueue.global(qos: .userInitiated).async {
+                    if Profiles.all().count > 1 { if let g = CloudSync.removeWorkspace(pid) { GoogleAuth.evict(g) } } else { CloudSync.orgMoved(pid) }
+                    DispatchQueue.main.async { self.push() }
+                }
             }
-        case "profile":
-            profileOp(body)
+        case "workspace":
+            workspaceOp(body)
         case "tourMeeting":
             // A tour step that lives inside a meeting summary: the newest one opens, and its page shows the step.
             guard let m = SummaryLibrary.scan().first(where: { $0.kind == "meetings" && $0.file.pathExtension == "html" }) else { return Self.tourResume(skip: false) }
@@ -412,9 +403,15 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
                 DispatchQueue.main.async { self.reply(id, names.map { ["names": $0] } ?? ["error": "Couldn’t read your ERP. Connect it under Connections, then try again."]) }
             }
         case "orgDisconnect":
-            CloudSync.unpair()
-            cblog("Dashboard: this computer disconnected from its organization")
-            push()
+            // Removed from this computer, or left: the workspace goes (the server forgets this computer). The only
+            // one becomes "Just me" instead, keeping its email and ERP.
+            guard let pid = Profiles.active?.id else { return }
+            DispatchQueue.global(qos: .userInitiated).async {
+                if Profiles.all().count > 1 { if let g = CloudSync.removeWorkspace(pid) { GoogleAuth.evict(g) } }
+                else { if let tok = CloudSync.token(for: pid) { _ = CloudSync.httpSend("/api/device/logout", [:], tok) }; CloudSync.unpair() }
+                cblog("Dashboard: workspace removed from this computer")
+                DispatchQueue.main.async { self.push() }
+            }
         case "copyText":
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(body["text"] as? String ?? "", forType: .string)
@@ -690,7 +687,7 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
             "erp": ["connected": ERP.activeHost != nil && ERP.isConnected, "waiting": erpWaiting, "problem": erpProblem,
                     "url": ERP.activeHost == nil ? "" : ERP.isConnected ? ERP.base : (NikxelSettings.erpURL ?? "")],
             "profiles": DashboardData.profiles(active: Profiles.active?.id,
-                profiles: Profiles.all().map { ($0.id, $0.name, $0.google, $0.erp, $0.orgName) },
+                profiles: Profiles.all().map { ($0.id, $0.name, $0.google, $0.erp, $0.orgName, $0.orgId, $0.signedOut) },
                 accounts: GoogleAuth.all.map(\.email).sorted(), erps: ERP.hosts),
             "templateEditor": template.map { slug -> [String: Any] in
                 ["slug": slug, "name": SummaryTemplates.displayName(for: slug), "shipped": SummaryTemplates.isShipped(slug),
@@ -782,7 +779,8 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
         case "waUnattendedMinutes": NikxelSettings.waUnattendedMinutes = max(1, min(120, number)); app?.refreshWAMenu()
         case "waQuietFrom": NikxelSettings.waQuietFrom = number; app?.refreshWAMenu()
         case "waQuietTo": NikxelSettings.waQuietTo = number; app?.refreshWAMenu()
-        case "userName": if !text.isEmpty { NikxelSettings.userName = text }
+        case "userName":
+            if !text.isEmpty { NikxelSettings.userName = text; DispatchQueue.global(qos: .utility).async { CloudSync.pushName(text) } }
         case "waOwnName": NikxelSettings.waOwnName = text
         case "userContext": NikxelSettings.userContext = text
         default: break
@@ -845,28 +843,50 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
     /// The profile switcher, Add profile and Connections: switch, add, remove, give a profile a Google
     /// account, add or disconnect a Google account, disconnect an ERP. Changes that move the active
     /// profile post NikxelProfileChanged, which pushes fresh state.
-    private func profileOp(_ body: [String: Any]) {
-        let id = body["id"] as? Int ?? 0, pid = body["id"] as? String ?? ""
+    /// The workspace switcher, Connections and the join sheet. `id` is the request id; `pid` a workspace.
+    private func workspaceOp(_ body: [String: Any]) {
+        let id = body["id"] as? Int ?? 0, pid = body["pid"] as? String ?? "", email = (body["email"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         switch body["op"] as? String ?? "" {
         case "switch": Profiles.setActive(pid)
+        case "orgs":
+            // The orgs `email` is in, before choosing one; `have`: already a workspace here.
+            guard let email else { return reply(id, ["error": "Pick an email first."]) }
+            GoogleAuth.account(email).identityToken { [weak self] idToken in
+                guard let idToken else { self?.reply(id, ["error": "Google sign-in didn’t finish. Try again."]); return }
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let r = CloudSync.orgs(idToken: idToken)
+                    let have = Set(Profiles.all().compactMap { $0.signedOut == nil ? $0.orgId : nil })
+                    let orgs = (r?.orgs ?? []).map { o in o.merging(["have": have.contains(o["id"] as? String ?? "")]) { a, _ in a } }
+                    DispatchQueue.main.async { self?.reply(id, r == nil ? ["error": "Couldn’t reach your organization’s server. Check your internet, then try again."] : ["orgs": orgs]) }
+                }
+            }
         case "add":
-            let name = (body["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !name.isEmpty else { return reply(id, ["error": "Give the profile a name."]) }
-            reply(id, ["id": Profiles.create(name).id])
+            // Join or open: {org}, {orgName} (create) or {invite}, as `email`.
+            let req = ["org": body["org"], "org_name": body["orgName"], "invite": body["invite"]].compactMapValues { ($0 as? String).flatMap { $0.isEmpty ? nil : $0 } }
+            CloudSync.addOrgProfile(extra: req, email: email, identity: GoogleAuth.identity) { [weak self] error in
+                cblog("Dashboard: workspace \(error == nil ? "added" : "not added")")
+                self?.reply(id, ["error": (error as Any?) ?? NSNull()]); self?.push()
+            }
         case "remove":
-            if Profiles.all().count > 1 { if let g = Profiles.remove(pid) { GoogleAuth.evict(g) }; push() }
-        case "link":
-            if let email = body["email"] as? String { Profiles.setGoogle(email, for: pid); push() }
+            guard Profiles.all().count > 1 else { return }
+            DispatchQueue.global(qos: .userInitiated).async {
+                if let g = CloudSync.removeWorkspace(pid) { GoogleAuth.evict(g) }
+                DispatchQueue.main.async { self.push() }
+            }
+        case "setEmail":
+            if let email { Profiles.setGoogle(email, for: pid); push() }
         case "googleAdd":
-            // Add profile's "Add another account" names the profile being set up; Connections' doesn't (the active one).
-            GoogleAuth.add(for: (body["pid"] as? String) ?? Profiles.active?.id) { [weak self] email in
+            // A new email for the list; the join sheet then picks a workspace for it.
+            GoogleAuth.add(for: nil) { [weak self] email in
                 self?.reply(id, ["email": (email as Any?) ?? NSNull()])
                 self?.push()
             }
         case "googleRemove":
-            if let email = body["email"] as? String { Profiles.unlinkGoogle(email); GoogleAuth.evict(email); push() }
+            if let email { Profiles.unlinkGoogle(email); GoogleAuth.evict(email); push() }
         case "erpRemove":
             if let host = body["host"] as? String { ERP.with(host: host) { ERP.disconnect() }; app?.refreshERPMenu(); push() }
+        case "decline":
+            if let t = body["token"] as? String { DispatchQueue.global(qos: .utility).async { CloudSync.declineInvite(t) } }
         default: break
         }
     }

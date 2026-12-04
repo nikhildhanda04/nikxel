@@ -2,7 +2,7 @@ import * as fs from "fs";
 import * as crypto from "crypto";
 import * as path from "path";
 import { writeAtomic, readText } from "../core/paths";
-import { activeProfile, allProfiles, profileForSource, upsertProfile, removeProfile, setActive, profileHome, ownerName } from "./profiles";
+import { activeProfile, allProfiles, profileForSource, upsertProfile, removeProfile, setActive, setSignedOut, profileHome, ownerName, type Profile } from "./profiles";
 
 /// Pairs this PC with the org dashboard and pushes the derived work summary.
 /// DATA BOUNDARY: the only things that ever leave are {kind, date, headline, items:[{id,section,what,type,minutes,details,project}]}, sent on the user's Send click
@@ -25,7 +25,7 @@ const SECTION_TYPES: Record<string, string> = { "what you worked on": "other", "
 
 export class CloudSync {
   /// Production dashboard API; set NIKXEL_BACKEND to point at a local dev server.
-  static backendBase(): string { return process.env.NIKXEL_BACKEND || "https://nikxel-api.viziontools.com"; }
+  static backendBase(): string { return process.env.NIKXEL_BACKEND || "https://api.nikxel.ai"; }
   static tokenFile(id: string): string { return path.join(profileHome.dir, "cloud", id); }
 
   /// One device token per profile (cloud/<id>); null when that profile isn't connected to an org.
@@ -33,22 +33,31 @@ export class CloudSync {
     const t = (readText(CloudSync.tokenFile(profileId)) ?? "").trim();
     return t === "" ? null : t;
   }
-  static token(): string | null { const p = activeProfile(); return p ? CloudSync.tokenFor(p.id) : null; }
+  /// The current workspace's device token; null when it has none or was signed out (a 401 said so).
+  static token(): string | null { const p = activeProfile(); return p && !p.signedOut ? CloudSync.tokenFor(p.id) : null; }
+
+  /// The server no longer accepts this token (removed, org dissolved, computer removed elsewhere): its workspace
+  /// shows "signed out" with Sign in again, instead of looking connected while every call fails.
+  static signedOut(token: string): void {
+    for (const p of allProfiles()) if (CloudSync.tokenFor(p.id) === token) setSignedOut(p.id, "revoked");
+  }
 
   static httpSend: StatusPoster = async (p, body, bearer) => {
     const res = await CloudSync.send(p, body, bearer);
     return res ? { status: res.status, data: await res.json().catch(() => null) } : null;
   };
 
-  /// The raw response, null when the server can't be reached.
-  static async send(p: string, body: unknown, bearer: string | null): Promise<Response | null> {
+  /// The raw response, null when the server can't be reached. A 401 for a workspace's token signs it out.
+  static async send(p: string, body: unknown, bearer: string | null, method = "POST"): Promise<Response | null> {
     try {
-      return await fetch(CloudSync.backendBase() + p, {
-        method: "POST",
+      const res = await fetch(CloudSync.backendBase() + p, {
+        method,
         headers: { "Content-Type": "application/json", ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}) },
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(20000),
       });
+      if (res.status === 401 && bearer) CloudSync.signedOut(bearer);
+      return res;
     } catch { return null; }
   }
 
@@ -75,7 +84,7 @@ export class CloudSync {
   /// Port of CloudSync.signIn. `extra` starts an organization ({org_name}) or joins one ({invite}).
   /// The token goes to profile `profileId`: the one that started the sign-in, not whichever is active when it answers.
   static async signIn(idToken: string, extra: Record<string, string>, profileId: string, send: StatusPoster = CloudSync.httpSend, get: Getter = CloudSync.httpGet): Promise<string | null> {
-    const r = await send("/api/auth/app", { ...extra, id_token: idToken }, null);
+    const r = await send("/api/auth/app", { ...extra, id_token: idToken, name: ownerName() }, null);
     if (!r) return "Couldn’t reach your organization’s server. Check your internet, then try again.";
     const { status, data: obj } = r;
     if (status === 403) return "Your Google account isn’t in an organization yet. Start one below, or paste an invite link from your admin.";
@@ -96,19 +105,72 @@ export class CloudSync {
     } catch { /* chmod unsupported */ }
     for (const f of [CloudSync.projectsFile(p.id), CloudSync.projectFeedFile(p.id)]) try { fs.rmSync(f, { force: true }); } catch { /* best-effort */ } // this profile's last org's project names; others keep theirs
     if (CloudSync.tokenFor(p.id) !== token) return false;
-    upsertProfile({ ...p, orgId: orgId ?? null, orgName: org ?? p.orgName });
+    upsertProfile({ ...p, orgId: orgId ?? null, orgName: org ?? p.orgName, signedOut: null });
     return true;
+  }
+
+  // Workspaces
+
+  /// Before choosing: the orgs this Google account is in ([{id, name, role_name}]), so joining offers them.
+  /// null when the server can't be reached or doesn't know the token.
+  static async orgs(idToken: string, send: StatusPoster = CloudSync.httpSend): Promise<{ email: string; orgs: any[] } | null> {
+    const r = await send("/api/auth/app/orgs", { id_token: idToken }, null);
+    if (!r || r.status < 200 || r.status >= 300 || !r.data) return null;
+    return { email: (r.data as any).email ?? "", orgs: Array.isArray((r.data as any).orgs) ? (r.data as any).orgs : [] };
+  }
+
+  /// "Remove from this computer": the server forgets this computer's token (the membership stays), then the
+  /// workspace goes, even when the server can't be reached. Returns the Google account whose token went with it.
+  static async removeWorkspace(id: string, send: StatusPoster = CloudSync.httpSend): Promise<string | null> {
+    const tok = CloudSync.tokenFor(id);
+    if (tok) await send("/api/device/logout", {}, tok);
+    return removeProfile(id);
+  }
+
+  /// A declined invite stops working on the server too.
+  static async declineInvite(token: string, send: StatusPoster = CloudSync.httpSend): Promise<void> {
+    if (/^[0-9a-f]{16,128}$/.test(token)) await send(`/api/invites/${token}/decline`, {}, null);
+  }
+
+  /// The user's name, edited in Nikxel, reaches every org they're signed in to.
+  static async pushName(name: string): Promise<void> {
+    const n = name.trim();
+    if (!n) return;
+    for (const p of allProfiles()) {
+      const tok = p.signedOut ? null : CloudSync.tokenFor(p.id);
+      if (tok) await CloudSync.send("/api/device/me", { name: n }, tok, "PUT");
+    }
+  }
+
+  /// Two workspaces on one org (a pairing code on top of a sign-in, or an older build) become one: the one with an
+  /// ERP, else the current, else the most recent stays, taking the other's token if it has none. Logins are kept.
+  static mergeDuplicates(): void {
+    const groups = new Map<string, Profile[]>();
+    for (const p of allProfiles()) if (p.orgId) groups.set(p.orgId, [...(groups.get(p.orgId) ?? []), p]);
+    for (const g of groups.values()) {
+      if (g.length < 2) continue;
+      const keep = g.find(x => x.erp) ?? g.find(x => x.id === activeProfile()?.id) ?? g.reduce((a, x) => (x.lastUsed ?? 0) > (a.lastUsed ?? 0) ? x : a);
+      for (const p of g) {
+        if (p.id === keep.id) continue;
+        if (!CloudSync.tokenFor(keep.id) && CloudSync.tokenFor(p.id)) fs.renameSync(CloudSync.tokenFile(p.id), CloudSync.tokenFile(keep.id));
+        const k = allProfiles().find(x => x.id === keep.id);
+        if (k && !k.google && p.google) upsertProfile({ ...k, google: p.google });
+        if (activeProfile()?.id === p.id) setActive(keep.id);
+        removeProfile(p.id, true);
+      }
+    }
   }
 
   /// Fills orgId/orgName from GET /api/org with this profile's device token when it has a token but no orgId
   /// (paired by code, org_name, invite, or migrated).
   static async fillOrg(profileId: string, get: Getter = CloudSync.httpGet): Promise<void> {
+    // Also refreshes a known org's name, so a renamed org's workspace shows its new name.
     const p = allProfiles().find(x => x.id === profileId), tok = CloudSync.tokenFor(profileId);
-    if (!p || p.orgId || !tok) return;
+    if (!p || p.signedOut || !tok) return;
     const o = (await get("/api/org", tok))?.org;
     if (typeof o?.id !== "string") return;
     const orgName = typeof o.name === "string" ? o.name : p.orgName;
-    upsertProfile({ ...p, orgId: o.id, orgName });
+    if (o.id !== p.orgId || orgName !== p.orgName) upsertProfile({ ...p, orgId: o.id, orgName });
   }
 
   /// The server moved this profile's device token to another org (Leave while in others): the old org id,
@@ -121,26 +183,46 @@ export class CloudSync {
     await CloudSync.fillOrg(profileId, get);
   }
 
-  /// Another organization for the same Google account gets its own profile, signed in with its own device token
-  /// (never /me/switch, which would revoke this profile's token): picking one of the user's orgs (`extra` {org}),
-  /// or starting ({org_name}) or joining ({invite}) one from a profile that already has an org. An org that
-  /// already has a profile just becomes active. `identity` hands over the new profile's Google ID token
-  /// (GoogleAuth.identityFor); on any failure the new profile goes and the previous one is active again.
-  /// null when done, else what to tell them.
-  static async addOrgProfile(extra: Record<string, string>, identity: (profileId: string) => Promise<string | null>, send: StatusPoster = CloudSync.httpSend, get: Getter = CloudSync.httpGet): Promise<string | null> {
+  /// Joins or opens a workspace as `email` (null: the current workspace's): one of the user's orgs (`extra` {org}),
+  /// a new ({org_name}) or joined ({invite}) one, or (none of those) the org the account used last. An org that
+  /// already has a workspace just becomes current. The current workspace signs in itself when it's "Just me" with
+  /// nothing signed in (and no other email), and a signed-out one signs in again to its own org; otherwise a new
+  /// workspace is made, with its own device token (never /me/switch). `identity` hands over that workspace's Google
+  /// ID token (GoogleAuth.identityFor); on failure a new workspace goes and the previous one is current again. Two
+  /// workspaces on one org merge, and an empty "Just me" goes. Port of CloudSync.addOrgProfile. null, else what to say.
+  static async addOrgProfile(extra: Record<string, string>, identity: (profileId: string) => Promise<string | null>, send: StatusPoster = CloudSync.httpSend, get: Getter = CloudSync.httpGet, email: string | null = null): Promise<string | null> {
     for (const x of allProfiles()) await CloudSync.fillOrg(x.id, get); // so an org entered by code, invite or migration is recognised
-    const have = extra.org ? allProfiles().find(x => x.orgId === extra.org) : undefined;
+    const have = extra.org ? allProfiles().find(x => x.orgId === extra.org && !x.signedOut) : undefined;
     if (have) { if (have.id !== activeProfile()?.id) setActive(have.id); return null; }
     const prev = activeProfile();
     if (!prev) return "Connect this computer to your organization first.";
+    const as = email ?? (prev.google === "_pending" ? null : prev.google ?? null);
+    const tidy = () => {
+      CloudSync.mergeDuplicates();
+      // An empty "Just me" goes once they're in an org; its email stays connected.
+      for (const x of allProfiles()) if (!x.orgId && !x.erp && !CloudSync.tokenFor(x.id) && x.id !== activeProfile()?.id) removeProfile(x.id, true);
+    };
+    const again = extra.org ? allProfiles().find(x => x.orgId === extra.org && x.signedOut) : undefined;
+    const fresh = !prev.orgId && !CloudSync.tokenFor(prev.id) && (!prev.google || prev.google === as) ? prev : undefined;
+    const w = again ?? fresh;
+    if (w) {
+      if (!w.google && as) upsertProfile({ ...w, google: as });
+      if (w.id !== prev.id) setActive(w.id);
+      const t = await identity(w.id);
+      if (!t) return "Google sign-in didn’t finish. Try again.";
+      const err = await CloudSync.signIn(t, extra, w.id, send, get);
+      if (!err) tidy();
+      return err;
+    }
     const id = crypto.randomUUID().replace(/-/g, "").slice(0, 8);
-    upsertProfile({ id, name: ownerName(), google: prev.google === "_pending" ? null : prev.google, erp: null, orgId: null, orgName: null });
+    upsertProfile({ id, name: ownerName(), google: as, erp: null, orgId: null, orgName: null });
     setActive(id);
     const fail = (msg: string) => { removeProfile(id); setActive(prev.id); return msg; };
     const t = await identity(id);
     if (!t) return fail("Google sign-in didn’t finish. Try again.");
     const err = await CloudSync.signIn(t, extra, id, send, get);
     if (err) return fail(err);
+    tidy();
     return null;
   }
 
@@ -190,6 +272,7 @@ export class CloudSync {
     return async (p, bearer) => {
       try {
         const res = await fetch(CloudSync.backendBase() + p, { headers: bearer ? { Authorization: `Bearer ${bearer}` } : {}, signal: AbortSignal.timeout(ms) });
+        if (res.status === 401 && bearer) CloudSync.signedOut(bearer);
         return res.ok ? await res.json() : null;
       } catch { return null; }
     };
@@ -209,6 +292,7 @@ export class CloudSync {
         headers: { Authorization: `Bearer ${tok}`, ...(body != null ? { "Content-Type": "application/json" } : {}) },
         body: body != null ? JSON.stringify(body) : undefined,
       });
+      if (res.status === 401) CloudSync.signedOut(tok);
       return { status: res.status, data: await res.json().catch(() => null) };
     } catch { return { status: 0, data: null }; }
   }

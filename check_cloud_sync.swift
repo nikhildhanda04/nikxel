@@ -133,7 +133,7 @@ import Foundation
         while res == "pending" && Date() < wait { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
         let np = Profiles.active
         check(res == nil && Profiles.all().count == 3 && np?.orgId == "o2" && np?.orgName == "Vizion" && np?.google == "a@x.com" && np?.erp == nil, "addOrgProfile adds a profile for o2 and activates it")
-        check((asked?["org"] as? String) == "o2" && (asked?["id_token"] as? String) == "idtok", "sent {org, id_token}")
+        check((asked?["org"] as? String) == "o2" && (asked?["id_token"] as? String) == "idtok" && (asked?["name"] as? String) == Profiles.ownerName, "sent {org, id_token, name}")
         check(np.flatMap { CloudSync.token(for: $0.id) } == "t2" && CloudSync.token(for: "A") == "tokA2", "new profile has its own token, A's kept")
         check(Profiles.all().first { $0.id == "A" }?.orgId == "o1", "A's orgId unchanged")
         res = "pending"

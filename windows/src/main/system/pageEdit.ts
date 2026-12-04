@@ -11,6 +11,7 @@ import { wavHeader } from "../recording/wavWriter";
 import { CloudSync } from "./cloudSync";
 import * as Learning from "./learning";
 import * as NoteName from "./noteName";
+import { TwinProfile } from "./twinProfile";
 
 /// Edits a finished summary from a sentence: "Speaker 3 is Rahul", "merge the
 /// 2nd and 4th action items". The agent gets the summary's Markdown, the
@@ -89,6 +90,7 @@ export async function apply(instruction: string, page: string): Promise<string> 
     writeAtomic(path.join(dir, `${stamp}.transcript.txt`), transcript);
     writeAtomic(transcriptPath, reply.renames.reduce((t, [from, to]) => t.replaceAll(from, to), transcript));
   }
+  for (const [from, to] of reply.renames) TwinProfile.addCorrection(from, to);   // a renamed person is renamed everywhere
   save(reply.markdown, md, page);
   Learning.logEdit(instruction, page);  // repeated fixes can become a standing rule
   return reply.note;

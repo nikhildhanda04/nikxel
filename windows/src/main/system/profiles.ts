@@ -5,10 +5,18 @@ import * as path from "path";
 import { bus } from "../core/bus";
 import { NIKXEL_DIR, writeAtomic } from "../core/paths";
 
-/// One person's set of connections: a Google account, an ERP login, an org membership.
+/// A workspace: one organization the user is in (or "Just me" without one), the email they're in it as,
+/// and the ERP that belongs to it. The user sees workspaces by org name; `name` is kept for old files only.
 /// Stored in ~/.nikxel/profiles.json; credentials live under google/<email>.json,
 /// erp/<host>/session and cloud/<id>. The Mac equivalent is src/Profiles.swift.
-export interface Profile { id: string; name: string; google?: string | null; erp?: string | null; orgId?: string | null; orgName?: string | null }
+/// `lastUsed`: when it was last current. `signedOut`: "revoked" or "left", shown, not used.
+export interface Profile {
+  id: string; name: string; google?: string | null; erp?: string | null; orgId?: string | null; orgName?: string | null;
+  lastUsed?: number | null; signedOut?: string | null;
+}
+
+/// What the user sees: the org's name, else "Just me".
+export const workspaceTitle = (x: Profile): string => x.orgName ?? "Just me";
 
 /// Where ~/.nikxel is; checks point it at a temp dir.
 export const profileHome = { dir: NIKXEL_DIR };
@@ -36,10 +44,14 @@ export function ownerName(): string {
   try { const s = JSON.parse(fs.readFileSync(p("settings.json"), "utf8")); if (typeof s.userName === "string") set = s.userName.trim(); } catch { /* none yet */ }
   return set || os.userInfo().username || "Me";
 }
-export function activeProfile(): Profile | undefined { const s = load(); return s.profiles.find(x => x.id === s.active) ?? s.profiles[0]; }
+export function activeProfile(): Profile | undefined { const s = load(); return s.profiles.find(x => x.id === s.active) ?? mostRecent(s.profiles); }
+const mostRecent = (ps: Profile[]): Profile | undefined => ps.reduce<Profile | undefined>((a, x) => !a || (x.lastUsed ?? 0) > (a.lastUsed ?? 0) ? x : a, undefined);
 
 export function setActive(id: string): void {
-  const s = load(); s.active = id; save(s);
+  const s = load(); s.active = id;
+  const pr = s.profiles.find(x => x.id === id);
+  if (pr) pr.lastUsed = Date.now() / 1000;
+  save(s);
   bus.emit("profile-changed");
 }
 
@@ -50,13 +62,16 @@ export function upsertProfile(pr: Profile): void {
 }
 
 /// Returns the Google account whose token went with it (no other profile used it), so its instance can be evicted.
-export function removeProfile(id: string): string | null {
+/// The current one falls back to the most recently used. `keepAccounts`: a merged duplicate, whose Google and ERP
+/// logins stay for the workspace it merged into.
+export function removeProfile(id: string, keepAccounts = false): string | null {
   const s = load(); const pr = s.profiles.find(x => x.id === id);
   if (!pr) return null;
   s.profiles = s.profiles.filter(x => x.id !== id);
-  if (s.active === id) s.active = null;
+  if (s.active === id) s.active = mostRecent(s.profiles)?.id ?? null;
   save(s);
-  rm(p("cloud", id));
+  for (const f of [p("cloud", id), p(`projects-${id}.json`), p(`project-feed-${id}.json`)]) rm(f);
+  if (keepAccounts) { bus.emit("profile-changed"); return null; }
   const gone = pr.google && !s.profiles.some(x => x.google === pr.google) ? pr.google : null;
   if (gone) rm(p("google", `${gone}.json`));
   if (pr.erp && !s.profiles.some(x => x.erp === pr.erp)) rm(p("erp", pr.erp));
@@ -75,6 +90,24 @@ export function createProfile(name: string): Profile {
 export function setGoogle(email: string, id: string): void {
   const s = load(); const pr = s.profiles.find(x => x.id === id);
   if (pr) { pr.google = email; save(s); }
+}
+
+/// The workspaces writing as this email: asked about before it's disconnected, so none is left stranded.
+export function usedBy(email: string): Profile[] { return allProfiles().filter(x => x.google === email); }
+
+/// Marks a workspace signed out (`reason`), or signed in again (null).
+export function setSignedOut(id: string, reason: string | null): void {
+  const s = load(); const pr = s.profiles.find(x => x.id === id);
+  if (!pr || (pr.signedOut ?? null) === reason) return;
+  pr.signedOut = reason; save(s);
+  bus.emit("profile-changed");
+}
+
+/// An ERP's login was disconnected: the workspaces that used it no longer have one.
+export function unlinkERP(host: string): void {
+  const s = load();
+  for (const x of s.profiles) if (x.erp === host) x.erp = null;
+  save(s);
 }
 
 /// Disconnects a Google account: its token file goes and every profile that used it is left without one.

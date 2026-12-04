@@ -67,11 +67,12 @@ test("search, bot replies, tasks and people", () => {
 
 test("profiles payload", () => {
   const pl = DashboardData.profiles("b2",
-    [{ id: "a1", name: "Work", google: "me@work.com", erp: "erp.work.com", orgName: "Acme" }, { id: "b2", name: "Side", google: "me@gmail.com", orgName: "Globex" }],
+    [{ id: "a1", name: "Work", google: "me@work.com", erp: "erp.work.com", orgName: "Acme", orgId: "o1" }, { id: "b2", name: "Side", google: "me@gmail.com", signedOut: "revoked" }],
     ["me@work.com", "me@gmail.com", "x@y.com", "_pending"], ["erp.work.com"]);
   assert.equal(pl.accounts.length, 3, "the _pending account is left out");
   assert.equal(pl.active, "b2");
-  assert.equal(pl.profiles[1].orgName, "Globex");
+  assert.deepEqual(pl.profiles.map(x => x.title), ["Acme", "Just me"]);
+  assert.equal(pl.profiles[0].orgId, "o1"); assert.equal(pl.profiles[1].signedOut, "revoked");
   assert.equal(pl.profiles[1].erp, null);
   assert.deepEqual(pl.erps, ["erp.work.com"]);
 });

@@ -60,10 +60,22 @@ export const TwinProfile = {
     return texts.slice(-limit).reverse();
   },
 
-  /// Applies each learned correction, case-insensitive and on word boundaries.
-  correct(text: string): string {
+  /// Remembers `wrong -> right` (a person renamed on one page, say), so it's fixed everywhere from now on.
+  /// Speaker labels ("Speaker 2", "Other") aren't names and aren't kept; a name already corrected keeps its first fix.
+  addCorrection(wrong: string, right: string): void {
+    const w = wrong.trim(), r = right.trim();
+    if (!w || !r || w.toLowerCase() === r.toLowerCase() || w.includes("->") || r.includes("->")
+      || /^(speaker|other|unknown|person|participant|me)\b/i.test(w)
+      || this.corrections().some(c => c.wrong.toLowerCase() === w.toLowerCase())) return;
+    const t = this.learned, end = t.indexOf("<!--/corrections-->");
+    this.learned = end >= 0 ? t.slice(0, end) + `${w} -> ${r}\n` + t.slice(end)
+      : t + (t ? "\n\n" : "") + `<!--corrections-->\n${w} -> ${r}\n<!--/corrections-->\n`;
+  },
+
+  /// Applies each learned correction, case-insensitive and on word boundaries. `fixes`: corrections() read once by a caller in a loop.
+  correct(text: string, fixes?: { wrong: string; right: string }[]): string {
     let out = text;
-    for (const { wrong, right } of this.corrections())
+    for (const { wrong, right } of fixes ?? this.corrections())
       out = out.replace(new RegExp("\\b" + escapeRegExp(wrong) + "\\b", "gi"), () => right);
     return out;
   },

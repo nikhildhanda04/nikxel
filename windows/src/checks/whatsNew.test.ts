@@ -50,7 +50,7 @@ test("unseen: newest only when never seen, else everything above the seen one", 
 test("WHATSNEW.md tours only name real sections", () => {
   const real = parse(fs.readFileSync(path.join(__dirname, "..", "..", "..", "WHATSNEW.md"), "utf8"));
   const ok = new Set(["home", "chat", "library", "tasks", "automations", "people", "activity", "whatsnew", "you", "meetings", "whatsapp",
-    "connections", "advanced", "org-home", "org-chart", "org-projects", "org-roles", "org-shared", "org-connection", "meeting"]);
+    "connections", "advanced", "orgs", "org-home", "org-chart", "org-projects", "org-roles", "org-shared", "org-connection", "meeting"]);
   assert.ok(real.length > 0);
   assert.deepEqual(real.flatMap(r => r.items).flatMap(i => i.tour).filter(s => !ok.has(s.section)), []);
 });

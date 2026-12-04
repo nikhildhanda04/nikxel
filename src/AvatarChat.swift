@@ -266,7 +266,7 @@ function docs(d, list) {
   (list || []).forEach(function (f) {
     var c = document.createElement("div"); c.className = "doc";
     var n = document.createElement("span"); n.textContent = "📄 " + f.name; n.title = f.path; c.appendChild(n);
-    [["pdf", "PDF"], ["word", "Word"], ["show", "Show"]].forEach(function (k) {
+    [["pdf", "PDF"], ["word", "Word"], ["show", "Show"]].filter(function (k) { return k[0] !== "word" || !/\.html$/i.test(f.path); }).forEach(function (k) {
       var b = document.createElement("button"); b.type = "button"; b.textContent = k[1];
       b.onclick = function () { api.doc(f.path, k[0]).then(function (err) { if (err) bubble("bot", err); }); };
       c.appendChild(b);

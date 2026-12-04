@@ -171,6 +171,17 @@ textarea::placeholder,.text::placeholder{color:var(--color-faint)}
   transition:transform .45s var(--ease),background-color .45s var(--ease),border-color .45s var(--ease),box-shadow .45s var(--ease)}
 .btn:hover{border-color:var(--color-line-2);transform:translateY(-1px)}
 .btn:active{transform:scale(.97)}
+.dd{position:relative;display:inline-block;min-width:0}
+.dd-btn{font:600 14px/1 var(--font-body);display:inline-flex;align-items:center;gap:10px;max-width:280px;padding:10px 14px;border-radius:12px;border:1px solid var(--color-line);background:var(--color-card);color:var(--color-ink);cursor:pointer}
+.dd-btn span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dd-btn svg{width:14px;height:14px;flex:none;opacity:.6;transition:transform .15s}
+.dd.open .dd-btn svg{transform:rotate(180deg)}.dd-btn:hover{border-color:var(--color-line-2)}
+.dd-list{position:absolute;z-index:60;right:0;top:calc(100% + 6px);min-width:100%;max-height:280px;overflow:auto;margin:0;padding:6px;list-style:none;background:var(--color-card);border:1px solid var(--color-line);border-radius:14px;box-shadow:var(--shadow)}
+.dd-list button{display:block;width:100%;text-align:left;font:500 14px/1.3 var(--font-body);padding:9px 12px;border:0;border-radius:9px;background:none;color:var(--color-ink);cursor:pointer;white-space:nowrap}
+.dd-list button:hover,.dd-list button:focus-visible{background:var(--color-paper-2);outline:none}.dd-list button[aria-selected=true]{font-weight:700}
+.orgcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
+.orgcard{display:flex;align-items:center;gap:12px;text-align:left;padding:16px 18px;border-radius:16px;background:var(--color-card);border:1px solid var(--color-line);box-shadow:var(--shadow);cursor:pointer;font:inherit;color:inherit;min-width:0}
+.orgcard:hover{border-color:var(--color-line-2);transform:translateY(-1px)}.orgcard b{display:block;font-size:15px}.orgcard small{display:block;color:var(--color-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.orgcard .av{flex:none}.orgcard>span:last-child{min-width:0}
 .btn.primary{background:var(--color-ink);color:var(--color-on-ink);border-color:var(--color-ink);box-shadow:0 8px 18px -10px var(--color-ink)}
 .link{border:0;background:transparent;padding:4px 0;cursor:pointer;font:600 14px/1.3 var(--font-body);color:var(--color-accent-text);border-radius:4px;transition:color .4s var(--ease)}
 .link:hover{color:var(--color-ink)}
@@ -384,6 +395,8 @@ textarea.file{min-height:min(56vh,520px);font:14.5px/1.6 var(--font-code);backgr
 .inv-body{padding:28px 28px 8px}
 .inv-body h2{margin:14px 0 8px;font:600 22px/1.2 var(--font-display);letter-spacing:-.01em}
 .inv-body p{margin:0;color:var(--color-ink-2);line-height:1.55}
+.inv-as{display:flex;align-items:center;gap:8px;margin-top:14px;color:var(--color-ink-2);font-size:14px}
+.inv-as .dd-list{left:0;right:auto}
 .inv-mark .av{width:48px;height:48px;font-size:17px}
 .inv-foot{display:flex;justify-content:flex-end;gap:8px;padding:20px 24px 22px}
 .dlg-head{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:18px 20px 16px 24px;border-bottom:1px solid var(--color-line)}
@@ -1091,15 +1104,15 @@ var VIEWS = {
   connections: function (s) {
     var st = s.status;
     function conn(name, help, on, act) { return row(name, help, chip(on) + btn(on ? 'Manage' : 'Connect', act)); }
-    return '<div data-in><h1 class="display">Connections</h1><p class="lead">The accounts I work with. Nothing is sent or added without your OK.</p></div>' +
-      group('Accounts',
-        conn('Google account', 'Calendar heads-ups, meeting tasks to Google Tasks, Gmail from the chat.', st.google, 'connectGoogle') +
+    var hasOrg = wsOrgs().length > 0;
+    return '<div data-in><h1 class="display">Connections</h1><p class="lead">Your emails and the apps I work with. Nothing is sent or added without your OK.' + (hasOrg ? ' Each organization’s ERP is in its settings, under Organization.' : '') + '</p></div>' +
+      profileGroups(s.profiles) +
+      (hasOrg ? '' : group('ERP', erpRows(s.erp || {}))) +
+      group('Work apps', workAppRows(s.workApps)) +
+      group('Apps',
         conn('Slack', 'The day’s messages go into your day summary.', st.slack, 'connectSlack') +
         conn(mac('Apple Reminders', 'Google Tasks reminders'), mac('New reminders bubble up when you open your Mac.', 'New Google Tasks bubble up on your PC.'), st.reminders, 'connectReminders') +
-        conn('Team dashboard', 'Send your day and your meeting minutes to your team.', st.dashboard, 'connectDashboard')) +
-      group('Work apps', erpRows(s.erp || {}) + workAppRows(s.workApps)) +
-      profileGroups(s.profiles) +
-      group('WhatsApp', row('WhatsApp', 'Replies, call links and tasks from chats.', chip(st.whatsapp) + go('Settings', 'whatsapp')));
+        row('WhatsApp', 'Replies, call links and tasks from chats.', chip(st.whatsapp) + go('Settings', 'whatsapp')));
   },
 
   advanced: function (s) {
@@ -1117,100 +1130,137 @@ var VIEWS = {
   }
 };
 
-// --- profiles ----------------------------------------------------------------------
-// A profile groups one Google account, one ERP and one organization; switching changes all three at once.
-var profMenu = false, P = { id: null, busy: false, note: '' };
-function profile(id) { return ((S && S.profiles && S.profiles.profiles) || []).filter(function (x) { return x.id === id; })[0]; }
-function profUse(kind, value) {
-  return ((S.profiles && S.profiles.profiles) || []).filter(function (x) { return x[kind] === value; }).map(function (x) { return esc(x.name); }).join(', ');
-}
-function profSub(p) { return esc([p.google, p.erp, p.orgName].filter(Boolean).join(' · ') || 'Nothing connected yet'); }
-function profileMenuHTML(pr) {
-  var orgs = orgList().filter(function (o) { return !o.active; });
-  return '<div class="orgmenu">' + pr.profiles.map(function (p) {
-      return '<button type="button" class="orgpick" data-profpick="' + esc(p.id) + '" title="' + esc(p.name) + '"' + (p.id === pr.active ? ' aria-current="true"' : '') + '>' + avatar(p) +
-        '<span class="lbl">' + esc(p.name) + '<small>' + profSub(p) + '</small></span>' + (p.id === pr.active ? '<span class="on" aria-label="Active profile"></span>' : '') + '</button>';
-    }).join('') +
-    '<button type="button" class="orgpick" data-prof="new" title="Add a profile">' + icon('plus') + '<span class="lbl">Add profile…</span></button>' +
-    orgs.map(function (o) {
-      return '<button type="button" class="orgpick" data-orgpick="' + esc(o.id) + '" title="' + esc(o.name) + '">' + avatar(o) + '<span class="lbl">' + esc(o.name) + '<small>' + esc(o.role_name) + '</small></span></button>';
-    }).join('') + '</div>';
-}
-function profileSwitcher() {
-  var pr = S && S.profiles, cur = pr && profile(pr.active);
-  if (!cur) return '';
-  return '<div class="label">Profile</div><div class="ws"><button type="button" class="ws-cur" data-profmenu aria-expanded="' + profMenu + '" title="Switch profile">' + avatar(cur) + '<span class="lbl">' + esc(cur.name) + '</span><span class="chev">' + icon('chev') + '</span></button></div>' +
-    (profMenu ? profileMenuHTML(pr) : '');
-}
-// The active profile changed (here or from the menu bar): the Organization side is read again for the new one.
+// --- organizations ---------------------------------------------------------------------
+// You are one person with one Nikxel: your meetings, notes, chat, calendar and mail (from every email) are the same
+// whatever you open. Each organization you're in keeps its own sign-in, the email you're in it as and its ERP;
+// opening one (Organization → pick it) is what makes its pages and settings the ones shown.
+var W = { email: null, orgs: null, busy: false, note: '' };
+function profile(id) { return wsList().filter(function (x) { return x.id === id; })[0]; }
+function wsList() { return (S && S.profiles && S.profiles.profiles) || []; }
+function wsOrgs() { return wsList().filter(function (x) { return x.orgId; }); }
+function wsUse(kind, value) { return wsList().filter(function (x) { return x[kind] === value && x.orgId; }).map(function (x) { return esc(x.title); }).join(', '); }
+function wsAvatar(p) { return avatar({ name: p.title || p.orgName || 'Just me' }); }
+function wsHave(orgId) { return wsList().filter(function (x) { return orgId && x.orgId === orgId; })[0]; }
+var WS_SWITCH = 'Your meetings, notes, chat, calendar and mail from every email stay the same whichever organization you open.';
+// The open organization changed (here or from the menu bar): its pages are read again.
 function profileChanged() {
-  profMenu = false; erpDraft = null; erpChange = false;
+  erpDraft = null; erpChange = false;
   O.loaded = false; O.loading = false; O.org = null; O.me = null; O.orgs = null; O.orgsAsked = false; O.open = null; O.sel = null; O.invite = null; O.erp = null; O.note = '';
   navMode = null; markNav();
   if (inOrg()) show(current, false);
 }
+// A dropdown in Nikxel's own look, never the system one. `kind` says what a pick does (ddPick).
+var ddOpen = null;
+function dropdown(kind, items, value, empty) {
+  var cur = items.filter(function (x) { return x.value === value; })[0], open = ddOpen === kind;
+  return '<div class="dd' + (open ? ' open' : '') + '"><button type="button" class="dd-btn" data-dd="' + esc(kind) + '" aria-haspopup="listbox" aria-expanded="' + open + '"><span>' + esc(cur ? cur.label : empty) + '</span>' + icon('chev') + '</button>' +
+    (open ? '<ul class="dd-list" role="listbox">' + items.map(function (x) {
+      return '<li role="option"><button type="button" data-ddkind="' + esc(kind) + '" data-ddv="' + esc(x.value) + '"' + (x.value === value ? ' aria-selected="true"' : '') + '>' + esc(x.label) + '</button></li>';
+    }).join('') + '</ul>' : '') + '</div>';
+}
+function ddRedraw() { if (INV) drawInvite(); else show(current, false); }
+function ddPick(kind, v) {
+  if (kind.indexOf('wsemail:') === 0) return post({ type: 'workspace', op: 'setEmail', pid: kind.slice(8), email: v });
+  if (kind === 'invemail') { INV.email = v; return drawInvite(); }
+}
+function emailItems() { return ((S.profiles && S.profiles.accounts) || []).map(function (a) { return { value: a, label: a }; }); }
+// Connections: the emails on this computer, and the ERP logins (each organization's ERP is in its own settings).
 function profileGroups(pr) {
   if (!pr) return '';
-  var many = pr.profiles.length > 1;
-  return group('Profiles', pr.profiles.map(function (p) {
-      var on = p.id === pr.active;
-      return row(esc(p.name), profSub(p), (on ? chip(true, 'Active') : '<button type="button" class="btn" data-profpick="' + esc(p.id) + '">Switch</button>') +
-        (many ? '<button type="button" class="link" data-prof="remove" data-id="' + esc(p.id) + '">Remove</button>' : ''));
-    }).join('') + row('Add a profile', 'Another Google account, ERP and organization, kept apart from these.', '<button type="button" class="btn" data-prof="new">Add profile…</button>')) +
-    group('Google accounts', (pr.accounts.length ? pr.accounts.map(function (a) {
-      return row(esc(a), profUse('google', a) ? 'Used by ' + profUse('google', a) + '.' : 'Not used by any profile.', chip(true) + '<button type="button" class="link" data-prof="gdel" data-email="' + esc(a) + '">Disconnect</button>');
-    }).join('') : row('No Google account yet', 'Calendar heads-ups, meeting tasks and Gmail come from one.', chip(false))) +
-      row('Another Google account', 'Sign in with a different one; a profile can then use it.', '<button type="button" class="btn" data-prof="gadd">Add account…</button>')) +
+  return group('Your emails', (pr.accounts.length ? pr.accounts.map(function (a) {
+      return row(esc(a), wsUse('google', a) ? 'Your email in ' + wsUse('google', a) + '. Read for your calendar and mail.' : 'Read for your calendar and mail.',
+        chip(true) + '<button type="button" class="link" data-prof="gdel" data-email="' + esc(a) + '">Disconnect</button>');
+    }).join('') : row('No email yet', 'Calendar heads-ups, meeting tasks and Gmail come from your Google account.', chip(false))) +
+      row('Add an email', 'Every email you add is read for your calendar and mail.', '<button type="button" class="btn" data-prof="gadd">Add an email…</button>')) +
     (pr.erps.length ? group('ERP logins', pr.erps.map(function (h) {
-      return row(esc(h), profUse('erp', h) ? 'Used by ' + profUse('erp', h) + '.' : 'Not used by any profile.', chip(true) + '<button type="button" class="link" data-prof="edel" data-host="' + esc(h) + '">Disconnect</button>');
+      return row(esc(h), wsUse('erp', h) ? 'The ERP of ' + wsUse('erp', h) + '.' : 'Not used by an organization.', chip(true) + '<button type="button" class="link" data-prof="edel" data-host="' + esc(h) + '">Disconnect</button>');
     }).join('')) : '');
 }
+// Organization: every organization you're in. Pick one to go inside; join or create another.
+VIEWS['orgs'] = function (s) {
+  var list = wsOrgs();
+  if (!list.length) return VIEWS['workspace-new'](s);
+  return '<div data-in><h1 class="display">Organizations</h1><p class="lead">The organizations you’re in. Open one to see its people, projects and settings. ' + WS_SWITCH + '</p></div>' +
+    '<section class="group" data-in><div class="orgcards">' + list.map(function (p) {
+      return '<button type="button" class="orgcard" data-orgopen="' + esc(p.id) + '">' + wsAvatar(p) + '<span><b>' + esc(p.title) + '</b><small>' +
+        (p.signedOut ? 'Signed out · sign in again inside' : esc(p.google || 'No email picked')) + '</small></span></button>';
+    }).join('') + '</div></section>' +
+    group('Another organization', row('Join or create an organization', 'Another company, or one you’re in with a different email.', '<button type="button" class="btn" data-prof="new">Join or create…</button>'));
+};
+function wsAdd(extra) {
+  W.busy = true; W.note = 'If a browser window opens, sign in with ' + (W.email || 'your Google account') + '.'; show(current, false);
+  return chatAsk('workspace', '', Object.assign({ op: 'add', email: W.email || '' }, extra)).then(function (r) {
+    W.busy = false;
+    if (r && r.error) { W.note = r.error; return show(current, false); }
+    W = { email: null, orgs: null, busy: false, note: '' }; O.loaded = false; goTo('org-home');
+  });
+}
+function wsPickEmail(email) {
+  W.email = email; W.orgs = null; W.note = ''; show(current, false);
+  chatAsk('workspace', '', { op: 'orgs', email: email }).then(function (r) {
+    if (W.email !== email) return;
+    W.orgs = r && r.orgs ? r.orgs : []; W.note = r && r.error ? r.error : ''; show(current, false);
+  });
+}
 function profClick(t) {
-  var op = t.dataset.prof;
-  if (op === 'new') { P = { id: null, busy: false, note: '' }; profMenu = false; navMode = null; return goTo('profile-new'); }
-  if (op === 'done') { P = { id: null, busy: false, note: '' }; return goTo('home'); }
+  var op = t.dataset.prof, p = t.dataset.id && profile(t.dataset.id);
+  if (op === 'new') { W = { email: null, orgs: null, busy: false, note: '' }; navMode = null; return goTo('workspace-new'); }
   if (op === 'remove') {
-    var p = profile(t.dataset.id);
-    if (!p || !confirm('Remove ' + p.name + '? Its Google account, ERP login and organization sign-in are forgotten here unless another profile uses them.')) return;
-    return post({ type: 'profile', op: 'remove', id: t.dataset.id });
+    if (!p || !confirm('Remove ' + p.title + ' from this computer? You stay in ' + p.title + '; this computer just stops sharing to it. You can sign in again any time.')) return;
+    return post({ type: 'workspace', op: 'remove', pid: p.id });
   }
-  if (op === 'link') return post({ type: 'profile', op: 'link', id: P.id, email: t.dataset.email });
+  if (op === 'again') {
+    if (!p) return;
+    if (p.id !== (S.profiles || {}).active) post({ type: 'workspace', op: 'switch', pid: p.id });
+    O.signing = true; O.note = 'Sign in with ' + (p.google || 'your Google account') + ' in the browser window that opened.';
+    return chatAsk('orgSignIn').then(function (r) { O.signing = false; O.loaded = false; O.note = r && r.error ? r.error : ''; show(current, false); });
+  }
   if (op === 'gdel') {
-    if (!confirm('Disconnect ' + t.dataset.email + '? Nikxel stops reading its calendar and mail. Profiles that used it have no Google account until you connect one.')) return;
-    return post({ type: 'profile', op: 'googleRemove', email: t.dataset.email });
+    var used = wsUse('google', t.dataset.email);
+    if (!confirm('Disconnect ' + t.dataset.email + '? Nikxel stops reading its calendar and mail.' + (used ? ' ' + used + ' will need another email picked on its card before tasks and emails can go out from it.' : ''))) return;
+    return post({ type: 'workspace', op: 'googleRemove', email: t.dataset.email });
   }
   if (op === 'edel') {
-    if (!confirm('Disconnect ' + t.dataset.host + '? You’ll sign in again to use it.')) return;
-    return post({ type: 'profile', op: 'erpRemove', host: t.dataset.host });
+    if (!confirm('Disconnect ' + t.dataset.host + '? ' + (wsUse('erp', t.dataset.host) ? wsUse('erp', t.dataset.host) + ' won’t have an ERP until you sign in again.' : 'You’ll sign in again to use it.'))) return;
+    return post({ type: 'workspace', op: 'erpRemove', host: t.dataset.host });
   }
   if (op === 'gadd') {
-    P.busy = true; P.note = 'Pick the account in the browser window that opened.'; show(current, false);
-    return chatAsk('profile', '', { op: 'googleAdd', pid: P.id }).then(function (r) {
-      P.busy = false; P.note = r && r.email ? '' : 'Google sign-in didn’t finish. Try again.'; show(current, false);
+    W.busy = true; W.note = 'Pick the account in the browser window that opened.'; show(current, false);
+    return chatAsk('workspace', '', { op: 'googleAdd' }).then(function (r) {
+      W.busy = false; W.note = r && r.email ? '' : 'Google sign-in didn’t finish. Try again.';
+      if (r && r.email && current === 'workspace-new') return wsPickEmail(r.email);
+      show(current, false);
     });
   }
+  if (op === 'useemail') return wsPickEmail(t.dataset.email);
+  if (op === 'join') return wsAdd({ org: t.dataset.org });
+  if (op === 'open') { var w = wsHave(t.dataset.org); if (w) post({ type: 'workspace', op: 'switch', pid: w.id }); O.loaded = false; return goTo('org-home'); }
 }
 function profSubmit(form) {
-  if (form.id !== 'profnew') return false;
+  if (form.id !== 'wsjoin' && form.id !== 'wsnew') return false;
   var v = form.querySelector('input').value.trim();
-  if (!v || P.busy) return true;
-  P.busy = true; show(current, false);
-  chatAsk('profile', '', { op: 'add', name: v }).then(function (r) { P.busy = false; P.id = r && r.id; show(current, false); });
+  if (!v || W.busy) return true;
+  wsAdd(form.id === 'wsnew' ? { orgName: v } : { invite: (v.match(/(?:join=|\/invite\/|token=)([0-9a-f]+)/) || [])[1] || v });
   return true;
 }
-VIEWS['profile-new'] = function (s) {
-  var pr = s.profiles || { profiles: [], accounts: [], erps: [] }, cur = P.id && profile(P.id);
-  var head = '<div data-in><h1 class="display">Add a profile</h1><p class="lead">A profile is one Google account, one ERP and one organization, switched together. Everything else, like your meetings and days, stays the same.</p></div>';
-  if (!cur) return head + group('Name it', row('Profile name', 'Like Work or Side project.',
-    '<form class="newproj" id="profnew"><input placeholder="Profile name" maxlength="40" autocomplete="off" aria-label="Profile name" autofocus><button class="btn primary"' + (P.busy ? ' disabled' : '') + '>Create</button></form>'));
-  return head +
-    group('Google account', pr.accounts.map(function (a) {
-      return row(esc(a), 'Calendar, Gmail and meeting tasks for ' + esc(cur.name) + '.', cur.google === a ? chip(true, 'Using this') : '<button type="button" class="btn" data-prof="link" data-email="' + esc(a) + '">Use this</button>');
-    }).join('') + row('Another account', P.note ? esc(P.note) : 'Sign in with a different Google account.', '<button type="button" class="btn"' + (P.busy ? ' disabled' : '') + ' data-prof="gadd">' + (P.busy ? 'Finish in your browser…' : 'Add another account') + '</button>')) +
-    group('ERP (optional)', erpRows(s.erp || {})) +
-    group('Organization (optional)', row(cur.orgName ? esc(cur.orgName) : 'Start or join one', 'Signs in with ' + esc(cur.google || 'this profile’s Google account') + '. You can also do this later from Organization.',
-      cur.orgName ? chip(true) : '<button type="button" class="btn" data-section="org-home">Set up…</button>')) +
-    '<div data-in style="margin-top:18px"><button type="button" class="btn primary" data-prof="done">Done</button></div>';
+VIEWS['workspace-new'] = function (s) {
+  var pr = s.profiles || { profiles: [], accounts: [], erps: [] }, busy = W.busy ? ' disabled' : '';
+  var out = '<div data-in><h1 class="display">Join or create an organization</h1><p class="lead">Pick the email you’re in it with, then the organization. It joins the list under Organization, with its own sign-in and ERP. ' + WS_SWITCH + '</p></div>' +
+    (W.note ? '<p class="note-line" role="status">' + esc(W.note) + '</p>' : '') +
+    group('1. Which email?', pr.accounts.map(function (a) {
+      return row(esc(a), wsUse('google', a) ? 'Used in ' + wsUse('google', a) + '.' : 'Not in a workspace here yet.',
+        W.email === a ? chip(true, 'Picked') : '<button type="button" class="btn" data-prof="useemail" data-email="' + esc(a) + '"' + busy + '>Use this</button>');
+    }).join('') + row('Another email', 'Sign in with a different Google account.', '<button type="button" class="btn" data-prof="gadd"' + busy + '>Add an email…</button>'));
+  if (!W.email) return out;
+  out += W.orgs === null ? '<p class="busy" data-in><span class="dots"><i></i><i></i><i></i></span>Looking up the organizations ' + esc(W.email) + ' is in…</p>'
+    : group('2. ' + esc(W.email) + '’s organizations', W.orgs.length ? W.orgs.map(function (o) {
+        return row(esc(o.name), esc(o.role_name), o.have ? '<button type="button" class="btn" data-prof="open" data-org="' + esc(o.id) + '">Open</button>'
+          : '<button type="button" class="btn primary" data-prof="join" data-org="' + esc(o.id) + '"' + busy + '>Add</button>');
+      }).join('') : row('None yet', esc(W.email) + ' isn’t in an organization. Join one with an invite link or create one.', ''));
+  return out + group('Or', row('Join with an invite link', 'Paste the link its admin sent you.',
+      '<form class="newproj" id="wsjoin"><input placeholder="Invite link" autocomplete="off" aria-label="Invite link"><button class="btn"' + busy + '>Join</button></form>') +
+    row('Create an organization', 'You’ll be its owner. Invite your team after.',
+      '<form class="newproj" id="wsnew"><input placeholder="Company name" maxlength="80" autocomplete="off" aria-label="Company name"><button class="btn"' + busy + '>Create</button></form>'));
 };
 
 // --- first-run tour -------------------------------------------------------------------
@@ -1412,7 +1462,7 @@ function logHTML() {
 function docCards(list) {
   return (list || []).map(function (f) {
     var b = function (as, label, cls) { return '<button type="button" class="' + cls + '" data-cdoc="' + as + '" data-path="' + esc(f.path) + '">' + label + '</button>'; };
-    return '<div class="cdoc"><span title="' + esc(f.path) + '">📄 ' + esc(f.name) + '</span>' + b('pdf', 'PDF', 'btn') + b('word', 'Word', 'btn') + b('show', 'Show file', 'link') + '</div>';
+    return '<div class="cdoc"><span title="' + esc(f.path) + '">📄 ' + esc(f.name) + '</span>' + b('pdf', 'PDF', 'btn') + (/\.html$/i.test(f.path) ? '' : b('word', 'Word', 'btn')) + b('show', 'Show file', 'link') + '</div>';
   }).join('');
 }
 function drawLog() {
@@ -1590,6 +1640,10 @@ function visibleTo(pr) { return 'Visible to the ' + pr.members.length + ' ' + (p
 function orgHead(title, lead) { return '<div data-in><h1 class="display">' + title + '</h1>' + (lead ? '<p class="lead">' + lead + '</p>' : '') + '</div>' + (O.note ? '<p class="note-line" role="status">' + esc(O.note) + '</p>' : ''); }
 // Every org page goes through here: not connected, loading, or the server said no.
 function orgGate(title, body) {
+  var cur = S.profiles && profile(S.profiles.active);
+  if (!S.status.dashboard && cur && cur.signedOut) return orgHead(title, '') + group('Signed out', row('You were signed out of ' + esc(cur.title),
+      'Its server stopped accepting this computer: you were removed, or it was removed from here on another device. Sign in again to carry on, or remove it from Connections.',
+      '<button type="button" class="btn primary" data-org="signin"' + (O.signing ? ' disabled' : '') + '>' + (O.signing ? 'Finish in your browser…' : 'Sign in again') + '</button>'));
   if (!S.status.dashboard) return orgHead(title, 'Connect this computer to your team’s organization to share meeting minutes into projects and send your day. Nothing is shared until you choose to.') +
     group('Not connected',
       row('Sign in with Google', 'Also connects Gmail and Calendar to Nikxel on this computer. Your mail and calendar stay here; your organization only learns your name and email.',
@@ -1612,7 +1666,7 @@ function orgPersonCard(m) {   // not personCard: that name is the People tab's, 
 }
 // A few faces, then +N. Taking someone off is in their panel and on the project's page.
 function avStack(ms) {
-  return '<span class="avstack" title="' + esc(ms.map(function (m) { return nameOf(m); }).join(', ')) + '">' + ms.slice(0, 5).map(function (m) { return av(m.user_id, m.name); }).join('') +
+  return '<span class="avstack" title="' + esc(ms.map(function (m) { return nameOf(m); }).join(', ')) + '">' + ms.slice(0, 5).map(function (m) { return av(m.user_id, nameOf(m)); }).join('') +
     (ms.length > 5 ? '<span class="av more" aria-hidden="true">+' + (ms.length - 5) + '</span>' : '') + '</span>';
 }
 function teamCard(pr) {
@@ -1719,7 +1773,7 @@ VIEWS['org-projects'] = function () {
       return '<p data-in style="margin:0 0 12px"><button type="button" class="link" data-org="closeproj">← All projects</button></p>' + orgHead(esc(p.name), esc(p.description || '')) +
         '<p class="visible" data-in>' + visibleTo(p) + '</p>' +
         group('People', '<div class="avs" style="padding:12px 16px">' + p.members.map(function (m) {
-            return '<span class="chip-av">' + av(m.user_id, m.name) + esc(nameOf(m)) +
+            return '<span class="chip-av">' + av(m.user_id, nameOf(m)) + esc(nameOf(m)) +
               (p.can_manage ? '<button type="button" class="dlg-x" style="width:20px;height:20px;margin-left:4px" data-org="projout" data-proj="' + esc(p.id) + '" data-id="' + esc(m.user_id) + '" aria-label="Take ' + esc(m.name || 'them') + ' off ' + esc(p.name) + '">×</button>' : '') + '</span>';
           }).join('') + '</div>' + (p.can_manage ? projectAdd(p) : '')) +
         '<section class="group" data-in><h2>Shared minutes</h2><div class="card">' + (meetings.map(function (m) { return sharedMeeting(p.id, m, m.user_id === O.me.user_id); }).join('') || '<p class="empty">Nothing shared yet. After a meeting, send its minutes here from the summary.</p>') + '</div></section>' +
@@ -1759,29 +1813,30 @@ VIEWS['org-shared'] = function () {
       }).join('') || '<p class="empty">No days sent.</p>') + '</div></section>';
   });
 };
+// In an organization's settings: the email you're in it as (where its tasks, events and emails go) and its ERP.
+function orgSelf() {
+  var cur = S.profiles && profile(S.profiles.active);
+  if (!cur) return '';
+  return group('You in ' + esc(O.org.name), row('Your email here', 'New tasks, events and emails for ' + esc(O.org.name) + ' go out from this email.',
+      dropdown('wsemail:' + cur.id, emailItems(), cur.google || '', 'Pick an email'))) +
+    group('ERP for ' + esc(O.org.name), erpRows(S.erp || {}));
+}
 VIEWS['org-connection'] = function () {
   return orgGate('Connection', function () {
     // Only the organization you're in: the others and Add an organization are in the switcher at the top of the sidebar.
-    return orgHead(esc(O.org.name) + ' settings', 'How this computer works with ' + esc(O.org.name) + '. Your other organizations and Add an organization are in the switcher on Back to my Nikxel.') +
+    return orgHead(esc(O.org.name) + ' settings', 'How you and this computer work with ' + esc(O.org.name) + '. Your other organizations are under All organizations.') +
+      orgSelf() +
       group('This computer', row('Organization', esc(O.org.name), O.me.role === 'owner'
           ? '<form class="newproj" id="orgname-form"><input value="' + esc(O.org.name) + '" maxlength="80" autocomplete="off" aria-label="Organization name"><button class="btn">Rename</button></form>' : chip(true)) + row('You', esc(nameOf(O.me)) + (O.me.email ? ' · ' + esc(O.me.email) : ''), chip(true, esc(roleName(O.me.role)))) +
-        row('Disconnect this computer', 'Stops sharing from here. You stay in the organization and can connect again.', '<button type="button" class="btn" data-org="disconnect">Disconnect</button>')) +
+        row('Remove from this computer', 'This computer stops sharing to ' + esc(O.org.name) + ' and it leaves your workspaces. You stay in the organization and can sign in again any time.', '<button type="button" class="btn" data-org="disconnect">Remove…</button>')) +
       (O.me.role === 'owner' ? group('Dissolve', row('Dissolve ' + esc(O.org.name), 'Deletes the organization for everyone: its people, roles, projects and everything shared to it. This can’t be undone.',
         '<form class="newproj" id="dissolve-form"><input placeholder="Type ' + esc(O.org.name) + ' to confirm" maxlength="80" autocomplete="off" aria-label="Type the organization’s name to dissolve it"><button class="btn">Dissolve</button></form>')) : group('Leave', row('Leave ' + esc(O.org.name), 'You lose access to its projects. Choose whether what you shared stays for the team.',
         '<button type="button" class="btn" data-org="leave">Leave, keep what I shared</button><button type="button" class="btn" data-org="leaveall">Leave and delete it</button>')));
   });
 };
 
-// The + beside the organization's name: start one, or join one with an invite link.
-VIEWS['org-new'] = function () {
-  return orgGate('Add an organization', function () {
-    return orgHead('Add an organization', 'Like adding a Slack workspace: it sits beside ' + esc(O.org.name) + ' with its own people, roles and projects, and this computer switches to it. Switch back from the name at the top of the sidebar.') +
-      group('Start a new one', row('Organization name', 'You’ll be its owner. Invite your team after.',
-        '<form class="newproj" id="orgnew"><input placeholder="Company name" maxlength="80" autocomplete="off" aria-label="Company name" autofocus><button class="btn primary"' + (O.signing ? ' disabled' : '') + '>Start</button></form>')) +
-      group('Join one', row('Invite link', 'Paste the link its admin sent you.',
-        '<form class="newproj" id="orgjoin"><input placeholder="Invite link" autocomplete="off" aria-label="Invite link"><button class="btn"' + (O.signing ? ' disabled' : '') + '>Join</button></form>'));
-  });
-};
+// Older links to Add an organization open the join sheet.
+VIEWS['org-new'] = function (s) { return VIEWS['workspace-new'](s); };
 
 function orgClick(t) {
   var a = t.dataset.org, id = t.dataset.id;
@@ -1821,7 +1876,7 @@ function orgClick(t) {
   if (a === 'closeproj') { O.open = null; return orgRedraw(); }
   if (a === 'unshare') { if (!confirm('Unshare this? It’s deleted from the server for everyone on the project.')) return; return orgDo(orgCall('DELETE', '/api/projects/' + encodeURIComponent(t.dataset.proj) + '/meetings/' + encodeURIComponent(id)), 'Unshared.'); }
   if (a === 'unday') { if (!confirm('Delete your day summary for ' + day(id) + ' from the server?')) return; return orgDo(orgCall('DELETE', '/api/summaries/mine/' + id), 'Deleted.'); }
-  if (a === 'disconnect') { if (!confirm('Disconnect this computer from ' + O.org.name + '? Nothing more is shared from here until you connect again.')) return; O.loaded = false; return post({ type: 'orgDisconnect' }); }
+  if (a === 'disconnect') { if (!confirm('Remove ' + O.org.name + ' from this computer? You stay in it; nothing more is shared from here until you sign in again.')) return; O.loaded = false; return post({ type: 'orgDisconnect' }); }
   if (a === 'projout') {
     var pid = t.dataset.proj;
     return orgDo(orgCall('DELETE', '/api/projects/' + encodeURIComponent(pid) + '/members/' + encodeURIComponent(id)), 'Taken off the project.');
@@ -1863,18 +1918,32 @@ function drawInvite() {
   var i = INV.info, body;
   if (INV.info === undefined) body = '<p class="busy"><span class="dots"><i></i><i></i><i></i></span>Reading the invite…</p>';
   else if (!i) body = '<h2 id="inv-t">This invite doesn’t work any more</h2><p>It was already used, taken back, or Nikxel couldn’t reach your organization. Ask whoever sent it for a new link.</p>';
-  else body = '<div class="inv-mark">' + av(i.org, i.org) + '</div><h2 id="inv-t">Join ' + esc(i.org) + '?</h2>' +
-    '<p>You’re invited to join <b>' + esc(i.org) + '</b> as ' + (/^[aeiou]/i.test(i.role) ? 'an ' : 'a ') + esc(String(i.role).toLowerCase()) + '. ' +
-    'You’ll sign in with your work Google account, and it sits beside any organization you’re already in.</p>';
-  el.innerHTML = '<div class="dlg-scrim" data-inv="decline"></div><div class="dlg-wrap"><div class="dlg inv" role="dialog" aria-modal="true" aria-labelledby="inv-t">' +
+  else if (wsHave(i.org_id)) body = '<div class="inv-mark">' + av(i.org, i.org) + '</div><h2 id="inv-t">You’re already in ' + esc(i.org) + '</h2>' +
+    '<p>' + esc(i.org) + ' is one of your workspaces' + (wsHave(i.org_id).google ? ', as ' + esc(wsHave(i.org_id).google) : '') + '. The invite stays open for whoever it was meant for.</p>';
+  else {
+    var accts = (S && S.profiles && S.profiles.accounts) || [], cur = S && S.profiles && profile(S.profiles.active), pick = INV.email || (cur && cur.google) || accts[0] || '';
+    body = '<div class="inv-mark">' + av(i.org, i.org) + '</div><h2 id="inv-t">Join ' + esc(i.org) + '?</h2>' +
+      '<p>You’re invited to join <b>' + esc(i.org) + '</b> as ' + (/^[aeiou]/i.test(i.role) ? 'an ' : 'a ') + esc(String(i.role).toLowerCase()) + '. It becomes a workspace beside the ones you have.</p>' +
+      '<div class="inv-as">Join as ' + dropdown('invemail', accts.map(function (a) { return { value: a, label: a }; }).concat([{ value: '', label: 'Another email…' }]), pick, 'Another email…') + '</div>';
+    INV.email = pick;
+  }
+  var have = i && wsHave(i.org_id);
+  el.innerHTML = '<div class="dlg-scrim" data-inv="close"></div><div class="dlg-wrap"><div class="dlg inv" role="dialog" aria-modal="true" aria-labelledby="inv-t">' +
     '<div class="inv-body">' + body + '</div><div class="inv-foot">' +
-    (i ? '<button type="button" class="btn" data-inv="decline">Decline</button><button type="button" class="btn primary" data-inv="join">Join ' + esc(i.org) + '</button>'
-       : '<button type="button" class="btn" data-inv="decline">' + (INV.info === undefined ? 'Cancel' : 'Close') + '</button>') + '</div></div></div>';
+    (have ? '<button type="button" class="btn" data-inv="close">Close</button><button type="button" class="btn primary" data-inv="open">Open ' + esc(i.org) + '</button>'
+       : i ? '<button type="button" class="btn" data-inv="decline">Decline</button><button type="button" class="btn primary" data-inv="join">Join ' + esc(i.org) + '</button>'
+       : '<button type="button" class="btn" data-inv="close">' + (INV.info === undefined ? 'Cancel' : 'Close') + '</button>') + '</div></div></div>';
   var focus = el.querySelector('[data-inv="join"]') || el.querySelector('button'); if (focus) focus.focus();
 }
 function inviteAct(a) {
-  var token = INV && INV.token; INV = null; drawInvite();
-  if (a === 'join' && token) { goTo(S && S.status.dashboard ? 'org-new' : 'org-home'); orgEnter({ invite: token }); }
+  var token = INV && INV.token, info = INV && INV.info, email = INV && INV.email || '';
+  INV = null; drawInvite();
+  if (a === 'decline' && token) post({ type: 'workspace', op: 'decline', token: token });
+  if (a === 'open' && info) { var w = wsHave(info.org_id); if (w) post({ type: 'workspace', op: 'switch', pid: w.id }); O.loaded = false; goTo('org-home'); }
+  if (a === 'join' && token) {
+    // As the picked email; "Another email…" signs in with whichever account they choose in the browser.
+    W = { email: email || null, orgs: null, busy: false, note: '' }; goTo('workspace-new'); wsAdd({ invite: token });
+  }
 }
 
 function orgSubmit(form) {
@@ -1959,27 +2028,25 @@ document.addEventListener('drop', function (e) {
 
 // --- drawing ---------------------------------------------------------------------
 // Two sidebars: yours, and the organization's, which replaces it while you're in there.
-var navMode = null, orgMenu = null; // orgMenu: the org dropdown is open (null: its default, open outside, closed inside)
+var navMode = null;
 function drawNav() {
   var org = inOrg(), orgs = orgList();
-  var open = orgMenu == null ? !org : orgMenu;
-  var key = [org, open, JSON.stringify(orgs), profMenu, JSON.stringify(S && S.profiles)].join('|');
+  var key = [org, JSON.stringify(orgs), JSON.stringify(S && S.profiles)].join('|');
   if (navMode === key) return;
   navMode = key;
   document.body.classList.toggle('org', org);
-  // Organizations first, then this computer's sections, the profile at the bottom.
-  var orgEntry = (orgs.length // data-section is for the tour's pointer; data-orgmenu wins on click
-        ? '<button type="button" class="org-entry" data-orgmenu data-section="org-home" aria-expanded="' + open + '" title="Organizations">' + icon('org') + '<span class="lbl">Organizations</span>' + '<span class="chev">' + icon('chev') + '</span>' + '</button>' + (open ? orgMenuHTML(orgs) : '')
-        : '<button type="button" class="org-entry" data-section="org-home" title="Organization">' + icon('org') + '<span class="lbl">Organization</span></button>');
+  // Organization (the list of yours) first, then your own sections. Inside one: its name, its pages, and All organizations.
+  var cur = S && S.profiles && profile(S.profiles.active);
+  var orgEntry = '<button type="button" class="org-entry" data-section="orgs" title="Organization">' + icon('org') + '<span class="lbl">Organization</span></button>';
   nav.innerHTML = org
     ? '<button type="button" class="back" data-section="home" title="Back to my Nikxel">' + icon('back') + '<span class="lbl">Back to my Nikxel</span></button>' +
-      '<div class="label">Organization</div>' +
-      ORG_SECTIONS.map(function (x) { return '<button type="button" data-section="' + x[0] + '" title="' + x[1] + '">' + icon(x[2]) + '<span class="lbl">' + x[1] + '</span></button>'; }).join('') +
-      profileSwitcher()
+      '<button type="button" data-section="orgs" title="All organizations">' + icon('org') + '<span class="lbl">All organizations</span></button>' +
+      '<div class="label">' + esc(cur && cur.orgName ? cur.orgName : 'Organization') + '</div>' +
+      ORG_SECTIONS.map(function (x) { return '<button type="button" data-section="' + x[0] + '" title="' + x[1] + '">' + icon(x[2]) + '<span class="lbl">' + x[1] + '</span></button>'; }).join('')
     : '<div class="label">Organization</div>' + orgEntry +
       '<div class="label">Nikxel</div>' + SECTIONS.map(function (x) {
         return x ? '<button type="button" data-section="' + x[0] + '" title="' + x[1] + '">' + icon(x[0]) + '<span class="lbl">' + x[1] + '</span></button>' : '<div class="label">Setup</div>';
-      }).join('') + profileSwitcher();
+      }).join('');
 }
 // The orgs this account is in (read once per connection, again after a switch); [] when not connected.
 function orgList() {
@@ -1991,28 +2058,6 @@ function orgList() {
   return O.orgs || [];
 }
 function avatar(o) { return '<span class="av" aria-hidden="true">' + esc((o.name.trim()[0] || '?').toUpperCase()) + '</span>'; }
-function orgMenuHTML(orgs) {
-  return '<div class="orgmenu">' + orgs.map(function (o) {
-      return '<button type="button" class="orgpick" data-orgpick="' + esc(o.id) + '" title="' + esc(o.name) + '"' + (o.active ? ' aria-current="true"' : '') + '>' + avatar(o) +
-        '<span class="lbl">' + esc(o.name) + '<small>' + esc(o.role_name) + '</small></span>' + (o.active ? '<span class="on" aria-label="This computer"></span>' : '') + '</button>';
-    }).join('') +
-    '<button type="button" class="orgpick" data-section="org-new" title="Add an organization">' + icon('plus') + '<span class="lbl">Add an organization</span></button></div>';
-}
-// Into one of your organizations, Slack-style: the active one opens; another is switched to first.
-function orgPick(id) {
-  var o = (O.orgs || []).filter(function (x) { return x.id === id; })[0];
-  if (inOrg()) orgMenu = false;
-  var open = function () { navMode = null; if (current === 'org-home') { orgRedraw(); markNav(); } else goTo('org-home'); };
-  if (!o || o.active) return open();
-  O.signing = true;
-  return chatAsk('orgSwitch', '', { org: id }).then(function (r) {
-    O.signing = false;
-    if (r && r.error) { O.note = r.error; return open(); }
-    O.orgs.forEach(function (x) { x.active = x.id === id; });
-    O.note = ''; O.loaded = false; O.loading = false; O.open = null; O.sel = null; O.invite = null; O.erp = null;
-    open();
-  });
-}
 function navFade() {
   nav.classList.toggle('ft', nav.scrollTop > 2);
   nav.classList.toggle('fb', nav.scrollTop + nav.clientHeight < nav.scrollHeight - 2);
@@ -2399,7 +2444,7 @@ function selfState(s) {
   x.status = Object.assign({}, x.status, { google: true, dashboard: true, whatsapp: true });
   x.erp = Object.assign({}, x.erp, { connected: true, waiting: false, problem: '', url: (x.erp && x.erp.url) || 'https://example-erp.example.com' });
   var pr = x.profiles = x.profiles || {};
-  pr.profiles = (pr.profiles || []).concat([{ id: 'self-a', name: 'Example profile' }, { id: 'self-b', name: 'Example profile 2' }]).slice(0, Math.max(2, (pr.profiles || []).length));
+  pr.profiles = (pr.profiles || []).concat([{ id: 'self-a', title: 'Example organization', orgName: 'Example organization' }, { id: 'self-b', title: 'Just me' }]).slice(0, Math.max(2, (pr.profiles || []).length));
   if (!pr.active) pr.active = pr.profiles[0].id;
   if (!(pr.accounts || []).length) pr.accounts = ['example@example.com'];
   if (!(pr.erps || []).length) pr.erps = ['example-erp.example.com'];
@@ -2441,7 +2486,7 @@ function selfWalk(root) {
   return lines;
 }
 function selfMap() {
-  var keep = { S: S, O: O, P: P, current: current, profMenu: profMenu }, x = selfState(S), errs = [];
+  var keep = { S: S, O: O, W: W, current: current }, x = selfState(S), errs = [];
   var out = ['# The Nikxel window', '', 'Open it from the menu bar (Mac) or tray (Windows) icon → Open Nikxel…. A sidebar on the left lists the screens below. Settings read as **name** — what it does (its controls).',
     '', 'Anything named “Example …” or “example.com” is a stand-in so every row shows here; it is not the user’s. This map shows what the screens offer, not the user’s current profiles, accounts or organization: rows like Remove appear only when they apply (Remove needs two or more profiles).'];
   function one(key, title) {
@@ -2455,17 +2500,14 @@ function selfMap() {
   try {
     O = Object.assign({}, O, SELF_ORG);
     S = x;
-    var side = document.createElement('div');
-    try { side.innerHTML = profileSwitcher() + profileMenuHTML(x.profiles); } catch (e) { errs.push('sidebar: ' + e.message); }
-    out.push('', '## Sidebar', '- **Profile** (top of the sidebar) — the active profile; click it to switch profiles or add one (' + selfControls(side).join(' / ') + ')',
-      '- **Organization** — opens your team space (the screens under “Organization” below); “Back to my Nikxel” returns.',
+    out.push('', '## Sidebar', '- **Organization** — the organizations you’re in; open one for its people, projects and settings (the screens under “Organization” below); “All organizations” goes back to the list and “Back to my Nikxel” returns. ' + WS_SWITCH,
       '- **Update** — appears at the bottom when a new version is out; press it to install.');
     SECTIONS.forEach(function (s) { if (s) one(s[0], s[1]); });
-    one('profile-new', 'Add a profile (from Profile → Add profile…)');
+    one('orgs', 'Organizations (from Organization in the sidebar)');
+    one('workspace-new', 'Join or create an organization (from Organization → Join or create…)');
     out.push('', '# Organization', '', 'Your team space, opened from Organization in the sidebar. What you send here leaves your computer.');
     ORG_SECTIONS.forEach(function (s) { one(s[0], s[1]); });
-    one('org-new', 'Add an organization (from Organizations → Add…)');
-  } finally { S = keep.S; O = keep.O; P = keep.P; current = keep.current; profMenu = keep.profMenu; }
+  } finally { S = keep.S; O = keep.O; W = keep.W; current = keep.current; }
   window.nxSelfMapErrors = errs;
   return out.join('\n').replace(/\n{3,}/g, '\n\n') + '\n';
 }
@@ -2496,7 +2538,7 @@ window.nx = {
     INV = { token: token }; drawInvite();
     chatAsk('inviteInfo', token).then(function (r) { if (INV && INV.token === token) { INV.info = r || null; drawInvite(); } });
   },
-  go: function (section) { if (S) { if (section === 'profile-new') P = { id: null, busy: false, note: '' }; goTo(section); } },
+  go: function (section) { if (S) { if (section === 'workspace-new' || section === 'profile-new' || section === 'org-new') { W = { email: null, orgs: null, busy: false, note: '' }; section = 'workspace-new'; } goTo(section); } },
   tourResume: function (skip) { if (!tourEls) return; if (skip || tourAt >= tourSteps.length - 1) return endTour(); tourAt++; showTourStep(); },
   found: function (q, list) {
     found = { q: q, list: list };
@@ -2537,6 +2579,10 @@ document.addEventListener('click', function (e) {
   }
   var x = e.target.closest('[data-closetab]');
   if (x) { e.stopPropagation(); post({ type: 'closeTab', id: x.dataset.closetab }); return; }
+  var ddb = e.target.closest('[data-dd],[data-ddv]');
+  if (ddb && ddb.dataset.dd) { ddOpen = ddOpen === ddb.dataset.dd ? null : ddb.dataset.dd; ddRedraw(); return; }
+  if (ddb) { var k = ddb.dataset.ddkind; ddOpen = null; ddPick(k, ddb.dataset.ddv); ddRedraw(); return; }
+  if (ddOpen) { ddOpen = null; ddRedraw(); }
   var inv = e.target.closest('[data-inv]');
   if (inv) { inviteAct(inv.dataset.inv); return; }
   var t = e.target.closest('button');
@@ -2544,15 +2590,8 @@ document.addEventListener('click', function (e) {
   if (T && t.closest('.dlg')) { tplClick(t); return; }
   if (t.dataset.erp) { erpClick(t); return; }
   if (t.dataset.org) { orgClick(t); return; }
-  if (t.hasAttribute('data-orgmenu')) {
-    orgMenu = t.getAttribute('aria-expanded') !== 'true'; markNav();
-    var menu = nav.querySelector('.orgmenu'); if (menu) menu.scrollIntoView({ block: 'nearest', behavior: reduce ? 'auto' : 'smooth' }); // it opens at the bottom of a short window
-    return;
-  }
+  if (t.dataset.orgopen) { if (t.dataset.orgopen !== (S.profiles || {}).active) post({ type: 'workspace', op: 'switch', pid: t.dataset.orgopen }); O.loaded = false; navMode = null; goTo('org-home'); return; }
   if (t.dataset.prof) { profClick(t); return; }
-  if (t.hasAttribute('data-profmenu')) { profMenu = !profMenu; markNav(); return; }
-  if (t.dataset.profpick) { profMenu = false; markNav(); if (t.dataset.profpick !== (S.profiles || {}).active) post({ type: 'profile', op: 'switch', id: t.dataset.profpick }); return; }
-  if (t.dataset.orgpick) { profMenu = false; orgPick(t.dataset.orgpick); return; }
   if (t.dataset.wn) { var steps = featureSteps([t.dataset.wn]); if (steps.length) startTour(steps, seenWhatsNew); return; }
   if (t.id === 'fold') {
     var folded = !document.body.classList.contains('folded');
@@ -2702,6 +2741,7 @@ document.addEventListener('input', function (e) {
 });
 document.addEventListener('change', function (e) {
   var t = e.target;
+  if (t.dataset && t.dataset.wsemail && t.value) { post({ type: 'workspace', op: 'setEmail', pid: t.dataset.wsemail, email: t.value }); return; }
   if (t.dataset && t.dataset.autorunon && t.value) { post({ type: 'autoRun', id: t.dataset.autorunon, file: t.value }); pickFor = null; redrawAutomations(); return; }
   if (t.dataset && t.dataset.draft && draft) { draft[t.dataset.draft] = t.value; if (t.dataset.draft === 'trigger' || t.dataset.draft === 'days') redrawAutomations(); return; }
   if (!t.dataset || !t.dataset.key) return;

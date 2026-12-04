@@ -57,10 +57,11 @@ enum ERP {
         return u
     }
 
-    /// Forgets the session (the address stays, for reconnecting).
+    /// Forgets the session (the address stays, for reconnecting); the workspaces that used it no longer have an ERP.
     static func disconnect() {
-        storedSession = nil
         let h = host
+        storedSession = nil
+        Profiles.unlinkERP(h)
         DispatchQueue.global(qos: .utility).async { with(host: h) { quit() } }
     }
     static let port = 9223
@@ -155,8 +156,10 @@ enum ERP {
 
     /// The Odoo session cookie captured at sign-in, or nil. Lives in a 0600 file
     /// (like the share token), not the Chrome profile, so reads need no browser.
+    /// A profile with no ERP of its own (another org's) has none: it never borrows the fallback host's.
     static var storedSession: String? {
         get {
+            if overrideHost == nil, let p = Profiles.active, p.erp == nil { return nil }
             let s = (try? String(contentsOfFile: sessionFile, encoding: .utf8))?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             return (s?.isEmpty == false) ? s : nil
@@ -294,12 +297,16 @@ enum ERP {
         }
     }
 
-    /// Names of the projects where the user has a task assigned to them, or assigned one (created it). nil when not connected or on failure.
+    /// Names of the projects where the user has a task assigned to them, or assigned one (created it), plus the ones they
+    /// manage, created or starred, so a new project with no tasks yet shows too. nil when not connected or on failure.
     static func myProjectNames() -> [String]? {
         guard isConnected, let uid = sessionUID(), uid > 0,
               let rows = callKw("project.task", "search_read",
                                 args: [["|", ["user_ids", "in", [uid]], ["create_uid", "=", uid]], ["project_id"]]) as? [[String: Any]] else { return nil }
-        return Array(Set(rows.compactMap { ($0["project_id"] as? [Any])?.last as? String })).sorted()
+        // A server without favourites (older Odoo) still answers the task half.
+        let own = callKw("project.project", "search_read",
+                         args: [["|", "|", ["user_id", "=", uid], ["create_uid", "=", uid], ["favorite_user_ids", "in", [uid]]], ["name"]]) as? [[String: Any]] ?? []
+        return Array(Set(rows.compactMap { ($0["project_id"] as? [Any])?.last as? String } + own.compactMap { $0["name"] as? String })).sorted()
     }
 
     struct TouchedTask { let name, project, stage, deadline: String }

@@ -53,7 +53,9 @@ import AppKit
         }
         run("/etc/hosts", "pdf")
         check(answers["/etc/hostspdf"]! != nil, "a file outside the folder isn't opened")
-        for (file, kind, ext) in [(files[0], "pdf", "pdf"), (styled[0], "pdf", "pdf"), (styled[0], "word", "docx")] {
+        run(styled[0].path, "word")
+        check(answers[styled[0].path + "word"]! != nil, "a styled page is PDF only: Word is declined")
+        for (file, kind, ext) in [(files[0], "pdf", "pdf"), (files[0], "word", "docx"), (styled[0], "pdf", "pdf")] {
             run(file.path, kind)
             let out = file.deletingPathExtension().appendingPathExtension(ext)
             let size = (try? FileManager.default.attributesOfItem(atPath: out.path)[.size] as? Int) ?? 0

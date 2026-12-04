@@ -154,6 +154,9 @@ enum DashboardData {
     /// `me`: the user's own names, so "Nikhil" in an attendee list isn't a person to list.
     static func tasksAndPeople(_ library: [SummaryLibrary.Entry], me: [String] = []) -> (tasks: [[String: Any]], people: [[String: Any]]) {
         let me = Set(me.map { $0.lowercased() }.filter { !$0.isEmpty })
+        // A person renamed anywhere ("Shakil" -> "Shakeel") is one person here, under the right name.
+        let fixes = TwinProfile.corrections()
+        func fixed(_ name: String) -> String { TwinProfile.correct(name, with: fixes) }
         var tasks: [[String: Any]] = []
         struct Person { var meetings: [[String: Any]] = []; var theirs: [[String: Any]] = []; var mine: [[String: Any]] = [] }
         var people: [String: Person] = [:], order: [String] = []
@@ -166,15 +169,16 @@ enum DashboardData {
                  "mine": isMe(i.owner), "meeting": meeting]
             }
             tasks += items
-            let owners = items.compactMap { $0["mine"] as? Bool == false ? ($0["owner"] as? String).flatMap(person) : nil }
-            var names = attendees(text)
+            let owners = items.compactMap { $0["mine"] as? Bool == false ? ($0["owner"] as? String).flatMap(person).map(fixed) : nil }
+            var names: [String] = []
+            for a in attendees(text).map(fixed) where !names.contains(where: { $0.caseInsensitiveCompare(a) == .orderedSame }) { names.append(a) }
             for o in owners where !names.contains(where: { $0.caseInsensitiveCompare(o) == .orderedSame }) { names.append(o) }
             for name in names where !me.contains(name.lowercased()) {
                 let key = name.lowercased()
                 if people[key] == nil { order.append(key); people[key] = Person() }
                 people[key]?.meetings.append(meeting.merging(["name": name]) { a, _ in a })
                 for i in items where i["done"] as? Bool == false {
-                    if (i["owner"] as? String).flatMap(person)?.lowercased() == key { people[key]?.theirs.append(i) }
+                    if (i["owner"] as? String).flatMap(person).map(fixed)?.lowercased() == key { people[key]?.theirs.append(i) }
                     else if i["mine"] as? Bool == true { people[key]?.mine.append(i) }
                 }
             }
@@ -186,13 +190,14 @@ enum DashboardData {
         return (tasks, list)
     }
 
-    typealias ProfileRow = (id: String, name: String, google: String?, erp: String?, orgName: String?)
+    typealias ProfileRow = (id: String, name: String, google: String?, erp: String?, orgName: String?, orgId: String?, signedOut: String?)
 
     /// What the page's profile switcher and Connections list draw: the profiles, which is active,
     /// every Google account on this computer (not the half-added `_pending` one) and every ERP.
     static func profiles(active: String?, profiles: [ProfileRow], accounts: [String], erps: [String]) -> [String: Any] {
         ["active": active ?? NSNull(),
-         "profiles": profiles.map { ["id": $0.id, "name": $0.name, "google": $0.google ?? NSNull(), "erp": $0.erp ?? NSNull(), "orgName": $0.orgName ?? NSNull()] as [String: Any] },
+         "profiles": profiles.map { ["id": $0.id, "title": $0.orgName ?? "Just me", "google": $0.google ?? NSNull(), "erp": $0.erp ?? NSNull(),
+                                     "orgName": $0.orgName ?? NSNull(), "orgId": $0.orgId ?? NSNull(), "signedOut": $0.signedOut ?? NSNull()] as [String: Any] },
          "accounts": accounts.filter { $0 != "_pending" }, "erps": erps]
     }
 }

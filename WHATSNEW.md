@@ -10,11 +10,30 @@ the first time someone opens Nikxel after updating (and again from Show me).
   The tour opens that section and points at it in the sidebar. Title and text are optional;
   without them the step shows the change's own title and paragraph. A new feature gets a
   step for each place and option the user should know; a fix usually gets none.
-  Sections: home, chat, library, tasks, automations, people, activity, whatsnew, you,
+  Sections: home, chat, library, tasks, automations, people, activity, whatsnew, you, orgs (the list of organizations),
   meetings, whatsapp, connections, advanced, and the organization's org-home, org-chart,
   org-projects, org-roles, org-shared, org-connection, and meeting: a step shown inside the newest
   meeting summary, pointing at its Push to dashboard bar.
 -->
+
+## 2026-12-04
+
+### Organizations, one list
+You're one person in Nikxel: your meetings, notes, chat, calendar and mail from every email stay the same whatever you open. Organization in the sidebar lists the organizations you're in. Open one for its people, projects and settings, where you pick the email you use there and connect its ERP. Join or create another from the same list. Connections lists every email you've connected.
+tour: orgs | Your organizations | Every organization you're in. Open one to see inside it, or join or create another.
+tour: connections | Your emails | Every email you've connected, read for your calendar and mail.
+
+### Push minutes: organization, then project
+Push to dashboard on a meeting page now asks for the organization first, then a project in it.
+
+### Signed out, said plainly
+If an organization stops accepting this computer, its workspace says you were signed out, with Sign in again, instead of looking connected while nothing goes through. Remove a workspace and its organization forgets this computer too.
+
+### Share a page as a link
+Share on a meeting page now sends a link instead of a file, so it opens on any phone. Anyone with the link can read it; sharing the same page again updates the same link.
+
+### Fixes
+Names stay put when someone signs in again, so "Someone" and emails no longer show where a name should. Renaming a person on one meeting page renames them everywhere, so the People list shows them once. Find them lists ERP projects you manage or created, even with no tasks yet. Documents with their own look come as a PDF.
 
 ## 2026-12-03
 

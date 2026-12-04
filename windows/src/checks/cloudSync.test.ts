@@ -138,7 +138,7 @@ test("CloudSync: dayItems, stable id, no-token no-op, pair, pushDay body", async
   assert.equal(await CS.addOrgProfile({ org: "o2" }, async () => "idtok", fake, async () => null), null);
   const np = PR.activeProfile();
   assert.deepEqual([PR.allProfiles().length, np.orgId, np.orgName, np.google, np.erp], [3, "o2", "Vizion", "a@x.com", null], "addOrgProfile adds a profile for o2 and activates it");
-  assert.deepEqual(asked, { org: "o2", id_token: "idtok" });
+  assert.deepEqual(asked, { org: "o2", id_token: "idtok", name: PR.ownerName() });
   assert.deepEqual([CS.tokenFor(np.id), CS.tokenFor("A")], ["t2", "tokA2"], "new profile has its own token, A's kept");
   assert.equal(PR.allProfiles().find((x: any) => x.id === "A").orgId, "o1", "A's orgId unchanged");
   assert.equal(await CS.addOrgProfile({ org: "o1" }, async () => assert.fail("no sign-in"), fake, async () => null), null);
@@ -168,7 +168,7 @@ test("CloudSync: dayItems, stable id, no-token no-op, pair, pushDay body", async
   assert.equal(await CS.addOrgProfile({ org_name: "Newco" }, async (pid: string) => { gotFor = pid; PR.setActive("A"); return "idtok"; }, startSend, async () => null), null);
   const nc = PR.allProfiles().find((x: any) => x.id === gotFor);
   assert.deepEqual([PR.allProfiles().length, nc.name, nc.orgName, nc.google, nc.erp], [before + 1, PR.ownerName(), "Newco", "a@x.com", null], "start from a profile with an org: new profile named after the user, not the org");
-  assert.deepEqual([paths, asked], [["/api/auth/app"], { org_name: "Newco", id_token: "idtok" }], "signed in via /api/auth/app with {org_name, id_token}");
+  assert.deepEqual([paths, asked], [["/api/auth/app"], { org_name: "Newco", id_token: "idtok", name: PR.ownerName() }], "signed in via /api/auth/app with {org_name, id_token}");
   assert.deepEqual([CS.tokenFor(gotFor), CS.tokenFor("A")], ["tN", "tokA2"], "token lands on the new profile though A became active mid-sign-in");
   // Leave while in other orgs: the token moved, so the org id is cleared and read again.
   PR.setActive("B");

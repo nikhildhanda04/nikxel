@@ -28,6 +28,11 @@ test("ERP per host: hosts, explicit host, expiry, linkERP, source tag, facts", a
   assert.deepEqual(ERP.hosts(), [], "hosts excludes dirs no profile references");
   assert.equal(ERP.storedSession("b.com"), "sid-b");
   assert.equal(ERP.activeHost(), null);
+  // another org's profile, with no ERP of its own, doesn't borrow the fallback host's session.
+  fs.mkdirSync(path.join(d, "erp", "erp.forklyft.in"), { recursive: true });
+  fs.writeFileSync(path.join(d, "erp", "erp.forklyft.in", "session"), "sid-f");
+  assert.ok(ERP.storedSession() === "" && !ERP.isConnected(), "no ERP on the profile, no session");
+  assert.equal(ERP.storedSession("erp.forklyft.in"), "sid-f", "an explicit host still reads its own");
   P.setActiveERP("a.com");
   assert.equal(ERP.activeHost(), "a.com");
   assert.equal(ERP.storedSession(), "sid-a", "resolution follows the active profile");

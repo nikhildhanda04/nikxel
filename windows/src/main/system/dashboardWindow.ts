@@ -29,7 +29,7 @@ import * as WhatsNew from "./whatsNew";
 import { EXTRACT_JS, pageMarkdown } from "./selfKnowledge";
 import { NotePage } from "../recording/notePage";
 import { CloudSync } from "./cloudSync";
-import { activeProfile, allProfiles, createProfile, removeProfile, setActive, setGoogle, unlinkGoogle } from "./profiles";
+import { activeProfile, allProfiles, removeProfile, setActive, setGoogle, unlinkGoogle } from "./profiles";
 import { bus } from "../core/bus";
 import * as DashboardData from "./dashboardData";
 import * as DayPage from "./dayPage";
@@ -403,26 +403,23 @@ function handle(m: Record<string, any>): void {   // eslint-disable-line @typesc
     }
     case "orgSignIn":
     case "orgSwitch": {
-      // Sign in to an organization with Google: another of the user's orgs ({org}), a new ({org_name}) or joined
-      // ({invite}) one, or (none of those) the one the account is in. A profile that already has an org gets a
-      // new profile for it, never /me/switch; a profile without one signs in itself. Both target the profile
-      // active now, whatever is active when Google or the server answers.
+      // The Organization page's Sign in with Google, join and start: through the same path as the join sheet.
+      // A signed-out workspace signs in again to its own org.
       const id = m.id;
       const req = Object.fromEntries(([["org", m.org], ["org_name", m.orgName], ["invite", m.invite]] as const).filter(([, v]) => typeof v === "string" && v)) as Record<string, string>;
-      const pid = activeProfile()?.id;
-      if (!pid) { reply(id, { error: "Add a profile first." }); break; }
-      const finish = (error: string | null) => { cblog(`Dashboard: organization sign-in ${error ? "failed" : "done"}`); reply(id, { error }); push(); };
-      if (Object.keys(req).length && CloudSync.tokenFor(pid)) { void CloudSync.addOrgProfile(req, GoogleAuth.identityFor).then(finish); break; }
-      void GoogleAuth.identityFor(pid).then(async t => finish(t ? await CloudSync.signIn(t, req, pid) : "Google sign-in didn’t finish. Try again."));
+      const a = activeProfile();
+      if (!Object.keys(req).length && a?.signedOut && a.orgId) req.org = a.orgId;
+      void CloudSync.addOrgProfile(req, GoogleAuth.identityFor).then(error => { cblog(`Dashboard: organization sign-in ${error ? "failed" : "done"}`); reply(id, { error }); push(); });
       break;
     }
     case "orgMoved": {
-      // Left an org while in others: the server moved this profile's token, so its org is read again.
+      // Left an org while in others. With other workspaces, this one just goes; as the only one, the server
+      // moved its token to another org, which is read again.
       const pid = activeProfile()?.id;
-      if (pid) void CloudSync.orgMoved(pid).then(() => push());
+      if (pid) void (allProfiles().length > 1 ? CloudSync.removeWorkspace(pid).then(g => { if (g) GoogleAuth.evict(g); }) : CloudSync.orgMoved(pid)).then(() => push());
       break;
     }
-    case "profile": profileOp(m); break;
+    case "workspace": workspaceOp(m); break;
     case "tourMeeting": {
       // A tour step that lives inside a meeting summary: the newest one opens, and its page shows the step.
       const mt = SummaryLibrary.scan().find(e => e.kind === "meetings" && /\.html$/i.test(e.file));
@@ -438,7 +435,17 @@ function handle(m: Record<string, any>): void {   // eslint-disable-line @typesc
       void ERP.myProjectNames().then(names => reply(id, names ? { names } : { error: "Couldn’t read your ERP. Connect it under Connections, then try again." }));
       break;
     }
-    case "orgDisconnect": CloudSync.unpair(); cblog("Dashboard: this computer disconnected from its organization"); push(); break;
+    case "orgDisconnect": {
+      // Removed from this computer, or left: the workspace goes (the server forgets this computer). The only
+      // one becomes "Just me" instead, keeping its email and ERP.
+      const pid = activeProfile()?.id;
+      if (!pid) break;
+      const tok = CloudSync.tokenFor(pid);
+      void (allProfiles().length > 1 ? CloudSync.removeWorkspace(pid).then(g => { if (g) GoogleAuth.evict(g); })
+        : (tok ? CloudSync.httpSend("/api/device/logout", {}, tok) : Promise.resolve(null)).then(() => CloudSync.unpair()))
+        .then(() => { cblog("Dashboard: workspace removed from this computer"); push(); });
+      break;
+    }
     case "copyText": clipboard.writeText(String(m.text ?? "")); break;
     case "learnDecide": if (typeof m.key === "string") { Learning.decide(m.key, m.yes === true); push(); } break;
     case "autoRun": {
@@ -510,7 +517,7 @@ function set(key: string, value: unknown): void {
     case "waUnattendedMinutes": Settings.waUnattendedMinutes = Math.max(1, Math.min(120, num)); break;
     case "waQuietFrom": Settings.waQuietFrom = num; break;
     case "waQuietTo": Settings.waQuietTo = num; break;
-    case "userName": if (text) Settings.userName = text; break;
+    case "userName": if (text) { Settings.userName = text; void CloudSync.pushName(text); } break;
     case "waOwnName": Settings.waOwnName = text; break;
     case "userContext": Settings.userContext = text; break;
   }
@@ -548,22 +555,37 @@ function run(name: string): void {
 /// The profile switcher, Add profile and Connections: switch, add, remove, give a profile a Google
 /// account, add or disconnect a Google account, disconnect an ERP. Changes that move the active
 /// profile emit profile-changed, which pushes fresh state.
-function profileOp(m: Record<string, any>): void {   // eslint-disable-line @typescript-eslint/no-explicit-any
-  const id = m.id, pid = String(m.id ?? "");
+/// The workspace switcher, Connections and the join sheet. `id` is the request id; `pid` a workspace. Port of workspaceOp.
+function workspaceOp(m: Record<string, any>): void {   // eslint-disable-line @typescript-eslint/no-explicit-any
+  const id = m.id, pid = String(m.pid ?? ""), email = typeof m.email === "string" && m.email ? m.email : null;
   switch (m.op) {
     case "switch": setActive(pid); break;
-    case "add": {
-      const name = String(m.name ?? "").trim();
-      if (!name) return reply(id, { error: "Give the profile a name." });
-      reply(id, { id: createProfile(name).id });
+    case "orgs": {
+      // The orgs `email` is in, before choosing one; `have`: already a workspace here.
+      if (!email) return reply(id, { error: "Pick an email first." });
+      void GoogleAuth.account(email).identityToken().then(async t => {
+        if (!t) return reply(id, { error: "Google sign-in didn’t finish. Try again." });
+        const r = await CloudSync.orgs(t);
+        const have = new Set(allProfiles().filter(x => !x.signedOut).map(x => x.orgId));
+        reply(id, r ? { orgs: r.orgs.map(o => ({ ...o, have: have.has(o.id) })) } : { error: "Couldn’t reach your organization’s server. Check your internet, then try again." });
+      });
       break;
     }
-    case "remove": if (allProfiles().length > 1) { const g = removeProfile(pid); if (g) GoogleAuth.evict(g); push(); } break;
-    case "link": if (typeof m.email === "string") { setGoogle(m.email, pid); push(); } break;
-    // Add profile's "Add another account" names the profile being set up; Connections' doesn't (the active one).
-    case "googleAdd": void GoogleAuth.add(typeof m.pid === "string" ? m.pid : activeProfile()?.id ?? null).then(email => { reply(id, { email }); push(); }); break;
-    case "googleRemove": if (typeof m.email === "string") { unlinkGoogle(m.email); GoogleAuth.evict(m.email); push(); } break;
+    case "add": {
+      // Join or open: {org}, {orgName} (create) or {invite}, as `email`.
+      const req = Object.fromEntries(([["org", m.org], ["org_name", m.orgName], ["invite", m.invite]] as const).filter(([, v]) => typeof v === "string" && v)) as Record<string, string>;
+      void CloudSync.addOrgProfile(req, GoogleAuth.identityFor, CloudSync.httpSend, CloudSync.httpGet, email).then(error => {
+        cblog(`Dashboard: workspace ${error ? "not added" : "added"}`); reply(id, { error }); push();
+      });
+      break;
+    }
+    case "remove": if (allProfiles().length > 1) void CloudSync.removeWorkspace(pid).then(g => { if (g) GoogleAuth.evict(g); push(); }); break;
+    case "setEmail": if (email) { setGoogle(email, pid); push(); } break;
+    // A new email for the list; the join sheet then picks a workspace for it.
+    case "googleAdd": void GoogleAuth.add(null).then(e => { reply(id, { email: e }); push(); }); break;
+    case "googleRemove": if (email) { unlinkGoogle(email); GoogleAuth.evict(email); push(); } break;
     case "erpRemove": if (typeof m.host === "string") { ERP.disconnect(m.host); push(); } break;
+    case "decline": if (typeof m.token === "string") void CloudSync.declineInvite(m.token); break;
   }
 }
 

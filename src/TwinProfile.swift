@@ -4,7 +4,7 @@ import Foundation
 /// ~/.nikxel/twin/profile.md (0600, like the ERP session). Separate from the
 /// user's own `userContext`, which this never touches.
 enum TwinProfile {
-    private static var file: String { NSHomeDirectory() + "/.nikxel/twin/profile.md" }
+    static var file = NSHomeDirectory() + "/.nikxel/twin/profile.md"   // settable for checks
 
     static var learned: String {
         get { (try? String(contentsOfFile: file, encoding: .utf8)) ?? "" }
@@ -55,10 +55,23 @@ enum TwinProfile {
         }
     }
 
-    /// Applies each learned correction, case-insensitive and on word boundaries.
-    static func correct(_ text: String) -> String {
+    /// Remembers `wrong -> right` (a person renamed on one page, say), so it's fixed everywhere from now on.
+    /// Speaker labels ("Speaker 2", "Other") aren't names and aren't kept; a name already corrected keeps its first fix.
+    static func addCorrection(_ wrong: String, _ right: String) {
+        let w = wrong.trimmingCharacters(in: .whitespaces), r = right.trimmingCharacters(in: .whitespaces)
+        guard !w.isEmpty, !r.isEmpty, w.caseInsensitiveCompare(r) != .orderedSame, !w.contains("->"), !r.contains("->"),
+              w.range(of: #"^(speaker|other|unknown|person|participant|me)\b"#, options: [.regularExpression, .caseInsensitive]) == nil,
+              !corrections().contains(where: { $0.wrong.caseInsensitiveCompare(w) == .orderedSame }) else { return }
+        var t = learned
+        if let end = t.range(of: "<!--/corrections-->") { t.insert(contentsOf: "\(w) -> \(r)\n", at: end.lowerBound) }
+        else { t += (t.isEmpty ? "" : "\n\n") + "<!--corrections-->\n\(w) -> \(r)\n<!--/corrections-->\n" }
+        learned = t
+    }
+
+    /// Applies each learned correction, case-insensitive and on word boundaries. `fixes`: corrections() read once by a caller in a loop.
+    static func correct(_ text: String, with fixes: [(wrong: String, right: String)]? = nil) -> String {
         var out = text
-        for (wrong, right) in corrections() {
+        for (wrong, right) in fixes ?? corrections() {
             guard let re = try? NSRegularExpression(pattern: "\\b" + NSRegularExpression.escapedPattern(for: wrong) + "\\b",
                                                     options: [.caseInsensitive]) else { continue }
             out = re.stringByReplacingMatches(in: out, range: NSRange(out.startIndex..., in: out),

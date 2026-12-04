@@ -5,7 +5,7 @@ import { richHtml } from "../recording/markdown";
 import { Settings } from "../core/settings";
 import { TwinProfile } from "./twinProfile";
 import { chromeUserAgent } from "../whatsapp/chromeWhatsApp";
-import { activeProfile, allProfiles, setActiveERP, profileHome } from "./profiles";
+import { activeProfile, allProfiles, setActiveERP, unlinkERP, profileHome } from "./profiles";
 import * as fs from "fs";
 import * as path from "path";
 
@@ -52,6 +52,9 @@ export function storedSession(host?: string): string {
     if (!fs.existsSync(f)) setSession(legacy, activeHost() ?? "erp.forklyft.in");
     Settings.erpSession = "";
   }
+  // A profile with no ERP of its own (another org's) has none: it never borrows the fallback host's.
+  const p = activeProfile();
+  if (!host && p && !p.erp) return "";
   try { return fs.readFileSync(path.join(dir(hostOf(host)), "session"), "utf8").trim(); } catch { return ""; }
 }
 function setSession(v: string, host?: string): void {
@@ -86,8 +89,11 @@ export function cookieIsOurs(domain: string, host?: string): boolean {
 }
 
 /// Forgets that host's session (the address stays, for reconnecting).
+/// Forgets the session; the workspaces that used it no longer have an ERP.
 export function disconnect(host?: string): void {
+  const h = hostOf(host);
   setSession("", host);
+  unlinkERP(h);
   void Promise.resolve().then(() => session.fromPartition(partition(host)).clearStorageData({ storages: ["cookies"] })).catch(() => { /* nothing to clear */ });
 }
 
@@ -207,7 +213,12 @@ export async function myProjectNames(): Promise<string[] | null> {
   if (!uid) return null;
   const rows = await callKw("project.task", "search_read", [["|", ["user_ids", "in", [uid]], ["create_uid", "=", uid]], ["project_id"]]);
   if (!Array.isArray(rows)) return null;
-  return [...new Set(rows.map(r => (r as any)?.project_id).filter(v => Array.isArray(v) && typeof v[1] === "string").map(v => v[1] as string))].sort();
+  // Plus the ones they manage, created or starred, so a new project with no tasks yet shows too.
+  // A server without favourites (older Odoo) still answers the task half.
+  const own = await callKw("project.project", "search_read", [["|", "|", ["user_id", "=", uid], ["create_uid", "=", uid], ["favorite_user_ids", "in", [uid]]], ["name"]]);
+  const names = rows.map(r => (r as any)?.project_id).filter(v => Array.isArray(v) && typeof v[1] === "string").map(v => v[1] as string);
+  if (Array.isArray(own)) for (const p of own) if (typeof (p as any)?.name === "string") names.push((p as any).name);
+  return [...new Set(names)].sort();
 }
 
 export interface TouchedTask { name: string; project: string; stage: string; deadline: string }

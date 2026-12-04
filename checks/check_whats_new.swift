@@ -43,7 +43,7 @@ import Foundation
         let real = WhatsNew.parse(try String(contentsOfFile: "WHATSNEW.md", encoding: .utf8))
         check(!real.isEmpty && real.allSatisfy { !$0.items.isEmpty }, "WHATSNEW.md parses, every update has changes")
         let sections: Set = ["home", "chat", "library", "tasks", "automations", "people", "activity", "whatsnew", "you", "meetings", "whatsapp",
-                             "connections", "advanced", "org-home", "org-chart", "org-projects", "org-roles", "org-shared", "org-connection", "meeting"]
+                             "connections", "advanced", "orgs", "org-home", "org-chart", "org-projects", "org-roles", "org-shared", "org-connection", "meeting"]
         let bad = real.flatMap(\.items).flatMap(\.tour).filter { !sections.contains($0.section) }.map(\.section)
         check(bad.isEmpty, "every tour step names a real section \(bad)")
         print(fails == 0 ? "all good" : "\(fails) failed")

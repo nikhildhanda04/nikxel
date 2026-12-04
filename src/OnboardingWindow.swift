@@ -189,6 +189,10 @@ final class OnboardingWindowController: NSWindowController, WKScriptMessageHandl
             agentInstallPoll?.invalidate(); agentInstallPoll = nil; closeInstallPointer()
             refreshAvailableAgents()
         case "finish": finishSetup()
+        case "finishOrg":
+            // Last step: into the join sheet, which lists the organizations their email is in.
+            finishSetup(tour: false)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { DashboardWindowController.show(section: "workspace-new") }
         default: break
         }
     }
@@ -257,6 +261,7 @@ final class OnboardingWindowController: NSWindowController, WKScriptMessageHandl
                 "connected": (GoogleAuth.active?.isAuthorized ?? false),
                 "waiting": googlePoll != nil,
             ],
+            "org": CloudSync.token != nil,
             "agents": agents,
             "testing": agentHealth.count < CodingAgent.allCases.count,
         ]
@@ -488,14 +493,14 @@ final class OnboardingWindowController: NSWindowController, WKScriptMessageHandl
         push()
     }
 
-    private func finishSetup() {
+    private func finishSetup(tour: Bool = true) {
         NikxelSettings.connectedAgent = chosenAgent
         NikxelSettings.onboardingCompleted = true
         stopPolling()
         close()
         // Then show them where everything is: the whole tour on every finish,
         // even for someone who saw it before (setup run again from Settings).
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { CoachTour.replay() }
+        if tour { DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { CoachTour.replay() } }
     }
 
     // MARK: - Avatar actions

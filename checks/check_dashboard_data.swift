@@ -1,4 +1,4 @@
-// swiftc src/NoteName.swift src/SummaryLibrary.swift src/DashboardData.swift checks/check_dashboard_data.swift -o /tmp/cdd && /tmp/cdd
+// swiftc src/NoteName.swift src/SummaryLibrary.swift src/DashboardData.swift src/TwinProfile.swift checks/check_dashboard_data.swift -o /tmp/cdd && /tmp/cdd
 import Foundation
 
 @main struct CheckDashboardData {
@@ -53,12 +53,14 @@ import Foundation
         check(replies.map { $0["name"] as? String } == ["Priya", "Ali"], "bot replies newest first")
         try? fm.removeItem(at: tmp)
 
-        let ps: [DashboardData.ProfileRow] = [("a1", "Work", "me@work.com", "erp.work.com", "Acme"), ("b2", "Side", "me@gmail.com", nil, "Globex")]
+        let ps: [DashboardData.ProfileRow] = [("a1", "Work", "me@work.com", "erp.work.com", "Acme", "o1", nil), ("b2", "Side", "me@gmail.com", nil, nil, nil, "revoked")]
         let pl = DashboardData.profiles(active: "b2", profiles: ps, accounts: ["me@work.com", "me@gmail.com", "x@y.com", "_pending"], erps: ["erp.work.com"])
         check((pl["accounts"] as? [String])?.count == 3, "three accounts, the _pending one left out")
         check(pl["active"] as? String == "b2", "active is the active id")
         let rows = pl["profiles"] as? [[String: Any]] ?? []
-        check(rows.count == 2 && rows[1]["orgName"] as? String == "Globex" && rows[1]["erp"] is NSNull && rows[0]["google"] as? String == "me@work.com", "profile rows carry google, erp and orgName")
+        check(rows.count == 2 && rows[0]["title"] as? String == "Acme" && rows[1]["title"] as? String == "Just me" && rows[1]["erp"] is NSNull
+              && rows[0]["google"] as? String == "me@work.com" && rows[0]["orgId"] as? String == "o1" && rows[1]["signedOut"] as? String == "revoked",
+              "workspace rows carry their title (org, else Just me), email, ERP, org id and signed-out state")
         check((pl["erps"] as? [String]) == ["erp.work.com"], "erps listed")
 
         // The meeting page and the Tasks tab tick through one function: the .md and the page both change.
@@ -72,6 +74,24 @@ import Foundation
         check((try? String(contentsOf: thtml, encoding: .utf8)) == "<input type=\"checkbox\" id=\"task-1\"><input type=\"checkbox\" id=\"task-2\" checked>", "and in the page")
         check(DashboardData.tickMeetingTask(tmd, n: 2, done: false) && (try? String(contentsOf: tmd, encoding: .utf8))?.contains("- [ ] Two") == true, "untick too")
         check(!DashboardData.tickMeetingTask(URL(fileURLWithPath: tdir + "/gone.md"), n: 1, done: true), "missing file -> false")
+
+        // A person renamed on one page is one person, under the right name, everywhere.
+        let twinDir = URL(fileURLWithPath: NSTemporaryDirectory() + "cdd-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: twinDir, withIntermediateDirectories: true)
+        TwinProfile.file = twinDir.appendingPathComponent("profile.md").path
+        TwinProfile.addCorrection("Speaker 2", "Ali")
+        TwinProfile.addCorrection("Shakil", "Shakeel")
+        TwinProfile.addCorrection("shakil", "Someone else")
+        check(TwinProfile.corrections().map(\.wrong) == ["Shakil"], "a name is kept once; a speaker label isn't: \(TwinProfile.corrections())")
+        var lib: [SummaryLibrary.Entry] = []
+        for (i, who) in ["Shakil", "Shakeel"].enumerated() {
+            let f = twinDir.appendingPathComponent("m\(i).md")
+            try "# Meeting\n\n## Attendees\n- \(who): dev\n\n## Action Items\n- [ ] **Fix \(i)** — Owner: \(who) — Due: Friday\n".write(to: f, atomically: true, encoding: .utf8)
+            lib.append(.init(kind: "meetings", title: "M\(i)", date: "2026-12-0\(i + 1)", snippet: "", file: f))
+        }
+        let ppl = DashboardData.tasksAndPeople(lib).people
+        check(ppl.count == 1 && ppl.first?["name"] as? String == "Shakeel" && (ppl.first?["theirs"] as? [Any])?.count == 2,
+              "Shakil and Shakeel are one person with both tasks: \(ppl.map { $0["name"] ?? "" })")
 
         print(fails == 0 ? "ALL OK" : "\(fails) FAILED"); exit(fails == 0 ? 0 : 1)
     }

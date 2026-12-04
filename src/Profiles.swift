@@ -1,6 +1,7 @@
 import Foundation
 
-/// One person's set of connections: a Google account, an ERP login, an org membership.
+/// A workspace: one organization the user is in (or "Just me" without one), the email they're in it as,
+/// and the ERP that belongs to it. The user sees workspaces by org name; `name` is kept for old files only.
 /// Stored in ~/.nikxel/profiles.json; credentials live under google/<email>.json,
 /// erp/<host>/session and cloud/<id>. Mirrors windows/src/main/system/profiles.ts.
 struct Profile: Codable, Equatable {
@@ -10,6 +11,13 @@ struct Profile: Codable, Equatable {
     var erp: String?
     var orgId: String?
     var orgName: String?
+    /// When it was last the current workspace: removing the current one falls back to the most recent.
+    var lastUsed: Double? = nil
+    /// "revoked" (the server stopped knowing this computer) or "left" (no longer in the org): shown, not used.
+    var signedOut: String? = nil
+
+    /// What the user sees: the org's name, else "Just me".
+    var title: String { orgName ?? "Just me" }
 }
 
 enum Profiles {
@@ -37,10 +45,13 @@ enum Profiles {
         let set = (s?["userName"] as? String)?.trimmingCharacters(in: .whitespaces) ?? ""
         return !set.isEmpty ? set : (NSFullUserName().isEmpty ? "Me" : NSFullUserName())
     }
-    static var active: Profile? { let s = store; return s.profiles.first { $0.id == s.active } ?? s.profiles.first }
+    static var active: Profile? { let s = store; return s.profiles.first { $0.id == s.active } ?? mostRecent(s.profiles) }
+    private static func mostRecent(_ ps: [Profile]) -> Profile? { ps.max { ($0.lastUsed ?? 0) < ($1.lastUsed ?? 0) } ?? ps.first }
 
     static func setActive(_ id: String) {
-        var s = store; s.active = id; store = s
+        var s = store; s.active = id
+        if let i = s.profiles.firstIndex(where: { $0.id == id }) { s.profiles[i].lastUsed = Date().timeIntervalSince1970 }
+        store = s
         NotificationCenter.default.post(name: Notification.Name("NikxelProfileChanged"), object: nil)
     }
 
@@ -51,14 +62,17 @@ enum Profiles {
     }
 
     /// Returns the Google account whose token went with it (no other profile used it), so its instance can be evicted.
-    @discardableResult static func remove(_ id: String) -> String? {
+    /// The current one falls back to the most recently used. `keepAccounts`: a merged duplicate, whose Google and ERP
+    /// logins stay for the workspace it merged into.
+    @discardableResult static func remove(_ id: String, keepAccounts: Bool = false) -> String? {
         var s = store
         guard let p = s.profiles.first(where: { $0.id == id }) else { return nil }
         s.profiles.removeAll { $0.id == id }
-        if s.active == id { s.active = nil }
+        if s.active == id { s.active = mostRecent(s.profiles)?.id }
         store = s
         let fm = FileManager.default
-        try? fm.removeItem(atPath: dir + "/cloud/" + id)
+        for f in ["/cloud/" + id, "/projects-\(id).json", "/project-feed-\(id).json"] { try? fm.removeItem(atPath: dir + f) }
+        if keepAccounts { NotificationCenter.default.post(name: Notification.Name("NikxelProfileChanged"), object: nil); return nil }
         let gone = p.google.flatMap { g in s.profiles.contains(where: { $0.google == g }) ? nil : g }
         if let g = gone { try? fm.removeItem(atPath: dir + "/google/\(g).json") }
         if let e = p.erp, !s.profiles.contains(where: { $0.erp == e }) { try? fm.removeItem(atPath: dir + "/erp/" + e) }
@@ -78,6 +92,21 @@ enum Profiles {
     static func setGoogle(_ email: String, for id: String) {
         guard var p = all().first(where: { $0.id == id }) else { return }
         p.google = email; upsert(p)
+    }
+
+    /// The workspaces writing as this email: asked about before it's disconnected, so none is left stranded.
+    static func usedBy(google email: String) -> [Profile] { all().filter { $0.google == email } }
+
+    /// Marks a workspace signed out (`reason`), or signed in again (nil).
+    static func setSignedOut(_ id: String, _ reason: String?) {
+        guard var p = all().first(where: { $0.id == id }), p.signedOut != reason else { return }
+        p.signedOut = reason; upsert(p)
+        NotificationCenter.default.post(name: Notification.Name("NikxelProfileChanged"), object: nil)
+    }
+
+    /// An ERP's login was disconnected: the workspaces that used it no longer have one.
+    static func unlinkERP(_ host: String) {
+        for var p in all() where p.erp == host { p.erp = nil; upsert(p) }
     }
 
     /// Disconnects a Google account: its token file goes and every profile that used it is left without one.

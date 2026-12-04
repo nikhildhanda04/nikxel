@@ -17,6 +17,7 @@ import { CoachPointer, windowRectByTitle } from "./coachTour";
 import { spriteRows } from "./spriteFrames";
 import { SpriteImportError, SpriteSheetImporter } from "./spriteSheetImporter";
 import { CloudSync } from "./cloudSync";
+import { show as showDashboard } from "./dashboardWindow";
 
 /// First-run (and reopenable-anytime, via the tray) setup wizard: say hello,
 /// tour what Nikxel does, pick an avatar, check the transcription tools,
@@ -37,7 +38,7 @@ type Tone = "muted" | "red" | "orange" | "green";
 /// What the page posts (webkit.messageHandlers.nx in OnboardingPage.swift).
 export interface OnboardingAction {
   type: "go" | "copyPrompt" | "chooseSheet" | "photoAvatar" | "photoAgain" | "resetSheet" | "downloadModel" | "installDeps" | "recheckDeps" | "language"
-    | "connectWhatsApp" | "getChrome" | "connectGoogle" | "pickAgent" | "copyAgent" | "installAgent" | "retestAgents" | "finish";
+    | "connectWhatsApp" | "getChrome" | "connectGoogle" | "pickAgent" | "copyAgent" | "installAgent" | "retestAgents" | "finish" | "finishOrg";
   step?: string; name?: string; code?: string; index?: number;
 }
 
@@ -267,6 +268,7 @@ export class OnboardingWindowController {
         connected: this.waConnected, connecting: this.waConnecting, missing: "", port: 0,
       },
       google: { connected: googleConnected, waiting: this.googlePoll !== null },
+      org: CloudSync.token() !== null,
       agents: CODING_AGENTS.map(agent => {
         const health = this.agentHealth.get(agent);
         const d = OnboardingWindowController.describe(health, agent);
@@ -339,6 +341,8 @@ export class OnboardingWindowController {
       // A fresh test replaces the sign-in watch, so "Waiting for you…" doesn't outlive it.
       case "retestAgents": this.stopInstallPoll(); this.closeInstallPointer(); this.refreshAvailableAgents(); break;
       case "finish": this.finishSetup(); break;
+      // Last step: into the join sheet, which lists the organizations their email is in.
+      case "finishOrg": this.finishSetup(false); setTimeout(() => showDashboard("workspace-new"), 400); break;
       // "getChrome": the Mac's WhatsApp needs Chrome; Windows' runs in Nikxel.
     }
   }
@@ -503,13 +507,13 @@ export class OnboardingWindowController {
     this.render();
   }
 
-  private finishSetup(): void {
+  private finishSetup(tour = true): void {
     Settings.connectedAgent = this.chosenAgent;
     Settings.onboardingCompleted = true;
     this.stopPolling();
     bus.emit("menuChanged");
     this.win?.close();
-    setTimeout(() => this.onFinished?.(), 1200);
+    if (tour) setTimeout(() => this.onFinished?.(), 1200);
   }
 
   // MARK: - Avatar actions

@@ -79,6 +79,7 @@ enum PageEdit {
             let renamed = renames.reduce(transcript) { $0.replacingOccurrences(of: $1.0, with: $1.1) }
             try renamed.write(to: transcriptURL, atomically: true, encoding: .utf8)
         }
+        for (wrong, right) in renames { TwinProfile.addCorrection(wrong, right) }   // a renamed person is renamed everywhere
         try save(updated, md: md, page: page)
         Learning.logEdit(instruction, page: page)  // repeated fixes can become a standing rule
         return note

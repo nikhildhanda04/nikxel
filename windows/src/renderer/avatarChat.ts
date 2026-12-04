@@ -126,6 +126,7 @@ function docs(d: HTMLElement, list: { name: string; path: string }[] = []): void
     const c = document.createElement("div"); c.className = "doc";
     const n = document.createElement("span"); n.textContent = "📄 " + f.name; n.title = f.path; c.appendChild(n);
     for (const [as, label] of [["pdf", "PDF"], ["word", "Word"], ["show", "Show"]]) {
+      if (as === "word" && /\.html$/i.test(f.path)) continue;   // a styled page is PDF only: Word can't keep its look
       const b = document.createElement("button"); b.type = "button"; b.textContent = label;
       b.onclick = () => { void bridge.doc(f.path, as).then(err => { if (err) bubble("bot", err); }); };
       c.appendChild(b);

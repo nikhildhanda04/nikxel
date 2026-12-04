@@ -28,7 +28,7 @@ enum ChatFiles {
         [brackets] only for facts they don't give. Put the whole document between a line "<<<FILE: <short file name>>>>" \
         and a line "<<<END>>>": in Markdown starting with a "# " title; or, when they want a particular look (brand \
         colours, a logo block, cards, "like this file"), as one complete HTML page with all its CSS inline, its file \
-        name ending ".html", sized for US Letter print. Open any file they point to and match its colours, fonts and \
+        name ending ".html", sized for US Letter print (that one comes as a PDF only: when they want Word, use Markdown). Open any file they point to and match its colours, fonts and \
         layout. Outside the markers, say in one or two lines what you made and what to fill in. To revise a document \
         from earlier, read its saved file and write the whole new version the same way, with the same file name. \
         Nikxel saves the file and makes the PDF and Word copies itself: never say the chat is read-only, never offer \
@@ -74,6 +74,8 @@ enum ChatFiles {
         if kind == "show" { NSWorkspace.shared.activateFileViewerSelecting([url]); return done(nil) }
         let html = isHTML ? text : NoteExporter.html(from: text)
         if kind == "word" {
+            // Word flattens a styled page's tables and layout, so those are PDF only.
+            if isHTML { return done("This one has its own look, so it comes as a PDF. Ask for a plain version if you need Word.") }
             let out = url.deletingPathExtension().appendingPathExtension("docx")
             guard (try? NoteExporter.word(html: html, to: out)) != nil else { return done("Couldn't make the Word file.") }
             NSWorkspace.shared.open(out); return done(nil)

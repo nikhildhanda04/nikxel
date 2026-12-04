@@ -2,6 +2,7 @@ import * as fs from "fs";
 import * as path from "path";
 import type { LibraryEntry } from "./summaryLibrary";
 import { readText, writeAtomic } from "../core/paths";
+import { TwinProfile } from "./twinProfile";
 
 /// Port of DashboardData.swift.
 ///
@@ -170,6 +171,8 @@ export function botReplies(day: Date, dir: string): { t: number; name: string; t
 /// `me`: the user's own names, so "Nikhil" in an attendee list isn't a person to list.
 export function tasksAndPeople(library: LibraryEntry[], me: string[] = []): { tasks: any[]; people: any[] } {
   const mine = new Set(me.map(m => m.toLowerCase()).filter(m => m));
+  // A person renamed anywhere ("Shakil" -> "Shakeel") is one person here, under the right name.
+  const fixes = TwinProfile.corrections(), fixed = (n: string) => TwinProfile.correct(n, fixes);
   const tasks: any[] = [];
   const people = new Map<string, { meetings: any[]; theirs: any[]; mine: any[] }>();
   for (const e of library) {
@@ -182,8 +185,9 @@ export function tasksAndPeople(library: LibraryEntry[], me: string[] = []): { ta
       md, n: i.n, text: i.text, owner: i.owner, due: i.due, done: i.done, mine: isMe(i.owner), meeting,
     }));
     tasks.push(...items);
-    const owners = items.filter(i => !i.mine).map(i => person(i.owner)).filter((o): o is string => o != null);
-    const names = attendees(text);
+    const owners = items.filter(i => !i.mine).map(i => person(i.owner)).filter((o): o is string => o != null).map(fixed);
+    const names: string[] = [];
+    for (const a of attendees(text).map(fixed)) if (!names.some(n => n.toLowerCase() === a.toLowerCase())) names.push(a);
     for (const o of owners) if (!names.some(n => n.toLowerCase() === o.toLowerCase())) names.push(o);
     for (const name of names) {
       const key = name.toLowerCase();
@@ -193,7 +197,8 @@ export function tasksAndPeople(library: LibraryEntry[], me: string[] = []): { ta
       p.meetings.push({ ...meeting, name });
       for (const i of items) {
         if (i.done) continue;
-        if (person(i.owner)?.toLowerCase() === key) p.theirs.push(i);
+        const o = person(i.owner);
+        if (o != null && fixed(o).toLowerCase() === key) p.theirs.push(i);
         else if (i.mine) p.mine.push(i);
       }
     }
@@ -205,14 +210,15 @@ export function tasksAndPeople(library: LibraryEntry[], me: string[] = []): { ta
   return { tasks, people: list };
 }
 
-export interface ProfileRow { id: string; name: string; google?: string | null; erp?: string | null; orgName?: string | null }
+export interface ProfileRow { id: string; name: string; google?: string | null; erp?: string | null; orgName?: string | null; orgId?: string | null; signedOut?: string | null }
 
 /// What the page's profile switcher and Connections list draw: the profiles, which is active,
 /// every Google account on this computer (not the half-added `_pending` one) and every ERP.
 export function profiles(active: string | null | undefined, rows: ProfileRow[], accounts: string[], erps: string[]) {
   return {
     active: active ?? null,
-    profiles: rows.map(r => ({ id: r.id, name: r.name, google: r.google ?? null, erp: r.erp ?? null, orgName: r.orgName ?? null })),
+    profiles: rows.map(r => ({ id: r.id, title: r.orgName ?? "Just me", google: r.google ?? null, erp: r.erp ?? null,
+      orgName: r.orgName ?? null, orgId: r.orgId ?? null, signedOut: r.signedOut ?? null })),
     accounts: accounts.filter(a => a !== "_pending"), erps,
   };
 }

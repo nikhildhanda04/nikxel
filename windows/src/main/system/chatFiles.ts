@@ -3,7 +3,6 @@ import * as path from "path";
 import { shell } from "electron";
 import { documentsRoot } from "../core/paths";
 import { NoteExporter, renderPDF } from "../recording/noteExporter";
-import { htmlToDocx } from "../recording/docx";
 
 /// Documents the chat writes when asked ("make a SOW from this meeting", "draft a proposal"). The reply carries
 /// the document between file markers; Nikxel saves it under Documents/nikxel/files and the chat shows it as a
@@ -30,7 +29,7 @@ export const instructions =
   "[brackets] only for facts they don't give. Put the whole document between a line \"<<<FILE: <short file name>>>>\" " +
   "and a line \"<<<END>>>\": in Markdown starting with a \"# \" title; or, when they want a particular look (brand " +
   "colours, a logo block, cards, \"like this file\"), as one complete HTML page with all its CSS inline, its file " +
-  "name ending \".html\", sized for US Letter print. Open any file they point to and match its colours, fonts and " +
+  "name ending \".html\", sized for US Letter print (that one comes as a PDF only: when they want Word, use Markdown). Open any file they point to and match its colours, fonts and " +
   "layout. Outside the markers, say in one or two lines what you made and what to fill in. To revise a document " +
   "from earlier, read its saved file and write the whole new version the same way, with the same file name. " +
   "Nikxel saves the file and makes the PDF and Word copies itself: never say the chat is read-only, never offer " +
@@ -70,13 +69,15 @@ export async function open(file: string, as: string, dir = filesDir()): Promise<
   } catch { return "That file isn't there any more."; }
   if (as === "show") { shell.showItemInFolder(p); return null; }
   const word = as === "word";
+  // Word flattens a styled page's tables and layout, so those are PDF only.
+  if (word && html) return "This one has its own look, so it comes as a PDF. Ask for a plain version if you need Word.";
   try {
     let out: string;
     if (!html) out = await NoteExporter.export(text, p, word ? "word" : "pdf");
     else {
-      // A page with its own look: printed as it draws (backgrounds and all), or handed to Word to convert.
-      out = p.replace(/\.html$/, word ? ".docx" : ".pdf");
-      await fs.promises.writeFile(out, word ? htmlToDocx(text) : await renderPDF(text, true));
+      // A page with its own look: printed as it draws, backgrounds and all.
+      out = p.replace(/\.html$/, ".pdf");
+      await fs.promises.writeFile(out, await renderPDF(text, true));
     }
     const err = await shell.openPath(out);
     return err ? `Couldn't open it: ${err}` : null;

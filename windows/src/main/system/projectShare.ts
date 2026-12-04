@@ -4,7 +4,7 @@ import { cblog } from "../core/diag";
 import { nikxelPath, readText, writeAtomic } from "../core/paths";
 import { CloudSync } from "./cloudSync";
 import { GoogleSync } from "../google/googleSync";
-import { allProfiles, Profile } from "./profiles";
+import { allProfiles, Profile, workspaceTitle } from "./profiles";
 import * as OrgRecord from "./orgRecord";
 
 /// A profile's org id for OrgRecord keys: filled from /api/org when missing; "_" when it still can't be resolved (offline).
@@ -33,32 +33,39 @@ export function meeting(file: string): { id: string; title: string; date: string
   return { id: stem, title: (title || "Meeting").slice(0, 200), date: NoteName.stamp(stem).slice(0, 10), body: CloudSync.meetingShareBody(md) };
 }
 
-/// `project` null: {paired, projects, body, suggested, why, sent}: body is exactly what Push sends,
-/// suggested the project Nikxel thinks it's from, sent where it last went. Otherwise sends to that project.
-export async function handle(project: string | null, file: string): Promise<Record<string, unknown>> {
+/// `project` null: {paired, orgs, org, body}: every organization signed in here ({id, name, projects, suggested, why,
+/// sent}), `org` the one to show first (the meeting's own calendar account's, else the first), body exactly what
+/// Push sends. Otherwise sends to that project in workspace `orgId` (null: the meeting's own). Port of ProjectShare.handle.
+export async function handle(project: string | null, file: string, orgId: string | null = null): Promise<Record<string, unknown>> {
   const m = meeting(file);
   if (!m) return { error: "Only saved meeting minutes can be shared to a project." };
   const sentFile = file.replace(/\.html$/i, ".shared.json");
-  // The meeting's own profile (its calendar account's), not whichever is active now.
-  const profile = GoogleSync.profileForNoteAt(file.replace(/\.html$/i, ".md")), pid = profile?.id;
-  const token = pid ? CloudSync.tokenFor(pid) : null;
-  const org = await orgKey(profile), legacy = await legacyOrgKey();
+  // The meeting's own profile (its calendar account's), not whichever is open now.
+  const own = GoogleSync.profileForNoteAt(file.replace(/\.html$/i, ".md"));
+  const legacy = await legacyOrgKey();
+  const signedIn = allProfiles().filter(p => p.orgId && !p.signedOut && CloudSync.tokenFor(p.id));
   if (project === null) {
-    const projects = await CloudSync.projects(undefined, pid);
-    const sent = OrgRecord.read(sentFile, org, legacy);
-    const pick = suggest(projects, m.title, m.body, loadPicks());
-    return { paired: token !== null, projects, body: m.body,
-      suggested: (sent?.project as string | undefined) ?? pick?.id ?? null, why: sent ? "" : pick?.why ?? "", sent };
+    const picks = loadPicks();
+    const orgs = [];
+    for (const p of signedIn) {
+      const projects = await CloudSync.projects(undefined, p.id);
+      const sent = OrgRecord.read(sentFile, await orgKey(p), legacy);
+      const pick = suggest(projects, m.title, m.body, picks);
+      orgs.push({ id: p.id, name: workspaceTitle(p), projects, suggested: (sent?.project as string | undefined) ?? pick?.id ?? null, why: sent ? "" : pick?.why ?? "", sent });
+    }
+    const first = signedIn.find(p => p.id === own?.id) ?? signedIn[0];
+    return { paired: signedIn.length > 0, orgs, org: first?.id ?? null, body: m.body };
   }
-  if (!token) return { error: "Connect Nikxel to the dashboard first" };
+  const profile = signedIn.find(p => p.id === (orgId ?? own?.id));
+  if (!profile) return { error: "Sign in to that organization first, under Organization in the Nikxel window." };
   if (!project) return { error: "Pick a project." };
-  const ok = await CloudSync.shareMeeting(project, m.id, m.title, m.date, m.body, undefined, pid);
+  const ok = await CloudSync.shareMeeting(project, m.id, m.title, m.date, m.body, undefined, profile.id);
   cblog(`ProjectShare: ${m.id} → ${project}: ${ok ? "sent" : "failed"}`);
   if (!ok) return { error: "Couldn't push it. Check you're still on that project, then try again." };
   // Where it went (this page shows it), and what to suggest next time.
-  const name = (await CloudSync.projects(undefined, pid)).find(p => p.id === project)?.name ?? "";
+  const name = (await CloudSync.projects(undefined, profile.id)).find(p => p.id === project)?.name ?? "";
   const sent = { project, name, at: Date.now() / 1000 };
-  OrgRecord.write(sentFile, org, legacy, sent);
+  OrgRecord.write(sentFile, await orgKey(profile), legacy, sent);
   const picks = loadPicks(); picks.last = project; picks.titles[seriesKey(m.title)] = project;
   try { writeAtomic(picksFile.path, JSON.stringify(picks)); } catch { /* next time just won't remember */ }
   return { ok: true, sent };

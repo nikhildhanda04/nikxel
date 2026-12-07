@@ -327,6 +327,18 @@ export class CloudSync {
 
   static projectFeedFile(id = activeProfile()?.id ?? ""): string { return path.join(profileHome.dir, `project-feed-${id}.json`); }
 
+  /// The chat's team context: GET /api/device/team from every organization signed in here. Only roles that read
+  /// teammates' days (the owner always) get one; the rest answer 403 and are left out. Each is {org, days, people}.
+  static async teams(get: Getter = CloudSync.httpGet): Promise<any[]> {
+    const out: any[] = [];
+    for (const p of allProfiles().filter(x => x.orgId && !x.signedOut)) {
+      const tok = CloudSync.tokenFor(p.id);
+      const t = tok ? await get("/api/device/team?days=14", tok) : null;
+      if (t && typeof t === "object" && Array.isArray(t.people)) out.push(t);
+    }
+    return out;
+  }
+
   /// The last 14 days of the user's project work (chat context). Cached to project-feed-<profileId>.json; the cache when the
   /// dashboard can't be reached. offline is true only when neither is available; { feed: [], offline: false } when unpaired.
   static async projectFeed(get: Getter = CloudSync.httpGet): Promise<{ feed: any[]; offline: boolean }> {
@@ -415,8 +427,7 @@ export class CloudSync {
   /// this org. `meetingSources` (the day's `<!--meeting-sources-->` marker) fails closed: when any of the day's meetings
   /// was another profile's, untagged meeting items start unticked too (the model may have dropped their tag).
   /// Other untagged items, and sources no profile owns, stay ticked.
-  static defaultSkip(items: DayItem[], meetingSources: string[] = []): string[] {
-    const me = activeProfile()?.id;
+  static defaultSkip(items: DayItem[], meetingSources: string[] = [], me: string | undefined = activeProfile()?.id): string[] {
     const other = (s: string) => { const o = s ? profileForSource(s) : undefined; return !!o && o.id !== me; };
     const unsure = meetingSources.some(other);
     return items.filter(i => other(i.source) || (unsure && i.section === "meetings" && !i.source)).map(i => i.id);

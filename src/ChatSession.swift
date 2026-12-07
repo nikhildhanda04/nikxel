@@ -16,6 +16,7 @@ final class ChatSession {
     /// Today's thread so far (ChatLog), so the chat picks up where it left off; the last 20 turns.
     private(set) var history: [(q: String, a: String)] = Array(ChatLog.history(ChatLog.load(ChatLog.day())).suffix(20))
     private var feed: (feed: [[String: Any]], offline: Bool) = ([], true)
+    private var teams: [[String: Any]] = []   // CloudSync.teams: everyone in the orgs where the user reads teammates' days
     private var waSnapshot = ""   // the latest read of WhatsApp (unread, recent chats, open thread)
     private var mailSnapshot = "" // the inbox at open time, when Gmail is connected
     private var knownMailIds: [String: String] = [:]  // id -> account, for what the chat has shown the model; labels only touch these
@@ -33,6 +34,7 @@ final class ChatSession {
         feedReady.enter()
         DispatchQueue.global(qos: .userInitiated).async {
             self.feed = CloudSync.projectFeed(get: CloudSync.getter(timeout: 3))
+            self.teams = CloudSync.teams(get: CloudSync.getter(timeout: 4))
             self.waSnapshot = ChatSession.waContextBlock()
             if Gmail.isReady {
                 let (unread, recent) = Gmail.inbox()
@@ -62,6 +64,8 @@ final class ChatSession {
             ["name": "Days", "detail": count("daily", "day summary").replacingOccurrences(of: "summarys", with: "summaries"), "on": local.contains { $0.kind == "daily" }],
             ["name": "Notes", "detail": count("note", "note"), "on": local.contains { $0.kind == "note" }],
             ["name": "Projects", "detail": feed.offline ? "Team dashboard not reachable." : "\(Set(projects.map(\.name)).count) projects on your team dashboard.", "on": !feed.offline && !projects.isEmpty],
+            ["name": "Team", "detail": teams.isEmpty ? "Only owners, and roles that read teammates' days, see their team here." :
+                teams.map { "\(($0["people"] as? [Any])?.count ?? 0) people in \($0["org"] as? String ?? "")" }.joined(separator: ", ") + ", from the days they sent.", "on": !teams.isEmpty],
             ["name": "WhatsApp", "detail": waLive ? "Unread, recent chats and the open thread." : "Can't read it live; I'll say why and use today's log.", "on": waLive],
             ["name": "Gmail", "detail": mailSnapshot.isEmpty ? ((GoogleAuth.active?.isAuthorized ?? false) ? "Reconnect Google to give me your mail." : "Connect Google to search, draft and tidy mail.") : "Your inbox: search, draft, label, send.", "on": !mailSnapshot.isEmpty],
             ["name": "ERP", "detail": ERP.isConnected ? "I read its open tasks live; say “make a task to …” to create one, or “move … to In Progress”." : "Not connected.", "on": ERP.isConnected],
@@ -121,7 +125,7 @@ final class ChatSession {
                 WhatsApp: \(yn(NikxelSettings.whatsappConnected)); WhatsApp auto-reply: \(ChatbotEngine.shared.isEnabled ? "on" : "off"); \
                 Slack: \(yn(Slack.isConnected)); ERP: \(yn(ERP.isConnected)); Organization: \(yn(CloudSync.token != nil))
                 Work apps (read when a question names one, or the CRM / ERP): \(WorkApps.all().isEmpty ? "none" : WorkApps.all().map { $0.name }.joined(separator: ", "))
-                Profiles: \(Profiles.all().map { $0.name + ($0.id == Profiles.active?.id ? " (active)" : "") }.joined(separator: ", "))
+                Organizations you're in: \(Profiles.all().filter { $0.orgId != nil }.map { $0.title + ($0.id == Profiles.active?.id ? " (open)" : "") }.joined(separator: ", "))
                 \(ERP.isConnected ? "With ERP connected, I read its open tasks live (below, when the question is about tasks) and I create a task when asked to make or draft one, and move tasks between stages when asked (I list them and wait for a yes; if the ERP wants time logged or an MR link first, I suggest them, ask, then log them and move it). Never say I can't reach the ERP." : "")
                 """
             // ERP tasks as they are now, when the question (or automation) is about them.
@@ -130,7 +134,7 @@ final class ChatSession {
             let apps = WorkApps.blocks(for: text)
             // What they attached comes first after who they are: it's what the question is usually about.
             let fileBlocks = attached.compactMap { Attachments.block($0) }.joined(separator: "\n\n")
-            var context = [NikxelSettings.userContextBlock, fileBlocks, attach, live, status, erp, apps, named, self.waSnapshot, self.mailSnapshot,
+            var context = [NikxelSettings.userContextBlock, fileBlocks, attach, live, status, ChatContext.teamBlock(self.teams), erp, apps, named, self.waSnapshot, self.mailSnapshot,
                            ChatContext.build(ChatContext.localBlocks(root: Self.root, today: today) + ChatContext.projectBlocks(feed),
                                              cap: ChatContext.cap)].filter { !$0.isEmpty }.joined(separator: "\n\n")
             // Mail: "send it", drafts and labels answer here; a search adds to the context.

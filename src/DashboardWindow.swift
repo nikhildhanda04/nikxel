@@ -461,6 +461,8 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
             layout(animated: true)
         case "open":
             if let id = body["id"] as? String { open(URL(fileURLWithPath: id)) }
+        case "step":
+            if let id = body["id"] as? String { step(to: URL(fileURLWithPath: id)) }
         case "action":
             guard let name = body["name"] as? String else { return }
             run(name)
@@ -582,6 +584,15 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
         tab.view.show(url)
         tabs.append(tab)
         activate(tab)
+    }
+
+    /// Prev / next in the reader: the open tab moves to the neighbour instead of opening another.
+    private func step(to url: URL) {
+        if let open = tabs.first(where: { $0.file == url }) { return activate(open) }
+        guard let tab = active, Self.canRead(url) else { return open(url) }
+        tab.file = url
+        tab.view.show(url)
+        push()
     }
 
     private func activate(_ tab: Tab) {

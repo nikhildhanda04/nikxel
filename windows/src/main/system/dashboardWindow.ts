@@ -268,6 +268,7 @@ function handle(m: Record<string, any>): void {   // eslint-disable-line @typesc
       setTimeout(push, 800);
       break;
     case "open": open(String(m.id)); break;
+    case "step": step(String(m.id)); break;
     case "tab": { const t = tabs.find(x => x.file === m.id); if (t) activate(t); break; }
     case "closeTab": closeTab(String(m.id)); push(); break;
     case "side": Settings.dashboardSideCollapsed = !!m.collapsed; layout(); break;
@@ -756,6 +757,16 @@ function read(file: string): void {
   void wc.loadFile(file);
   tabs.push(tab);
   activate(tab);
+}
+
+/// Prev / next in the reader: the open tab moves to the neighbour instead of opening another.
+function step(file: string): void {
+  const same = tabs.find(t => path.resolve(t.file) === path.resolve(file));
+  if (same) return activate(same);
+  if (!active || !canRead(file)) return open(file);
+  active.file = file;
+  void active.view.webContents.loadFile(file);
+  push();
 }
 
 const fileOf = (url: string): string | null => {

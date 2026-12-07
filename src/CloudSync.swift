@@ -349,6 +349,15 @@ enum CloudSync {
         return ([], true)
     }
 
+    /// The chat's team context: GET /api/device/team from every organization signed in here. Only roles that read
+    /// teammates' days (the owner always) get one; the rest answer 403 and are left out. Each is {org, days, people}.
+    static func teams(get: Getter = httpGet) -> [[String: Any]] {
+        Profiles.all().filter { $0.orgId != nil && $0.signedOut == nil }.compactMap { p in
+            guard let tok = token(for: p.id) else { return nil }
+            return get("/api/device/team?days=14", tok).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+        }
+    }
+
     /// The meeting minutes as shared to a project: everything but the "## Client Summary" section
     /// (up to the next "## "), capped at the server's 20000 characters. Never the transcript.
     static func meetingShareBody(_ md: String) -> String {
@@ -440,8 +449,7 @@ enum CloudSync {
     /// this org. `meetingSources` (the day's `<!--meeting-sources-->` marker) fails closed: when any of the day's meetings
     /// was another profile's, untagged meeting items start unticked too (the model may have dropped their tag).
     /// Other untagged items, and sources no profile owns, stay ticked.
-    static func defaultSkip(_ items: [DayItem], meetingSources: [String] = []) -> [String] {
-        let me = Profiles.active?.id
+    static func defaultSkip(_ items: [DayItem], meetingSources: [String] = [], for me: String? = Profiles.active?.id) -> [String] {
         func other(_ s: String) -> Bool { !s.isEmpty && (Profiles.owner(source: s).map { $0.id != me } ?? false) }
         let unsure = meetingSources.contains(where: other)
         return items.filter { other($0.source) || (unsure && $0.section == "meetings" && $0.source.isEmpty) }.map(\.id)

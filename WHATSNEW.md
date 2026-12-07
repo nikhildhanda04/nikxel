@@ -16,6 +16,18 @@ the first time someone opens Nikxel after updating (and again from Show me).
   meeting summary, pointing at its Push to dashboard bar.
 -->
 
+## 2026-12-07
+
+### Ask about your team
+If you're an owner, or your role can read teammates' days, the chat now knows everyone in each of your organizations: their projects, the days they sent and their measured coding and computer time. Ask "who's working on what this week?" across all your organizations. People who haven't sent their days are named, with when they last did.
+tour: chat | Ask about your team | Ask who's working on what, or how the week went, across every organization you're in.
+
+### Send your day to the organization you pick
+The Send bar on a day page has a dropdown when you're in more than one organization, so the day goes where you choose, not just to the one you opened last.
+
+### Step through the library
+An open summary has arrows at the top left and right of the tab bar, to go to the previous or next one without going back to the list.
+
 ## 2026-12-04
 
 ### Organizations, one list

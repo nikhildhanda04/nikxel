@@ -39,6 +39,45 @@ enum ChatContext {
         return out.sorted { ($0.date, order[$1.kind]!, $1.name) > ($1.date, order[$0.kind]!, $0.name) }
     }
 
+    /// The team section of the chat's context, from CloudSync.teams: per organization, everyone with their role and
+    /// projects, what they sent each day and the measured time. Whoever sent nothing in the window says so, so the chat
+    /// reports them instead of guessing. Mirrors teamBlock in chatContext.ts.
+    static func teamBlock(_ teams: [[String: Any]]) -> String {
+        teams.map { t in
+            var lines = ["### team: \(t["org"] as? String ?? "") (everyone in this organization, with the days they sent from Nikxel, last \(t["days"] as? Int ?? 14) days. " +
+                         "A day reaches you only when its owner sends it: no days means no data, not no work. Productivity: use the measured time and what they did; never guess)"]
+            for p in t["people"] as? [[String: Any]] ?? [] {
+                let email = p["email"] as? String ?? "", name = (p["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? email
+                let projects = p["projects"] as? [String] ?? [], days = p["days"] as? [[String: Any]] ?? []
+                var head = "**\(name)** (\(email), \(p["role"] as? String ?? "member")) · projects: \(projects.isEmpty ? "none" : projects.joined(separator: ", "))"
+                guard !days.isEmpty else {
+                    lines.append(head + " · sent no day in this window" + ((p["last_sent"] as? String).map { " (last sent \($0))" } ?? " (never sent one)"))
+                    continue
+                }
+                var total: [String: Int] = [:]
+                for d in days { for (k, v) in d["stats"] as? [String: Int] ?? [:] { total[k, default: 0] += v } }
+                lines.append(head + " · sent \(days.count) day\(days.count == 1 ? "" : "s")" + measured(total))
+                for d in days {
+                    let headline = (d["headline"] as? String).flatMap { $0.isEmpty ? nil : ": " + $0 } ?? ""
+                    lines.append("- \(d["date"] as? String ?? "")" + measured(d["stats"] as? [String: Int] ?? [:]) + headline)
+                    for i in d["items"] as? [[String: Any]] ?? [] {
+                        let proj = (i["project"] as? String).flatMap { $0.isEmpty ? nil : "[\($0)] " } ?? ""
+                        let min = (i["minutes"] as? Int).flatMap { $0 > 0 ? " (\(hm($0)))" : nil } ?? ""
+                        lines.append("  - " + proj + (i["what"] as? String ?? "") + min)
+                    }
+                }
+            }
+            return lines.joined(separator: "\n")
+        }.joined(separator: "\n\n")
+    }
+    private static func hm(_ m: Int) -> String { m >= 60 ? "\(m / 60)h" + (m % 60 > 0 ? " \(m % 60)m" : "") : "\(m)m" }
+    /// " · 2h coding, 5h at the computer, 3 meetings, 40 messages", or "" with no stats.
+    private static func measured(_ s: [String: Int]) -> String {
+        let parts = [("coding", "coding"), ("computer", "at the computer")].compactMap { k, l in s[k].map { hm($0) + " " + l } } +
+                    ["meetings", "messages"].compactMap { k in s[k].map { "\($0) \(k)" } }
+        return parts.isEmpty ? "" : " · " + parts.joined(separator: ", ")
+    }
+
     /// One block per project per day from the device project feed.
     static func projectBlocks(_ feed: [[String: Any]]) -> [Block] {
         var out: [Block] = []

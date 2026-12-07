@@ -4,7 +4,7 @@ import { cblog } from "../core/diag";
 import { Settings } from "../core/settings";
 import { documentsRoot } from "../core/paths";
 import { MOMError, MOMGenerator } from "../recording/momGenerator";
-import { CAP, build, failureText, localBlocks, openTarget, projectBlocks, prompt, waLogBlock, waUnreadable } from "./chatContext";
+import { CAP, build, failureText, localBlocks, openTarget, projectBlocks, prompt, teamBlock, waLogBlock, waUnreadable } from "./chatContext";
 import { WhatsAppActivityLogger } from "../whatsapp/whatsAppActivityLogger";
 import * as SummaryLibrary from "./summaryLibrary";
 import * as ChatLog from "./chatLog";
@@ -24,7 +24,7 @@ import { MeetingDetector } from "../whatsapp/meetingDetector";
 import { GoogleAuth } from "../google/googleAuth";
 import * as Gmail from "../google/gmail";
 import * as MailIntent from "../google/mailIntent";
-import { activeProfile, allProfiles } from "./profiles";
+import { activeProfile, allProfiles, workspaceTitle } from "./profiles";
 import { inlineFallback } from "./selfKnowledge";
 
 /// One conversation with Nikxel: what the avatar's floating chat runs (and, on
@@ -51,11 +51,13 @@ export class ChatSession {
   private pendingFix: { fixes: ERP.TaskFix[]; stage: string } | null = null;      // refused by the ERP, waiting for hours / MR links
   private files: string[] = [];              // what the user attached in this chat (attachments ids); in every answer's context
   private feed: { feed: any[]; offline: boolean } = { feed: [], offline: true };
+  private teams: any[] = [];   // CloudSync.teams: everyone in the orgs where the user reads teammates' days
   private readonly ready: Promise<void>;
 
   constructor(readonly agent: MOMGenerator) {
     this.ready = Promise.all([
       CloudSync.projectFeed(CloudSync.getter(3000)).then(f => { this.feed = f; }).catch(() => {}),
+      CloudSync.teams(CloudSync.getter(4000)).then(t => { this.teams = t; }).catch(() => {}),
       ChatSession.waContextBlock().then(s => { this.waSnapshot = s; }),
       this.mailContextBlock().then(s => { this.mailSnapshot = s; }),
     ]).then(() => {});
@@ -81,6 +83,7 @@ export class ChatSession {
       { name: "Days", detail: count("daily", "day summary").replace("summarys", "summaries"), on: has("daily") },
       { name: "Notes", detail: count("note", "note"), on: has("note") },
       { name: "Projects", detail: this.feed.offline ? "Team dashboard not reachable." : `${new Set(projects.map(p => p.name)).size} projects on your team dashboard.`, on: !this.feed.offline && projects.length > 0 },
+      { name: "Team", detail: this.teams.length ? this.teams.map(t => `${t.people.length} people in ${t.org}`).join(", ") + ", from the days they sent." : "Only owners, and roles that read teammates' days, see their team here.", on: this.teams.length > 0 },
       { name: "WhatsApp", detail: waLive ? "Unread, recent chats and the open thread." : "Can't read it live; I'll say why and use today's log.", on: waLive },
       { name: "Gmail", detail: this.mailSnapshot ? "Your inbox: search, draft, label, send." : (GoogleAuth.active?.isAuthorized ? "Reconnect Google to give me your mail." : "Connect Google to search, draft and tidy mail."), on: !!this.mailSnapshot },
       { name: "ERP", detail: ERP.isConnected() ? "I read its open tasks live; say “make a task to …” to create one, or “move … to In Progress”." : "Not connected.", on: ERP.isConnected() },
@@ -133,7 +136,7 @@ export class ChatSession {
       `Calendar: ${yn(!!g?.isAuthorized && g.hasScope("https://www.googleapis.com/auth/calendar.readonly"))}; ` +
       `WhatsApp: ${yn(Settings.whatsappConnected)}; WhatsApp auto-reply: ${Settings.botEnabled ? "on" : "off"}; ` +
       `Slack: ${yn(Slack.isConnected())}; ERP: ${yn(ERP.isConnected())}; Organization: ${yn(CloudSync.token() !== null)}` +
-      `\nProfiles: ${allProfiles().map(p => p.name + (p.id === activeProfile()?.id ? " (active)" : "")).join(", ")}` +
+      `\nOrganizations you're in: ${allProfiles().filter(p => p.orgId).map(p => workspaceTitle(p) + (p.id === activeProfile()?.id ? " (open)" : "")).join(", ")}` +
       `\nWork apps (read when a question names one, or the CRM / ERP): ${WorkApps.all().map(a => a.name).join(", ") || "none"}` +
       (ERP.isConnected() ? "\nWith ERP connected, I read its open tasks live (below, when the question is about tasks) and I create a task when asked to make or draft one, and move tasks between stages when asked (I list them and wait for a yes; if the ERP wants time logged or an MR link first, I suggest them, ask, then log them and move it). Never say I can't reach the ERP." : "");
     // ERP tasks as they are now, when the question (or automation) is about them.
@@ -142,7 +145,7 @@ export class ChatSession {
     const apps = await WorkApps.blocks(text);
     // What they attached comes first after who they are: it's what the question is usually about.
     const fileBlocks = attached.map(f => Attachments.block(f)).filter((b): b is string => !!b).join("\n\n");
-    let context = [Settings.userContextBlock, fileBlocks, attach, live, status, erp, apps, named, this.waSnapshot, this.mailSnapshot,
+    let context = [Settings.userContextBlock, fileBlocks, attach, live, status, teamBlock(this.teams), erp, apps, named, this.waSnapshot, this.mailSnapshot,
       build([...localBlocks(root(), today), ...projectBlocks(feed)], CAP)].filter(x => x).join("\n\n");
     // Mail: "send it", drafts and labels answer here; a search adds to the context.
     const m = await this.handleMail(text, context, history, today);

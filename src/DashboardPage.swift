@@ -478,6 +478,11 @@ textarea.file{min-height:min(56vh,520px);font:14.5px/1.6 var(--font-code);backgr
 .tab .x svg{width:12px;height:12px}
 .tabbar .acts{flex:none;display:flex;align-items:center;gap:16px;padding:0 16px;border-left:1px solid var(--color-line);background:var(--color-card)}
 .tabbar .acts .link{font-size:13.5px}
+.tabbar .step{flex:none;width:44px;display:grid;place-items:center;border:0;border-right:1px solid var(--color-line);background:var(--color-card);color:var(--color-ink-2);cursor:pointer;transition:background-color .2s,color .2s}
+.tabbar .step.nx{border-right:0;border-left:1px solid var(--color-line)}
+.tabbar .step:hover:not(:disabled){background:var(--color-paper);color:var(--color-ink)}
+.tabbar .step:disabled{opacity:.35;cursor:default}
+.tabbar .step svg{width:18px;height:18px}
 /* folded sidebar: icons only */
 body{transition:grid-template-columns .35s var(--ease)}
 .rec .lbl{display:flex;flex:1;gap:8px;align-items:center}
@@ -633,6 +638,7 @@ var ICON = {
   projects: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   roles: '<path d="M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/>',
   shared: '<path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7"/><path d="M16 6l-4-4-4 4M12 2v13"/>',
+  fwd: '<path d="M9 18l6-6-6-6"/>',
   back: '<path d="M15 18l-6-6 6-6"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   chev: '<path d="M6 9l6 6 6-6"/>',
@@ -1396,13 +1402,19 @@ function drawTabs(s) {
   var bar = document.getElementById('tabbar');
   if (!s.tabs.length) { bar.hidden = true; bar.innerHTML = ''; bar._h = ''; return; }
   var name = (SECTIONS.filter(function (x) { return x && x[0] === current; })[0] || ['', 'Home'])[1];
-  var h = '<div class="tabs-row"><button type="button" class="tab home" role="tab" aria-selected="' + !s.active + '" data-sectiontab>' + icon(current) + '<span class="tt">' + esc(name) + '</span></button>' +
+  // Prev / next: the open summary's neighbours in its library list, stepped through in the same tab.
+  var lib = s.active ? s.library.filter(function (e) { return e.id === s.active; })[0] : null;
+  var sib = lib ? s.library.filter(function (e) { return e.kind === lib.kind; }) : [];
+  var at = lib ? sib.indexOf(lib) : -1;
+  var step = function (e, cls, label, ic) { return '<button type="button" class="step' + cls + '" aria-label="' + label + '" title="' + label + (e ? ': ' + esc(e.title) : '') + '"' + (e ? ' data-step="' + esc(e.id) + '"' : ' disabled') + '>' + icon(ic) + '</button>'; };
+  var h = (lib ? step(sib[at - 1], '', 'Previous', 'back') : '') + '<div class="tabs-row"><button type="button" class="tab home" role="tab" aria-selected="' + !s.active + '" data-sectiontab>' + icon(current) + '<span class="tt">' + esc(name) + '</span></button>' +
     s.tabs.map(function (t) {
       return '<button type="button" class="tab" role="tab" aria-selected="' + (t.id === s.active) + '" data-tab="' + esc(t.id) + '" title="' + esc(t.title + (t.date ? ' · ' + when(t) : '')) + '">' + icon('doc') +
         '<span class="tt">' + esc(t.title) + '</span><span class="x" role="button" aria-label="Close tab" data-closetab="' + esc(t.id) + '">' + icon('x') + '</span></button>';
     }).join('') + '</div>' +
     (s.active ? '<div class="acts">' + link('Open in browser', 'openInBrowser') + link(mac('Show in Finder', 'Show in Explorer'), 'revealSummary') +
-      '<button type="button" class="link" data-delsummary>Delete</button></div>' : '');
+      '<button type="button" class="link" data-delsummary>Delete</button></div>' : '') +
+    (lib ? step(sib[at + 1], ' nx', 'Next', 'fwd') : '');
   if (bar._h === h) return;
   bar.innerHTML = h; bar._h = h; bar.hidden = false;
   var on = bar.querySelector('.tab[aria-selected="true"]');
@@ -2600,6 +2612,7 @@ document.addEventListener('click', function (e) {
     post({ type: 'side', collapsed: folded });
     return;
   }
+  if (t.dataset.step) { post({ type: 'step', id: t.dataset.step }); return; }
   if (t.dataset.tab) { if (t.dataset.tab !== S.active) post({ type: 'tab', id: t.dataset.tab }); return; }
   if (t.hasAttribute('data-sectiontab')) { if (S.active) post({ type: 'action', name: 'closeSummary' }); return; }
   if (t.dataset.chat === 'suggest') { if (!chatBusy && !chatListening) chatRun(t.textContent); return; }

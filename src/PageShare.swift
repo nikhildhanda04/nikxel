@@ -67,7 +67,7 @@ enum PageShare {
               let re = try? NSRegularExpression(pattern: "<!--nikxel-share-->[\\s\\S]*?<!--/nikxel-share-->") else { return }
         for case let url as URL in en where url.pathExtension == "html" {
             guard let html = try? String(contentsOf: url, encoding: .utf8),
-                  html.contains("<!--nikxel-share-->"), !html.contains("<!--nxw:7-->") else { continue }
+                  html.contains("<!--nikxel-share-->"), !html.contains("<!--nxw:8-->") else { continue }
             let block = widget(editable: html.contains("nx-edit") || html.contains("nx-chat"))
             let out = re.stringByReplacingMatches(in: html, range: NSRange(html.startIndex..., in: html),
                                                   withTemplate: NSRegularExpression.escapedTemplate(for: block))
@@ -253,27 +253,27 @@ enum PageShare {
             guard file.deletingLastPathComponent().lastPathComponent == "daily" else { return ["error": "Only a daily summary can be sent to the dashboard."] }
             let stem = file.deletingPathExtension().lastPathComponent
             let sentURL = file.deletingLastPathComponent().appendingPathComponent("\(stem).sent.json")
-            // Sent state is per org: the active profile's. orgKey blocks (it may fetch the org), so all of it runs off the listener queue.
-            let active = Profiles.active
-            // Taken now, with the org key below, so a switch while it sends can't send the day to another org.
-            let tok = active.flatMap { CloudSync.token(for: $0.id) }
-            if route == "/dashboard" {
-                guard (q("profile") ?? "") == (active?.id ?? "") else {
-                    return ["error": "You switched profile. Reopen this page to send to \(active?.orgName ?? "your organization")."]
-                }
-                guard tok != nil else { return ["error": "Connect Nikxel to the dashboard first (menu → Connect to Dashboard…)"] }
-            }
+            // Any organization signed in here; the page picks one (the open one first). Sent state is per org.
+            // orgKey blocks (it may fetch the org), so all of it runs off the listener queue.
+            let signedIn = Profiles.all().filter { $0.orgId != nil && $0.signedOut == nil && CloudSync.token(for: $0.id) != nil }
             let md = try? String(contentsOf: file.deletingPathExtension().appendingPathExtension("md"), encoding: .utf8)
             if route == "/dashboard-state" {
                 DispatchQueue.global().async {
-                    let org = ProjectShare.orgKey(active), legacy = ProjectShare.legacyOrgKey()
-                    let sent = OrgRecord.read(sentURL, org: org, legacyOrg: legacy) ?? [:]
-                    let orgName = Profiles.all().first { $0.id == active?.id }?.orgName
-                    later(["paired": CloudSync.token != nil, "skip": sent["skip"] as? [String] ?? [], "sentAt": sent["sentAt"] as? Double ?? NSNull(),
-                           "defaultSkip": CloudSync.defaultSkip(md.map { CloudSync.dayItems(fromDailySummary: $0).items } ?? [], meetingSources: md.map(CloudSync.meetingSources) ?? []),
-                           "profile": active?.id ?? "", "org": orgName ?? NSNull()])
+                    let legacy = ProjectShare.legacyOrgKey()
+                    let items = md.map { CloudSync.dayItems(fromDailySummary: $0).items } ?? [], sources = md.map(CloudSync.meetingSources) ?? []
+                    let orgs: [[String: Any]] = signedIn.map { p in
+                        let sent = OrgRecord.read(sentURL, org: ProjectShare.orgKey(p), legacyOrg: legacy) ?? [:]
+                        return ["id": p.id, "name": p.title, "skip": sent["skip"] as? [String] ?? [], "sentAt": sent["sentAt"] as? Double ?? NSNull(),
+                                "defaultSkip": CloudSync.defaultSkip(items, meetingSources: sources, for: p.id)]
+                    }
+                    let first = signedIn.first { $0.id == Profiles.active?.id } ?? signedIn.first
+                    later(["paired": !signedIn.isEmpty, "orgs": orgs, "org": first?.id ?? NSNull()])
                 }
                 return nil
+            }
+            // The org picked on the page, with its token taken now, so a switch while it sends can't move it.
+            guard let target = signedIn.first(where: { $0.id == q("profile") }), let tok = CloudSync.token(for: target.id) else {
+                return ["error": "Sign in to that organization first, under Organization in the Nikxel window."]
             }
             guard let md = md else { return ["error": "Couldn't read this day's summary."] }
             let skip = (q("skip") ?? "").split(separator: ",").map(String.init)
@@ -293,7 +293,7 @@ enum PageShare {
             let stats = CloudSync.sentStats(markers: markers, items: items, skip: Set(skip), today: today)
             // orgKey and pushDay block for up to 20s each.
             DispatchQueue.global().async {
-                let org = ProjectShare.orgKey(active), legacy = ProjectShare.legacyOrgKey()
+                let org = ProjectShare.orgKey(target), legacy = ProjectShare.legacyOrgKey()
                 let resend = OrgRecord.read(sentURL, org: org, legacyOrg: legacy) != nil
                 if !resend, items.allSatisfy({ skip.contains($0.id) }) { return later(["error": "Nothing left to send."]) }
                 guard CloudSync.pushDay(token: tok, summary: md, day: stem, skip: Set(skip), stats: stats.isEmpty ? nil : stats, allowEmpty: resend) else { return later(["error": "Couldn't reach the dashboard. Try again."]) }
@@ -391,7 +391,7 @@ enum PageShare {
 
     /// Same markup in windows/src/main/system/pageShare.ts.
     private static let widgetTemplate = #"""
-<!--nikxel-share--><!--nxw:7--><p id="nx-local" style="margin:40px auto 24px;max-width:720px;padding:0 24px;text-align:center;font:13px/1.5 system-ui,-apple-system,'Segoe UI',sans-serif;color:#8a8a8e">🔒 Saved only on this computer. Nothing here leaves it unless you push or share it.</p><div id="nx-share"><button class="nx-btn nx-sharebtn" type="button">Share</button><div class="nx-pop" hidden>
+<!--nikxel-share--><!--nxw:8--><p id="nx-local" style="margin:40px auto 24px;max-width:720px;padding:0 24px;text-align:center;font:13px/1.5 system-ui,-apple-system,'Segoe UI',sans-serif;color:#8a8a8e">🔒 Saved only on this computer. Nothing here leaves it unless you push or share it.</p><div id="nx-share"><button class="nx-btn nx-sharebtn" type="button">Share</button><div class="nx-pop" hidden>
 <button class="nx-copy" type="button">Copy link</button><div class="nx-or">or send on WhatsApp to</div>
 <input class="nx-q" placeholder="Search a chat or contact"><div class="nx-list"></div><div class="nx-msg"></div></div></div>
 __NIKXEL_CHAT__
@@ -668,6 +668,46 @@ li.task .nx-assign.done{background:#34c759;opacity:1}
     nin.onkeydown = function (e) { if (e.key === "Enter") nsave(); };
   }
 
+  // A dropdown in the page's own look, shared by Push to dashboard and the daily Send bar.
+  function el(tag, css, text) { var e = document.createElement(tag); if (css) e.style.cssText = css; if (text != null) e.textContent = text; return e; }
+  if (!document.getElementById("nx-dd-css")) {
+    var css = el("style"); css.id = "nx-dd-css";
+    css.textContent = ".nx-dd{position:relative;display:inline-block}" +
+      ".nx-dd>button{display:inline-flex;align-items:center;gap:8px;font:600 14px/1 var(--sans);padding:9px 12px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--ink);cursor:pointer;max-width:240px}" +
+      ".nx-dd>button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.nx-dd>button:after{content:'';border:4px solid transparent;border-top-color:currentColor;margin-top:4px;opacity:.6}" +
+      ".nx-dd>button:disabled{opacity:.5;cursor:default}.nx-dd>button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}" +
+      ".nx-dd ul{position:absolute;z-index:50;left:0;top:calc(100% + 6px);min-width:100%;max-height:260px;overflow:auto;margin:0;padding:6px;list-style:none;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 36px rgba(0,0,0,.16)}" +
+      ".nx-dd li{padding:8px 10px;border-radius:8px;font:500 14px/1.3 var(--sans);cursor:pointer;white-space:nowrap}" +
+      ".nx-dd li:hover,.nx-dd li[aria-selected=true]{background:color-mix(in srgb,var(--ink) 8%,transparent)}.nx-dd li.on{font-weight:700}";
+    document.head.appendChild(css);
+  }
+  function dropdown(label, empty) {
+    var wrap = el("div"), btn = el("button"), list = el("ul"), items = [], value = "", onpick = null;
+    wrap.className = "nx-dd"; btn.type = "button"; btn.setAttribute("aria-haspopup", "listbox"); btn.setAttribute("aria-label", label);
+    list.setAttribute("role", "listbox"); list.hidden = true; btn.appendChild(el("span", "", empty));
+    wrap.appendChild(btn); wrap.appendChild(list);
+    function close() { list.hidden = true; btn.setAttribute("aria-expanded", "false"); }
+    function draw() {
+      list.innerHTML = "";
+      items.forEach(function (it) {
+        var li = el("li", "", it.name); li.setAttribute("role", "option"); if (it.id === value) li.className = "on";
+        li.onclick = function () { set(it.id); close(); btn.focus(); if (onpick) onpick(it.id); };
+        list.appendChild(li);
+      });
+    }
+    function set(id) { value = id; var it = items.filter(function (x) { return x.id === id; })[0]; btn.firstChild.textContent = it ? it.name : empty; draw(); }
+    btn.onclick = function () { if (list.hidden) { list.hidden = false; btn.setAttribute("aria-expanded", "true"); var on = list.querySelector(".on") || list.firstChild; if (on) on.scrollIntoView({ block: "nearest" }); } else close(); };
+    btn.onkeydown = function (e) {
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      e.preventDefault(); var i = items.map(function (x) { return x.id; }).indexOf(value);
+      var it = items[Math.max(0, Math.min(items.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))]; if (it && it.id !== value) { set(it.id); if (onpick) onpick(it.id); }
+    };
+    document.addEventListener("click", function (e) { if (!wrap.contains(e.target)) close(); });
+    document.addEventListener("keydown", function (e) { if (e.key === "Escape") close(); });
+    return { el: wrap, get value() { return value; }, set: set, disable: function (d) { btn.disabled = d; },
+      items: function (xs, v, empty2) { items = xs; if (empty2) empty = empty2; set(v || ""); }, onpick: function (f) { onpick = f; },
+      name: function () { var it = items.filter(function (x) { return x.id === value; })[0]; return it ? it.name : ""; } };
+  }
   // --- "Push to dashboard": one click. Nikxel picks the project it thinks these minutes are
   // from (already pushed: where they went); the dropdown changes it. See what's sent shows exactly
   // what goes (the minutes minus the client summary).
@@ -676,45 +716,6 @@ li.task .nx-assign.done{background:#34c759;opacity:1}
     var box = projBtn.parentNode, note = box.querySelector("p");
     function el(tag, css, text) { var e = document.createElement(tag); if (css) e.style.cssText = css; if (text != null) e.textContent = text; return e; }
     var hhmm = function (s) { var d = new Date(s * 1000); return d.toLocaleDateString(undefined, { day: "numeric", month: "short" }) + ", " + ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2); };
-    // A dropdown in the page's own look (not the system one): a button, and a list that opens under it.
-    if (!document.getElementById("nx-dd-css")) {
-      var css = el("style"); css.id = "nx-dd-css";
-      css.textContent = ".nx-dd{position:relative;display:inline-block}" +
-        ".nx-dd>button{display:inline-flex;align-items:center;gap:8px;font:600 14px/1 var(--sans);padding:9px 12px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--ink);cursor:pointer;max-width:240px}" +
-        ".nx-dd>button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.nx-dd>button:after{content:'';border:4px solid transparent;border-top-color:currentColor;margin-top:4px;opacity:.6}" +
-        ".nx-dd>button:disabled{opacity:.5;cursor:default}.nx-dd>button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}" +
-        ".nx-dd ul{position:absolute;z-index:50;left:0;top:calc(100% + 6px);min-width:100%;max-height:260px;overflow:auto;margin:0;padding:6px;list-style:none;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 36px rgba(0,0,0,.16)}" +
-        ".nx-dd li{padding:8px 10px;border-radius:8px;font:500 14px/1.3 var(--sans);cursor:pointer;white-space:nowrap}" +
-        ".nx-dd li:hover,.nx-dd li[aria-selected=true]{background:color-mix(in srgb,var(--ink) 8%,transparent)}.nx-dd li.on{font-weight:700}";
-      document.head.appendChild(css);
-    }
-    function dropdown(label, empty) {
-      var wrap = el("div"), btn = el("button"), list = el("ul"), items = [], value = "", onpick = null;
-      wrap.className = "nx-dd"; btn.type = "button"; btn.setAttribute("aria-haspopup", "listbox"); btn.setAttribute("aria-label", label);
-      list.setAttribute("role", "listbox"); list.hidden = true; btn.appendChild(el("span", "", empty));
-      wrap.appendChild(btn); wrap.appendChild(list);
-      function close() { list.hidden = true; btn.setAttribute("aria-expanded", "false"); }
-      function draw() {
-        list.innerHTML = "";
-        items.forEach(function (it) {
-          var li = el("li", "", it.name); li.setAttribute("role", "option"); if (it.id === value) li.className = "on";
-          li.onclick = function () { set(it.id); close(); btn.focus(); if (onpick) onpick(it.id); };
-          list.appendChild(li);
-        });
-      }
-      function set(id) { value = id; var it = items.filter(function (x) { return x.id === id; })[0]; btn.firstChild.textContent = it ? it.name : empty; draw(); }
-      btn.onclick = function () { if (list.hidden) { list.hidden = false; btn.setAttribute("aria-expanded", "true"); var on = list.querySelector(".on") || list.firstChild; if (on) on.scrollIntoView({ block: "nearest" }); } else close(); };
-      btn.onkeydown = function (e) {
-        if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-        e.preventDefault(); var i = items.map(function (x) { return x.id; }).indexOf(value);
-        var it = items[Math.max(0, Math.min(items.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))]; if (it && it.id !== value) { set(it.id); if (onpick) onpick(it.id); }
-      };
-      document.addEventListener("click", function (e) { if (!wrap.contains(e.target)) close(); });
-      document.addEventListener("keydown", function (e) { if (e.key === "Escape") close(); });
-      return { el: wrap, get value() { return value; }, set: set, disable: function (d) { btn.disabled = d; },
-        items: function (xs, v, empty2) { items = xs; if (empty2) empty = empty2; set(v || ""); }, onpick: function (f) { onpick = f; },
-        name: function () { var it = items.filter(function (x) { return x.id === value; })[0]; return it ? it.name : ""; } };
-    }
     projBtn.textContent = "Push to dashboard"; projBtn.disabled = true;
     if (note) note.textContent = "Finding your organizations…";
     call("projects").then(function (r) {
@@ -800,40 +801,56 @@ li.task .nx-assign.done{background:#34c759;opacity:1}
     addEventListener("resize", place); addEventListener("scroll", place, true);
   });
 
-  // --- Daily page: cross out what stays private, then send the day to the
-  // org dashboard. What was crossed out comes back from <day>.sent.json.
+  // --- Daily page: cross out what stays private, pick the organization, then send the day to
+  // its dashboard. What was crossed out comes back per org from <day>.sent.json.
   var bar = document.querySelector(".nx-send");
   if (bar) {
-    var sendBtn = bar.querySelector("button"), sentMsg = bar.querySelector(".nx-sent"), profileId = "";
+    var sendBtn = bar.querySelector("button"), sentMsg = bar.querySelector(".nx-sent"), dayOrgs = [], orgPick = null;
     var statsRow = bar.querySelector(".nx-stats"), statsBox = statsRow.querySelector("input");
     var hhmm = function (s) { var d = new Date(s * 1000); return ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2); };
-    call("dashboard-state").then(function (r) {
-      if (!r || r.error) return;
-      bar.hidden = false;
-      profileId = r.profile || "";
-      if (r.org) sendBtn.textContent = "Send to " + r.org;
-      // Other companies' items start unticked the first time this day is opened for this org; after a send, what was saved wins.
-      var skipped = (r.sentAt ? r.skip : r.defaultSkip) || [];
+    var dayOrg = function () { return dayOrgs.filter(function (o) { return o.id === (orgPick ? orgPick.value : ""); })[0]; };
+    // What this org got last time (or, never sent there, other companies' items unticked).
+    function showOrg() {
+      var o = dayOrg(); if (!o) return;
+      sendBtn.textContent = "Send to " + o.name;
+      var skipped = (o.sentAt ? o.skip : o.defaultSkip) || [];
       document.querySelectorAll("[data-id]").forEach(function (el) {
-        if (skipped.indexOf(el.getAttribute("data-id")) < 0) return;
-        el.classList.add("x");
-        if (el === statsRow) statsBox.checked = false;
+        var x = skipped.indexOf(el.getAttribute("data-id")) >= 0;
+        el.classList.toggle("x", x);
+        if (el === statsRow) statsBox.checked = !x;
       });
-      if (r.sentAt) sentMsg.textContent = "Sent " + hhmm(r.sentAt);
+      sentMsg.textContent = o.sentAt ? "Sent " + hhmm(o.sentAt) : "";
+    }
+    call("dashboard-state").then(function (r) {
+      if (!r || r.error || !r.orgs || !r.orgs.length) return;
+      bar.hidden = false;
+      dayOrgs = r.orgs;
+      orgPick = dropdown("Organization", "Pick an organization");
+      orgPick.items(r.orgs, r.org);
+      orgPick.onpick(showOrg);
+      // Last in the bar, so the preview's Send (the bar's first button) is still Send; shown before it.
+      if (r.orgs.length > 1) {
+        [sendBtn, bar.querySelector(".nx-prev"), sentMsg].forEach(function (x) { if (x) x.style.order = 2; });
+        orgPick.el.style.order = 1; bar.appendChild(orgPick.el);
+      }
+      showOrg();
     });
     statsBox.onchange = function () { statsRow.classList.toggle("x", !statsBox.checked); };
     document.addEventListener("click", function (e) {
-      if (bar.hidden || e.target.closest("a, input, button")) return;
+      if (bar.hidden || e.target.closest("a, input, button, .nx-dd")) return;
       var item = e.target.closest("[data-id]"); if (!item || item === statsRow) return;
       e.preventDefault();   // a click on a task's text crosses it out rather than ticking it
       item.classList.toggle("x");
     });
     sendBtn.onclick = function () {
+      var o = dayOrg(); if (!o) return;
       var skip = [].map.call(document.querySelectorAll("[data-id].x"), function (el) { return el.getAttribute("data-id"); });
       sendBtn.disabled = true; sentMsg.textContent = "Sending…";
-      call("dashboard", { skip: skip.join(","), profile: profileId }).then(function (r) {
+      call("dashboard", { skip: skip.join(","), profile: o.id }).then(function (r) {
         sendBtn.disabled = false;
-        sentMsg.textContent = (r && r.error) || "Sent ✓ " + hhmm(Date.now() / 1000);
+        if (r && r.error) { sentMsg.textContent = r.error; return; }
+        o.sentAt = Date.now() / 1000; o.skip = skip;
+        sentMsg.textContent = "Sent ✓ " + hhmm(o.sentAt);
       });
     };
   }

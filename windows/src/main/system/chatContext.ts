@@ -34,6 +34,38 @@ export function localBlocks(root: string, today: Date, days = 14): Block[] {
   return out.sort((a, b) => a.date !== b.date ? (a.date < b.date ? 1 : -1) : order[a.kind] - order[b.kind] || (a.name < b.name ? 1 : -1));
 }
 
+const hm = (m: number) => m >= 60 ? `${Math.floor(m / 60)}h` + (m % 60 ? ` ${m % 60}m` : "") : `${m}m`;
+/// " · 2h coding, 5h at the computer, 3 meetings, 40 messages", or "" with no stats.
+function measured(s: Record<string, number> | null | undefined): string {
+  const x = s ?? {};
+  const parts = [...([["coding", "coding"], ["computer", "at the computer"]] as const).filter(([k]) => typeof x[k] === "number").map(([k, l]) => `${hm(x[k])} ${l}`),
+    ...["meetings", "messages"].filter(k => typeof x[k] === "number").map(k => `${x[k]} ${k}`)];
+  return parts.length ? " · " + parts.join(", ") : "";
+}
+
+/// The team section of the chat's context, from CloudSync.teams: per organization, everyone with their role and
+/// projects, what they sent each day and the measured time. Whoever sent nothing in the window says so, so the chat
+/// reports them instead of guessing. Port of ChatContext.teamBlock.
+export function teamBlock(teams: any[]): string {
+  return (teams ?? []).map(t => {
+    const lines = [`### team: ${t?.org ?? ""} (everyone in this organization, with the days they sent from Nikxel, last ${t?.days ?? 14} days. ` +
+      "A day reaches you only when its owner sends it: no days means no data, not no work. Productivity: use the measured time and what they did; never guess)"];
+    for (const p of t?.people ?? []) {
+      const email = p.email ?? "", name = p.name || email, projects: string[] = p.projects ?? [], days: any[] = p.days ?? [];
+      const head = `**${name}** (${email}, ${p.role ?? "member"}) · projects: ${projects.length ? projects.join(", ") : "none"}`;
+      if (!days.length) { lines.push(head + " · sent no day in this window" + (p.last_sent ? ` (last sent ${p.last_sent})` : " (never sent one)")); continue; }
+      const total: Record<string, number> = {};
+      for (const d of days) for (const [k, v] of Object.entries(d.stats ?? {})) total[k] = (total[k] ?? 0) + (v as number);
+      lines.push(head + ` · sent ${days.length} day${days.length === 1 ? "" : "s"}` + measured(total));
+      for (const d of days) {
+        lines.push(`- ${d.date ?? ""}` + measured(d.stats) + (d.headline ? ": " + d.headline : ""));
+        for (const i of d.items ?? []) lines.push("  - " + (i.project ? `[${i.project}] ` : "") + (i.what ?? "") + (i.minutes > 0 ? ` (${hm(i.minutes)})` : ""));
+      }
+    }
+    return lines.join("\n");
+  }).join("\n\n");
+}
+
 /// One block per project per day from the device project feed.
 export function projectBlocks(feed: any[]): Block[] {
   const out: Block[] = [];

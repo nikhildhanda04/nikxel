@@ -124,7 +124,7 @@ function watch(wc: WebContents): void {
   wc.on("preload-error", (_e, file, err) => log(`preload failed: ${label(wc)} ${path.basename(file)} — ${err?.stack ?? err}`));
   wc.on("did-fail-load", (_e, code, desc, url, isMain) => {
     // -3 is a navigation the app cancelled on purpose (links out, tab swaps).
-    if (code !== -3 && isMain) log(`load failed: ${label(wc)} ${url} — ${desc} (${code})`);
+    if (code !== -3 && isMain) log(`load failed: ${label(wc)} ${url.slice(0, 200)} — ${desc} (${code})`);
   });
 }
 

@@ -237,12 +237,15 @@ export async function samplePages(): Promise<string> {
   ];
   const w = new BrowserWindow({ show: false, width: 900, height: 700, webPreferences: { contextIsolation: true, nodeIntegration: false } });
   let out = "# Meeting and day pages\n\nWhat an open summary offers.\n\n";
+  // A file, not a data: URL: the pages carry their pictures inline, past Chromium's URL limit, so the load failed.
+  const tmp = path.join(app.getPath("temp"), "nikxel-sample-page.html");
   try {
     for (const [title, html] of pages) {
-      await w.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(html)).catch(() => {});
+      fs.writeFileSync(tmp, html);
+      await w.loadFile(tmp).catch(() => {});
       out += pageMarkdown(title, String(await w.webContents.executeJavaScript(EXTRACT_JS).catch(() => ""))) + "\n";
     }
-  } finally { w.destroy(); }
+  } finally { w.destroy(); fs.rmSync(tmp, { force: true }); }
   return out;
 }
 

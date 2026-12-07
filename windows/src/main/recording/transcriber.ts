@@ -1,4 +1,5 @@
 import * as fs from "fs";
+import * as os from "os";
 import * as path from "path";
 import { once } from "events";
 import { ensureDir, HOME, isWin, nikxelPath } from "../core/paths";
@@ -344,7 +345,10 @@ export class Transcriber {
       // -mc 0: no earlier text as context for the next window. With it, one
       // "[no audio]" fed itself through a 55-minute meeting full of speech
       // (2026-11-25), and the notes came out empty.
-      args = ["-m", model, "-f", input, format === "srt" ? "-osrt" : "-otxt", "-of", outStem, "-l", lang, "-mc", "0", "-np"];
+      // -t: a quarter of the logical cores (whisper.cpp takes 4 by default, every core of a 4-core laptop,
+      // which ran one hot for the whole transcript, 2026-12-07). Slower, but the PC stays usable and cool.
+      args = ["-m", model, "-f", input, format === "srt" ? "-osrt" : "-otxt", "-of", outStem, "-l", lang, "-mc", "0", "-np",
+        "-t", String(Math.max(2, Math.floor(os.cpus().length / 4)))];
     }
 
     // Python whisper shells out to ffmpeg for audio decoding. Without it on
@@ -366,7 +370,7 @@ export class Transcriber {
     try { audioMB = Math.round((await fs.promises.stat(input)).size / 1e6); } catch { /* gone */ }
     diag("Transcriber", `${path.basename(input)} (${audioMB} MB) → ${path.basename(binary)} ${args.map(a => path.isAbsolute(a) ? path.basename(a) : a).join(" ")}`);
     const started = Date.now();
-    const r = await run(binary, args, { cwd: path.dirname(binary), env });
+    const r = await run(binary, args, { cwd: path.dirname(binary), env, low: true });
     const errTail = r.stderr.split(/\r?\n/).filter(Boolean).slice(-3).join(" ⏎ ");
     diag("Transcriber", `${path.basename(input)} finished in ${Math.round((Date.now() - started) / 1000)} s, exit ${r.code}` +
       (r.code !== 0 || /error/i.test(errTail) ? ` — ${errTail}` : ""));

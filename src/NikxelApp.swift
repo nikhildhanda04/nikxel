@@ -1008,17 +1008,28 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
     }
 
-    /// Checks for updates a minute after launch, then every 6 hours, quietly: failures and
-    /// "up to date" say nothing. A new update shows the sidebar badge and, once, the card.
+    /// Checks for updates quietly: 15 s after launch, again a few minutes later while a check fails
+    /// (no network yet at login), on every wake, and hourly. "Up to date" and failures say nothing
+    /// on screen; a new update shows the sidebar badge and, once, the card. One 6-hourly check that
+    /// failed at launch, or ran before a release's Mac file was up, left people a day behind.
     private func startUpdatePolling() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in self?.pollForUpdates() }
-        Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in self?.pollForUpdates() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in self?.pollForUpdates() }
+        Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in self?.pollForUpdates() }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 15) { self?.pollForUpdates() }
+        }
     }
 
-    private func pollForUpdates() {
+    private func pollForUpdates(retry: Int = 0) {
         guard !checkingForUpdates else { return }
         Updater.check { [weak self] result in
-            guard let self, case .success(let status) = result else { return }
+            guard let self else { return }
+            guard case .success(let status) = result else {
+                if case .failure(let err) = result { cblog("Updater: check failed — \(err.localizedDescription.prefix(160))") }
+                if retry < 5 { DispatchQueue.main.asyncAfter(deadline: .now() + 180) { self.pollForUpdates(retry: retry + 1) } }
+                return
+            }
+            if !status.isUpToDate { cblog("Updater: update available (\(status.subjects.first ?? "\(status.behind) commits"))") }
             self.noteUpdate(status)
             let key = "\(status.currentCommit)+\(status.behind)"
             if !status.isUpToDate, status.canAutoUpdate, key != self.announcedUpdate {

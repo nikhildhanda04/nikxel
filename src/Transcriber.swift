@@ -134,9 +134,14 @@ class Transcriber {
                 "-of", outStem,
                 "-l", NikxelSettings.transcriptionLanguage,
                 "-mc", "0",
-                "-np"
+                "-np",
+                // A quarter of the cores (whisper.cpp takes 4 by default): a long meeting kept the
+                // Mac hot and laggy while it transcribed (2026-12-07). Slower, but the Mac stays usable.
+                "-t", String(max(2, ProcessInfo.processInfo.activeProcessorCount / 4))
             ]
         }
+        // Utility, not the default: macOS gives the user's apps the CPU first and leans on the efficiency cores.
+        task.qualityOfService = .utility
         // whisper shells out to ffmpeg for audio decoding. Apps launched from Finder
         // don't inherit the shell PATH, so we extend it explicitly. Without this,
         // whisper prints "Skipping ... FileNotFoundError: ffmpeg" and exits 0,

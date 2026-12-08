@@ -647,17 +647,25 @@ class NikxelApp {
     return app.isPackaged ? ReleaseUpdater.check() : Updater.check();
   }
 
-  /// Checks for updates a minute after launch, then every 6 hours, quietly: failures and
-  /// "up to date" say nothing. A new update shows the sidebar badge and, once, the card.
+  /// Checks for updates quietly: 15 s after launch, again a few minutes later while a check fails
+  /// (no network yet at login), on every wake, and hourly. "Up to date" and failures say nothing
+  /// on screen; a new update shows the sidebar badge and, once, the card. One 6-hourly check that
+  /// failed at launch left people a day behind.
   private startUpdatePolling(): void {
-    setTimeout(() => void this.pollForUpdates(), 60_000);
-    setInterval(() => void this.pollForUpdates(), 6 * 3600_000);
+    setTimeout(() => void this.pollForUpdates(), 15_000);
+    setInterval(() => void this.pollForUpdates(), 3600_000);
+    powerMonitor.on("resume", () => setTimeout(() => void this.pollForUpdates(), 15_000));
   }
 
-  private async pollForUpdates(): Promise<void> {
+  private async pollForUpdates(retry = 0): Promise<void> {
     if (this.checkingForUpdates) return;
     let status: UpdateStatus;
-    try { status = await this.checkUpdate(); } catch { return; }
+    try { status = await this.checkUpdate(); } catch (e) {
+      cblog(`Updater: check failed — ${String((e as Error)?.message ?? e).slice(0, 160)}`);
+      if (retry < 5) setTimeout(() => void this.pollForUpdates(retry + 1), 180_000);
+      return;
+    }
+    if (!status.isUpToDate) cblog(`Updater: update available (${status.subjects[0] ?? `${status.behind} commits`})`);
     this.noteUpdate(status);
     const key = `${status.currentCommit}+${status.behind}`;
     if (!status.isUpToDate && status.canAutoUpdate && key !== this.announcedUpdate) {

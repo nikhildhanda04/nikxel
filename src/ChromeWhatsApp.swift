@@ -261,6 +261,9 @@ enum ChromeBot {
             "--disk-cache-size=52428800",
             // No spare renderer kept warm for a next tab that never comes.
             "--disable-features=Translate,MediaRouter,OptimizationHints,OptimizationGuideModelDownloading,AutofillServerCommunication,SpareRendererForSitePerProcess",
+            // WhatsApp Web asks for the camera, mic and notifications; nothing here needs them, and macOS
+            // shows Chrome's request as "Nikxel would like to access the Camera" (2026-12-07). Windows says no the same way.
+            "--deny-permission-prompts",
             // An app window: WhatsApp on its own, no tabs or address bar --
             // whose popup alone was two preloaded renderers (~170 MB).
             "--app=https://web.whatsapp.com"
@@ -1056,7 +1059,7 @@ enum ChromeWhatsApp {
                 // the same bare app window it started with (/json/new gave a tabbed one).
                 let t = Process()
                 t.launchPath = b.path
-                t.arguments = ["--user-data-dir=\(ChromeBot.profileDir)", "--app=https://web.whatsapp.com"]
+                t.arguments = ["--user-data-dir=\(ChromeBot.profileDir)", "--deny-permission-prompts", "--app=https://web.whatsapp.com"]
                 try? t.run(); t.waitUntilExit()
             } else if let id = wa?["id"] as? String, let u = URL(string: "http://localhost:\(port)/json/activate/\(id)") {
                 var req = URLRequest(url: u, timeoutInterval: 3); req.httpMethod = "PUT"

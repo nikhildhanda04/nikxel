@@ -79,7 +79,15 @@ class EditableWebView: WKWebView {
 /// Transparent band across the top of a window that drags it, since a web
 /// view under the hidden title bar would otherwise eat every mouse-down.
 final class DragStrip: NSView {
+    /// Gets a click that doesn't move (onboarding's step tabs sit under the strip); a drag still moves the window.
+    weak var clicksTo: NSView?
+
     override func mouseDown(with event: NSEvent) {
-        window?.performDrag(with: event)
+        guard let window, let target = clicksTo else { window?.performDrag(with: event); return }
+        let start = event.locationInWindow
+        while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+            if next.type == .leftMouseUp { target.mouseDown(with: event); target.mouseUp(with: next); return }
+            if hypot(next.locationInWindow.x - start.x, next.locationInWindow.y - start.y) > 3 { window.performDrag(with: event); return }
+        }
     }
 }

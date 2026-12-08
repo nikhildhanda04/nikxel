@@ -75,6 +75,7 @@ header.top{position:relative;z-index:2;display:flex;align-items:center;gap:28px;
 .mark{font:600 22px/1 var(--font-display);letter-spacing:-.02em}
 .rail{list-style:none;margin:0 auto 0 0;padding:0;display:flex;gap:4px}
 .rail li{padding:8px 12px;border-radius:999px;font-size:13px;color:var(--color-faint);transition:color .6s var(--ease),background-color .6s var(--ease)}
+.rail li{cursor:pointer}.rail li:hover{color:var(--color-ink)}.rail li:focus-visible{outline:2px solid var(--color-ink);outline-offset:2px}
 .rail li.done{color:var(--color-ink-2)}
 .rail li.on{color:var(--color-ink);background:var(--color-card);box-shadow:inset 0 0 0 1px var(--color-line)}
 
@@ -853,7 +854,8 @@ var VIEWS = {
 };
 
 // --- rail ------------------------------------------------------------------------
-rail.innerHTML = RAIL.map(function (r) { return '<li>' + r + '</li>'; }).join('');
+// Each step is a tab: clicking one goes straight there, in any order.
+rail.innerHTML = RAIL.map(function (r, i) { return '<li role="button" tabindex="0" data-act="go" data-step="' + ORDER[i] + '">' + r + '</li>'; }).join('');
 function markRail(step) {
   var ix = ORDER.indexOf(step), lis = rail.children;
   for (var i = 0; i < lis.length; i++) {
@@ -961,7 +963,7 @@ document.addEventListener('click', function (e) {
 document.addEventListener('keydown', function (e) {
   if ((e.key !== 'Enter' && e.key !== ' ') || e.isComposing) return;
   var t = e.target;
-  if (t && t.getAttribute && t.getAttribute('role') === 'radio' && t.tagName !== 'BUTTON') { e.preventDefault(); t.click(); return; }
+  if (t && t.getAttribute && /^(radio|button)$/.test(t.getAttribute('role') || '') && t.tagName !== 'BUTTON') { e.preventDefault(); t.click(); return; }
   if (e.key !== 'Enter' || (t && t.tagName === 'BUTTON')) return;
   var p = document.querySelector('#nav .primary');
   if (p) { e.preventDefault(); p.click(); }

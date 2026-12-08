@@ -118,6 +118,7 @@ final class OnboardingWindowController: NSWindowController, WKScriptMessageHandl
         // drags -- this strip gives the window back somewhere to be moved by.
         let strip = DragStrip(frame: NSRect(x: 0, y: content.bounds.height - 44, width: content.bounds.width, height: 44))
         strip.autoresizingMask = [.width, .minYMargin]
+        strip.clicksTo = web
         content.addSubview(strip)
         window.contentView = content
         window.center()

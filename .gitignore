@@ -37,3 +37,9 @@ Nikxel.app/Contents/Resources/commit
 Nikxel.app/Contents/Resources/repo_path
 Nikxel.app/Contents/Resources/framer-motion-dom.js
 Nikxel.app/Contents/Resources/google_client.json
+
+# iOS app (ios/): Xcode per-user state
+ios/**/xcuserdata/
+ios/**/*.xcworkspace/xcuserdata/
+# Android app images (the *.png rule above would hide them)
+!android/app/src/main/res/**/*.png

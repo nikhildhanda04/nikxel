@@ -6,7 +6,7 @@ import Foundation
         var fails = 0
         func check(_ ok: Bool, _ what: String) { if !ok { fails += 1; print("FAIL: \(what)") } else { print("ok: \(what)") } }
 
-        check(NoteName.clean("\"Q3 Budget: Review/Plan\"\nextra") == "Q3 Budget ReviewPlan", "first line, no quotes or path chars")
+        check(NoteName.clean("\"Q3 Budget: Review/Plan\"\nextra") == "Q3 Budget꞉ Review∕Plan", "first line, outer quotes gone, path chars as look-alikes")
         check(NoteName.clean("  ..hidden  ") == "hidden", "no leading dots")
         check(NoteName.clean(String(repeating: "a", count: 90)).count == 60, "capped at 60")
         check(NoteName.stamp("Acme Kickoff 2026-11-24-153012") == "2026-11-24-153012" && NoteName.stamp("2026-11-24-1530") == "2026-11-24-1530", "stamp found at the end")

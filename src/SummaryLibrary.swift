@@ -10,8 +10,9 @@ enum SummaryLibrary {
 
     struct Entry {
         let kind: String, title: String, date: String, snippet: String, file: URL
+        var source = ""
         var dict: [String: Any] {
-            ["id": file.path, "kind": kind, "title": title, "date": date, "snippet": snippet, "ext": file.pathExtension]
+            ["id": file.path, "kind": kind, "title": title, "date": date, "snippet": snippet, "ext": file.pathExtension, "source": source]
         }
     }
 
@@ -39,6 +40,8 @@ enum SummaryLibrary {
             guard opens.contains(url.pathExtension), !stem.contains(".") else { continue }
             byStem[stem, default: []].insert(url.pathExtension)
         }
+        // Where each meeting or note came from (MeetingSource), worked out once for ones recorded before tags.
+        let sources = kind == "meetings" || kind == "notes" ? MeetingSource.tags(for: byStem.keys.map { ($0, dir) }) : [:]
         return byStem.compactMap { stem, exts -> Entry? in
             guard let ext = opens.first(where: exts.contains) else { return nil }
             let file = dir.appendingPathComponent("\(stem).\(ext)")
@@ -48,7 +51,7 @@ enum SummaryLibrary {
             let title = !named.isEmpty ? named
                 : !heading.isEmpty ? heading
                 : ext == "html" ? htmlTitle(file) ?? stem : stem
-            return Entry(kind: kind, title: title, date: date(stem: stem, file: file), snippet: snippet, file: file)
+            return Entry(kind: kind, title: title, date: date(stem: stem, file: file), snippet: snippet, file: file, source: sources[stem] ?? "")
         }
     }
 

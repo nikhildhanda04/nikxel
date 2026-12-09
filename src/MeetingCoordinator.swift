@@ -8,6 +8,10 @@ class MeetingCoordinator: AudioRecorderDelegate {
     let transcriber = Transcriber()
     let momGen = MOMGenerator()
     weak var nikxelView: NikxelView?
+    /// What the meeting detector sees right now ("Google Meet", "a WhatsApp call"), nil when nothing.
+    var detectedSource: () -> String? = { nil }
+    /// What it saw when this recording started: the meeting's source tag (MeetingSource).
+    private var startedFrom: String?
 
     /// Set while a recording is being transcribed/summarized. A double-click on
     /// the avatar used to start a fresh recording here, which buried the work in
@@ -50,6 +54,7 @@ class MeetingCoordinator: AudioRecorderDelegate {
         stateMachine.startRecording()
         nikxelView?.recordingStartedAt = CACurrentMediaTime()
         MeetSpeakers.shared.start()
+        startedFrom = detectedSource()
         recorder.captureMode = CaptureMode.current
         recorder.start()
         return true
@@ -101,7 +106,7 @@ class MeetingCoordinator: AudioRecorderDelegate {
         case .merged(let audioURL):
             runNotesPipeline(audioURL: audioURL, startedAt: startedAt, durationSec: durationSec)
         case .split(let mic, let sys):
-            runMeetingPipeline(micURL: mic, sysURL: sys, startedAt: startedAt, durationSec: durationSec, meet: meet)
+            runMeetingPipeline(micURL: mic, sysURL: sys, startedAt: startedAt, durationSec: durationSec, meet: meet, from: startedFrom)
         }
     }
 
@@ -165,14 +170,14 @@ class MeetingCoordinator: AudioRecorderDelegate {
                 }
                 // Only the transcript and summary are kept, never the audio.
                 try? FileManager.default.removeItem(at: audioURL)
-                self.generate(transcript: text, mode: .notes, startedAt: startedAt, durationSec: durationSec)
+                self.generate(transcript: text, mode: .notes, startedAt: startedAt, durationSec: durationSec, source: "")
             }
         }
     }
 
     // MARK: - Meeting pipeline
 
-    private func runMeetingPipeline(micURL: URL?, sysURL: URL, startedAt: Date, durationSec: Int, meet: MeetSpeakers.Result) {
+    private func runMeetingPipeline(micURL: URL?, sysURL: URL, startedAt: Date, durationSec: Int, meet: MeetSpeakers.Result, from: String?) {
         let group = DispatchGroup()
         var micSRT: URL?
         var sysSRT: URL?
@@ -216,7 +221,11 @@ class MeetingCoordinator: AudioRecorderDelegate {
             let fm = FileManager.default
             if let url = micURL { try? fm.removeItem(at: url) }
             try? fm.removeItem(at: sysURL)
-            self.generate(transcript: merged, mode: .meeting, startedAt: startedAt, durationSec: durationSec)
+            // Recording a WhatsApp voice note holds the mic like a call: with nothing from the other side, it's a note.
+            let voiceNote = MeetingSource.isVoiceNote(detected: from, callWords: Self.spokenWords(sysSRT))
+            if voiceNote { cblog("MeetingCoordinator: a WhatsApp voice note, filed under notes") }
+            self.generate(transcript: merged, mode: voiceNote ? .notes : .meeting, startedAt: startedAt, durationSec: durationSec,
+                          source: voiceNote ? "Voice note" : MeetingSource.label(detected: from))
         }
     }
 
@@ -246,7 +255,8 @@ class MeetingCoordinator: AudioRecorderDelegate {
 
     // MARK: - Shared generate step
 
-    private func generate(transcript: String, mode: CaptureMode, startedAt: Date, durationSec: Int) {
+    /// `source`: the Library tag ("" for none).
+    private func generate(transcript: String, mode: CaptureMode, startedAt: Date, durationSec: Int, source: String) {
         momGen.generate(transcript: transcript, mode: mode, startedAt: startedAt, durationSec: durationSec) { [weak self] result in
             guard let self = self else { return }
             DispatchQueue.main.async {
@@ -265,6 +275,7 @@ class MeetingCoordinator: AudioRecorderDelegate {
                         hint: "Your transcript is saved — menu bar → Regenerate Unfinished Summary.")
                 case .success(let outURL):
                     self.processing = max(0, self.processing - 1)
+                    MeetingSource.set(source, stamp: NoteName.stamp(outURL.deletingPathExtension().lastPathComponent))
                     // endWritingMOM first: .writingMOM is sticky in setState,
                     // so triggerMomReady would be swallowed while it's held.
                     self.stateMachine.endWritingMOM()

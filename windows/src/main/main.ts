@@ -172,6 +172,7 @@ class NikxelApp {
     this.agentMonitor = new AgentMonitor(sm);
 
     this.meetingCoordinator = new MeetingCoordinator(sm);
+    this.meetingCoordinator.detectedSource = () => this.meetingDetector?.source ?? null;
     this.startUpdatePolling();
     this.avatar = createAvatarWindow(sm, {
       onDoubleClick: () => { if (!CoachTour.gesture?.("double")) this.meetingCoordinator.toggleRecording(); },

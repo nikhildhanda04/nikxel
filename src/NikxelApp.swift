@@ -83,7 +83,11 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
         meetingCoordinator = MeetingCoordinator(stateMachine: stateMachine)
         meetingCoordinator.nikxelView = window.nikxelView
+        meetingCoordinator.detectedSource = { [weak self] in self?.meetingDetector.source }
         startUpdatePolling()
+        #if NIKXEL_PRIVATE
+        PrivateFeatures.launched()
+        #endif
         window.onDoubleClick = { [weak self] in
             if CoachTour.gesture?("double") == true { return }
             self?.meetingCoordinator.toggleRecording()
@@ -360,6 +364,7 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let menu = NSMenu()
         #if NIKXEL_PRIVATE
         menu.addItem(NSMenuItem(title: "Nikxel (private)", action: nil, keyEquivalent: ""))
+        PrivateFeatures.menuItems().forEach(menu.addItem)
         menu.addItem(NSMenuItem.separator())
         #endif
         // Only what's needed in a hurry; every setting lives in the Nikxel window.

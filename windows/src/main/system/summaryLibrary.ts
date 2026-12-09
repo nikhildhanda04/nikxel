@@ -2,6 +2,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { documentsRoot } from "../core/paths";
 import * as NoteName from "./noteName";
+import * as MeetingSource from "./meetingSource";
 
 /// Port of SummaryLibrary.swift.
 ///
@@ -10,7 +11,7 @@ import * as NoteName from "./noteName";
 /// newest first. Reads directory listings and the first lines of each .md only,
 /// so it's cheap enough to run every time the window comes forward.
 
-export interface LibraryEntry { kind: string; title: string; date: string; snippet: string; file: string }
+export interface LibraryEntry { kind: string; title: string; date: string; snippet: string; file: string; source?: string }
 
 export function libraryRoot(): string { return path.join(documentsRoot(), "nikxel"); }
 
@@ -19,8 +20,8 @@ export const KINDS = ["meetings", "notes", "daily", "weekly"];
 /// The file each summary opens as, in order of preference.
 const OPENS = ["html", "pdf", "docx", "md"];
 
-export function entryDict(e: LibraryEntry): { id: string; kind: string; title: string; date: string; snippet: string; ext: string } {
-  return { id: e.file, kind: e.kind, title: e.title, date: e.date, snippet: e.snippet, ext: path.extname(e.file).slice(1) };
+export function entryDict(e: LibraryEntry): { id: string; kind: string; title: string; date: string; snippet: string; ext: string; source: string } {
+  return { id: e.file, kind: e.kind, title: e.title, date: e.date, snippet: e.snippet, ext: path.extname(e.file).slice(1), source: e.source ?? "" };
 }
 
 /// Every file of the summary `file` opens, among the `names` in its folder: its notes, page, transcript
@@ -46,6 +47,8 @@ export function scanKind(kind: string, dir: string): LibraryEntry[] {
     if (!byStem.has(stem)) byStem.set(stem, new Set());
     byStem.get(stem)!.add(ext);
   }
+  // Where each meeting or note came from (MeetingSource), worked out once for ones recorded before tags.
+  const sources = kind === "meetings" || kind === "notes" ? MeetingSource.tags([...byStem.keys()], dir) : {};
   const out: LibraryEntry[] = [];
   for (const [stem, exts] of byStem) {
     const ext = OPENS.find(e => exts.has(e));
@@ -58,7 +61,7 @@ export function scanKind(kind: string, dir: string): LibraryEntry[] {
     const title = named ? named
       : heading ? heading
       : ext === "html" ? htmlTitle(file) ?? stem : stem;
-    out.push({ kind, title, date: entryDate(stem, file), snippet, file });
+    out.push({ kind, title, date: entryDate(stem, file), snippet, file, source: sources[stem] ?? "" });
   }
   return out;
 }

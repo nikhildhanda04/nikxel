@@ -223,6 +223,7 @@ main.chatting{overflow:hidden}
 main.chatting .inner{max-width:1120px;height:100%;padding-bottom:32px}
 main.chatting .inner>div{height:100%;display:flex;flex-direction:column}
 .chat-head{display:flex;align-items:flex-end;justify-content:space-between;gap:24px}
+.chatdays{display:flex;align-items:center;gap:4px;flex:none}.chatdays .icon:disabled{opacity:.3;cursor:default}
 .chatwrap{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr);margin-top:24px}
 .convo{display:flex;flex-direction:column;min-height:0;overflow:hidden}
 .log{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:12px;padding:24px}
@@ -1168,6 +1169,7 @@ function ddRedraw() { if (INV) drawInvite(); else show(current, false); }
 function ddPick(kind, v) {
   if (kind.indexOf('wsemail:') === 0) return post({ type: 'workspace', op: 'setEmail', pid: kind.slice(8), email: v });
   if (kind === 'invemail') { INV.email = v; return drawInvite(); }
+  if (kind === 'chatday') return pickChatDay(v);
 }
 function emailItems() { return ((S.profiles && S.profiles.accounts) || []).map(function (a) { return { value: a, label: a }; }); }
 // Connections: the emails on this computer, and the ERP logins (each organization's ERP is in its own settings).
@@ -1381,13 +1383,13 @@ function dayName(id) {
 var EXT = { pdf: 'PDF', md: 'Markdown', docx: 'Word' };
 function item(e) {
   return '<button type="button" class="item" data-open="' + esc(e.id) + '"><div><b>' + esc(e.title) + '</b>' + (e.snippet ? '<small>' + esc(e.snippet) + '</small>' : '') + '</div>' +
-    '<time>' + (EXT[e.ext] ? '<span class="chip">' + EXT[e.ext] + '</span>' : '') + esc(when(e)) + '</time></button>';
+    '<time>' + (e.source ? '<span class="chip src">' + esc(e.source) + '</span>' : '') + (EXT[e.ext] ? '<span class="chip">' + EXT[e.ext] + '</span>' : '') + esc(when(e)) + '</time></button>';
 }
 function libraryList(s) {
   var q = libQuery.trim().toLowerCase();
   var hits = {};
   if (q && found.q.trim().toLowerCase() === q) found.list.forEach(function (f) { hits[f.id] = f.match; });
-  var list = s.library.filter(function (e) { return e.kind === libKind && (!q || hits[e.id] != null || (e.title + ' ' + e.snippet).toLowerCase().indexOf(q) >= 0); });
+  var list = s.library.filter(function (e) { return e.kind === libKind && (!q || hits[e.id] != null || (e.title + ' ' + e.snippet + ' ' + (e.source || '')).toLowerCase().indexOf(q) >= 0); });
   if (list.length) return list.map(function (e) { return hits[e.id] ? item({ id: e.id, title: e.title, date: e.date, kind: e.kind, ext: e.ext, snippet: hits[e.id] }) : item(e); }).join('');
   return '<p class="empty">' + (q ? 'Nothing here matches “' + esc(libQuery.trim()) + '”.' : 'Nothing here yet.') + '</p>';
 }
@@ -1443,12 +1445,22 @@ function syncThread() {
   if (k === syncThread.k) return;
   syncThread.k = k; chatLog = threadLog(S.chatToday); drawLog();
 }
+// Past days' chats: earlier/later arrows around a dropdown of every day (Today, Yesterday, Mon 7 Dec…).
 function chatDaysHTML(s) {
-  var days = (s.chatDays || []).filter(function (d) { return d !== s.chatDay; }).slice(0, 6);
-  if (!days.length) return '';
-  return '<div class="seg chatdays" role="tablist">' + [['', 'Today']].concat(days.map(function (d) { return [d, day(d)]; })).map(function (x) {
-    return '<button type="button" role="tab" aria-selected="' + (chatView === x[0]) + '" data-chatday="' + x[0] + '">' + esc(x[1]) + '</button>';
-  }).join('') + '</div>';
+  var all = [''].concat((s.chatDays || []).filter(function (d) { return d !== s.chatDay; }));
+  if (all.length < 2) return '';
+  var y = new Date(s.chatDay + 'T00:00'); y.setDate(y.getDate() - 1);
+  var yd = y.getFullYear() + '-' + ('0' + (y.getMonth() + 1)).slice(-2) + '-' + ('0' + y.getDate()).slice(-2);
+  var at = Math.max(0, all.indexOf(chatView));
+  var arrow = function (to, label, ic) { return '<button type="button" class="icon" aria-label="' + label + '" title="' + label + '"' + (to == null ? ' disabled' : ' data-chatday="' + esc(to) + '"') + '>' + icon(ic) + '</button>'; };
+  return '<div class="chatdays">' + arrow(all[at + 1], 'Earlier day', 'back') +
+    dropdown('chatday', all.map(function (d) { return { value: d, label: !d ? 'Today' : d === yd ? 'Yesterday' : day(d) }; }), chatView, 'Today') +
+    arrow(at > 0 ? all[at - 1] : null, 'Later day', 'fwd') + '</div>';
+}
+function pickChatDay(d) {
+  chatView = d;
+  if (!chatView) { syncThread.k = null; return show('chat', false); }
+  return chatAsk('chatDay', chatView).then(function (r) { chatLog = threadLog(r && r.msgs); show('chat', false); });
 }
 var chatLog = [], chatDraft = '', chatBusy = false, chatListening = false, chatSources = null, chatSeq = 0, chatPending = {};
 var SUGGEST = ['What did I agree to in today’s meetings?', 'Who’s waiting on me on WhatsApp?', 'What did I work on this week?', 'Anything urgent in my inbox?'];
@@ -2626,11 +2638,7 @@ document.addEventListener('click', function (e) {
   if (t.dataset.autopick) { pickFor = pickFor === t.dataset.autopick ? null : t.dataset.autopick; redrawAutomations(); return; }
   if (t.dataset.copyrun) { post({ type: 'copyText', text: S.automationRuns[+t.dataset.copyrun].text }); t.textContent = 'Copied'; return; }
   if (t.dataset.chat === 'send') return;   // the form's submit sends
-  if (t.dataset.chatday != null) {
-    chatView = t.dataset.chatday;
-    if (!chatView) { syncThread.k = null; return show('chat', false); }
-    return chatAsk('chatDay', chatView).then(function (r) { chatLog = threadLog(r && r.msgs); show('chat', false); });
-  }
+  if (t.dataset.chatday != null) return pickChatDay(t.dataset.chatday);
   if (t.dataset.workapp) {
     var op = t.dataset.workapp;
     if (op === 'remove' && !confirm('Remove this work app? Its sign-in is forgotten on this computer.')) return;

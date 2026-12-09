@@ -16,6 +16,21 @@ the first time someone opens Nikxel after updating (and again from Show me).
   meeting summary, pointing at its Push to dashboard bar.
 -->
 
+## 2026-12-09
+
+### Where each meeting came from
+Every meeting in Library now has a tag saying where it came from: Google Meet, Zoom, a WhatsApp call, a phone or FaceTime call, or Recorded when you started it yourself. Meetings you already had are tagged from their transcripts. Search for a tag to find them, like "WhatsApp call".
+tour: library | Where each meeting came from | Each meeting shows a tag for where it came from: Meet, a WhatsApp call, a phone call, and so on.
+
+### Voice notes go to Notes
+Recording a WhatsApp voice note used to land in Meetings as a "call". With no one on the other end, it's now saved under Notes and tagged Voice note.
+
+### Titles keep | : / and ?
+A name like "Acme | Kickoff" keeps its bar. Characters a file name can't hold are swapped for look-alikes instead of being dropped.
+
+### Past chats by day
+Chat's day picker is now one menu: Today, Yesterday, then every earlier day, with arrows to step through them.
+
 ## 2026-12-07
 
 ### Ask about your team

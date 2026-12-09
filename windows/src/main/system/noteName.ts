@@ -18,11 +18,17 @@ export function stamp(stem: string): string {
   return /\d{4}-\d{2}-\d{2}-\d{4}(\d{2})?$/.exec(stem)?.[0] ?? stem;
 }
 
-/// The agent's or the user's answer made safe as a file name: first line,
-/// no path or quote characters, at most 60 characters.
+/// Characters a file name can't hold (on Windows) and the look-alike that takes each one's place,
+/// so "Acme | Kickoff" keeps its bar in the title instead of losing it.
+export const LOOKALIKES: Record<string, string> = { "/": "∕", "\\": "⧵", ":": "꞉", "*": "∗", "?": "？", "\"": "＂", "<": "‹", ">": "›", "|": "｜" };
+
+/// The agent's or the user's answer made safe as a file name: first line, look-alikes for the characters a
+/// file name can't hold, no backticks or #, at most 60 characters.
 export function clean(raw: string): string {
-  const line = raw.split(/\r?\n/)[0] ?? "";
-  const kept = line.replace(/[\/\\:*?"<>|`#\x00-\x1f\x7f]/g, "").replace(/\s+/g, " ").replace(/^[ .'-]+|[ .'-]+$/g, "");
+  // Quotes around the whole name (the agent's "…") go; ones inside stay as look-alikes.
+  const first = (raw.split(/\r?\n/)[0] ?? "").replace(/^[ "'“”‘’]+|[ "'“”‘’]+$/g, "");
+  const line = Array.from(first, c => LOOKALIKES[c] ?? c).join("");
+  const kept = line.replace(/[`#\x00-\x1f\x7f]/g, "").replace(/\s+/g, " ").replace(/^[ .'-]+|[ .'-]+$/g, "");
   return Array.from(kept).slice(0, 60).join("").trim();
 }
 

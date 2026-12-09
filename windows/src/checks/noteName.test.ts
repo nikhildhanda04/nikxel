@@ -8,7 +8,7 @@ import * as path from "path";
 import * as NoteName from "../main/system/noteName";
 
 test("clean", () => {
-  assert.equal(NoteName.clean("\"Q3 Budget: Review/Plan\"\nextra"), "Q3 Budget ReviewPlan");
+  assert.equal(NoteName.clean("\"Q3 Budget: Review/Plan\"\nextra"), "Q3 Budget꞉ Review∕Plan");
   assert.equal(NoteName.clean("  ..hidden  "), "hidden");
   assert.equal(NoteName.clean("a".repeat(90)).length, 60);
   assert.equal(NoteName.stamp("Acme Kickoff 2026-11-24-153012"), "2026-11-24-153012");

@@ -17,6 +17,8 @@ import { TwinDistiller } from "../system/twinDistiller";
 import { TwinProfile } from "../system/twinProfile";
 import { GoogleSync } from "../google/googleSync";
 import { Automations } from "../system/automations";
+import * as MeetingSource from "../system/meetingSource";
+import * as NoteName from "../system/noteName";
 
 /// Port of MeetingCoordinator.swift.
 
@@ -24,6 +26,10 @@ export class MeetingCoordinator implements AudioRecorderDelegate {
   readonly recorder = new AudioRecorder();
   readonly transcriber = new Transcriber();
   readonly momGen = new MOMGenerator();
+  /// What the meeting detector sees right now ("Google Meet", "a WhatsApp call"), null when nothing.
+  detectedSource: () => string | null = () => null;
+  /// What it saw when this recording started: the meeting's source tag (MeetingSource).
+  private startedFrom: string | null = null;
 
   /// Set while a recording is being transcribed/summarized. A double-click on
   /// the avatar used to start a fresh recording here, which buried the work in
@@ -72,6 +78,7 @@ export class MeetingCoordinator implements AudioRecorderDelegate {
     this.stateMachine.startRecording();
     ui.setRecordingStartedAt(Date.now());
     MeetSpeakers.shared.start();
+    this.startedFrom = this.detectedSource();
     this.recorder.captureMode = Settings.captureMode;
     this.recorder.start();
     return true;
@@ -169,7 +176,7 @@ export class MeetingCoordinator implements AudioRecorderDelegate {
     if (artifacts.kind === "merged") {
       void this.runNotesPipeline(artifacts.path, startedAt, durationSec);
     } else {
-      void this.runMeetingPipeline(artifacts.mic, artifacts.sys, startedAt, durationSec, meet);
+      void this.runMeetingPipeline(artifacts.mic, artifacts.sys, startedAt, durationSec, meet, this.startedFrom);
     }
   }
 
@@ -212,12 +219,12 @@ export class MeetingCoordinator implements AudioRecorderDelegate {
     }
     // Only the transcript and summary are kept, never the audio.
     fs.promises.rm(audioPath, { force: true }).catch(() => {});
-    await this.generate(text, "notes", startedAt, durationSec);
+    await this.generate(text, "notes", startedAt, durationSec, "");
   }
 
   // MARK: - Meeting pipeline
 
-  private async runMeetingPipeline(micPath: string | null, sysPath: string, startedAt: Date, durationSec: number, meet: MeetResult): Promise<void> {
+  private async runMeetingPipeline(micPath: string | null, sysPath: string, startedAt: Date, durationSec: number, meet: MeetResult, from: string | null): Promise<void> {
     // Both tracks transcribe at once; one failing still leaves the other.
     const [sys, mic] = await Promise.allSettled([
       this.transcriber.transcribe(sysPath, "srt"),
@@ -242,7 +249,10 @@ export class MeetingCoordinator implements AudioRecorderDelegate {
     // Only the transcript and summary are kept, never the audio.
     if (micPath) fs.promises.rm(micPath, { force: true }).catch(() => {});
     fs.promises.rm(sysPath, { force: true }).catch(() => {});
-    await this.generate(merged, "meeting", startedAt, durationSec);
+    // Recording a WhatsApp voice note holds the mic like a call: with nothing from the other side, it's a note.
+    const voiceNote = MeetingSource.isVoiceNote(from, MeetingCoordinator.spokenWords(sysSRT));
+    if (voiceNote) diag("MeetingCoordinator", "a WhatsApp voice note, filed under notes");
+    await this.generate(merged, voiceNote ? "notes" : "meeting", startedAt, durationSec, voiceNote ? "Voice note" : MeetingSource.label(from));
   }
 
   /// "[Google Meet]" lines listing who joined, with emails from the invite. The summary prompt treats
@@ -272,7 +282,8 @@ export class MeetingCoordinator implements AudioRecorderDelegate {
 
   // MARK: - Shared generate step
 
-  private async generate(transcript: string, mode: CaptureMode, startedAt: Date, durationSec: number): Promise<void> {
+  /// `source`: the Library tag ("" for none).
+  private async generate(transcript: string, mode: CaptureMode, startedAt: Date, durationSec: number, source: string): Promise<void> {
     let outPath: string;
     try {
       outPath = await this.momGen.generate(transcript, mode, startedAt, durationSec);
@@ -291,6 +302,7 @@ export class MeetingCoordinator implements AudioRecorderDelegate {
       return;
     }
     this.processing = Math.max(0, this.processing - 1);
+    MeetingSource.set(source, NoteName.stamp(path.basename(outPath, path.extname(outPath))));
     // endWritingMOM first: writingMOM is sticky in setState, so
     // triggerMomReady would be swallowed while it's held.
     this.stateMachine.endWritingMOM();

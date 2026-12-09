@@ -19,11 +19,17 @@ enum NoteName {
         stem.range(of: #"\d{4}-\d{2}-\d{2}-\d{4}(\d{2})?$"#, options: .regularExpression).map { String(stem[$0]) } ?? stem
     }
 
-    /// The agent's or the user's answer made safe as a file name: first line,
-    /// no path or quote characters, at most 60 characters.
+    /// Characters a file name can't hold (on Windows) and the look-alike that takes each one's place,
+    /// so "Acme | Kickoff" keeps its bar in the title instead of losing it.
+    static let lookalikes: [Character: Character] = ["/": "∕", "\\": "⧵", ":": "꞉", "*": "∗", "?": "？", "\"": "＂", "<": "‹", ">": "›", "|": "｜"]
+
+    /// The agent's or the user's answer made safe as a file name: first line, look-alikes for the characters a
+    /// file name can't hold, no backticks or #, at most 60 characters.
     static func clean(_ raw: String) -> String {
-        let line = raw.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
-        let bad = CharacterSet(charactersIn: "/\\:*?\"<>|`#").union(.controlCharacters)
+        // Quotes around the whole name (the agent's "…") go; ones inside stay as look-alikes.
+        let first = (raw.split(whereSeparator: \.isNewline).first.map(String.init) ?? "").trimmingCharacters(in: CharacterSet(charactersIn: " \"'“”‘’"))
+        let line = String(first.map { lookalikes[$0] ?? $0 })
+        let bad = CharacterSet(charactersIn: "`#").union(.controlCharacters)
         let kept = String(String.UnicodeScalarView(line.unicodeScalars.filter { !bad.contains($0) }))
             .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
             .trimmingCharacters(in: CharacterSet(charactersIn: " .'-"))

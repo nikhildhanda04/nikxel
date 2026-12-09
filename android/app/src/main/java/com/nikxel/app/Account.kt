@@ -31,7 +31,7 @@ import java.time.format.DateTimeFormatter
  * Never the transcript or the audio.
  */
 object Account {
-    const val SERVER = "https://nikxel-api.viziontools.com"
+    const val SERVER = "https://api.nikxel.ai"
     val server: String get() = Settings.accountServer.ifBlank { SERVER }.trimEnd('/')
     val signedIn: Boolean get() = Settings.accountToken.isNotEmpty()
 
@@ -69,6 +69,7 @@ object Account {
         val body = JSONObject(extra).put("id_token", idToken)
         val r = call("POST", "/api/auth/app", body, bearer = null) ?: return UNREACHABLE
         when (r.status) {
+            401 -> return "Google couldn't confirm who you are. Try signing in again."
             403 -> return NOT_IN_ORG
             404 -> return "That invite link doesn't work any more. Ask your admin for a new one."
             503 -> return "Your organization's server isn't set up for Google sign-in yet. Use a pairing code for now."
@@ -157,6 +158,12 @@ object Account {
         if (r.status == 401) { signOut(); return DISCONNECTED }
         if (r.status == 404) return "You're not on ${project.name} any more. Ask your admin to add you."
         return if (r.ok) null else "It didn't send (error ${r.status}). Try again."
+    }
+
+    /** Sign out: the server drops this phone's token (the membership stays), then this phone forgets it. Offline, it only forgets. */
+    suspend fun logOut() {
+        if (signedIn) call("POST", "/api/device/logout", JSONObject())
+        signOut()
     }
 
     /** Forgets the device token and the organization on this phone; the notes stay. */

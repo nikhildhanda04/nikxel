@@ -3,7 +3,7 @@
 Native SwiftUI app, iOS 26. Never Flutter. Internal use only (TestFlight, not the App Store), so things App Store review would reject are allowed (PiP floating avatar). All user data stays on the phone or the user's own Mac, except what the user shares to their Nikxel account (see below).
 
 ## Nikxel account (same as the desktop app)
-- Decided by the owner on 2026-12-09: the phone signs in to the same Nikxel account as the desktop app, on the same server (`nikxel-api.viziontools.com`), so nobody signs up twice. This replaces the old "no Nikxel server" rule for the account only.
+- Decided by the owner on 2026-12-09: the phone signs in to the same Nikxel account as the desktop app, on the same server (`api.nikxel.ai`; it was `nikxel-api.viziontools.com` until 2026-12-09), so nobody signs up twice. This replaces the old "no Nikxel server" rule for the account only.
 - Code: `Nikxel/Account.swift` (server calls), `Views/AccountViews.swift` (`AccountPanel` in the welcome step and Settings, `ShareToProjectSheet`), "Share to a Project…" in a note's ⋯ menu (`LibraryView.swift`). Routes and messages copied from `src/CloudSync.swift`; Android's `Account.kt` does the same.
 - Google sign-in reuses `Google.shared`: connects if needed, then `freshIDToken()` goes to `POST /api/auth/app`. 403 means no organization yet: the panel offers Start it (`org_name`) or Join (`invite`).
 - What leaves the phone: Google's ID token at sign-in, and a meeting's minutes minus "## Client Summary" (max 20000 characters) when the user shares it. Never the transcript or the audio. `meeting_id` is `ios-<stamp>`. Device token in the Keychain (`nikxelDeviceToken`).
@@ -34,7 +34,7 @@ Native SwiftUI app, iOS 26. Never Flutter. Internal use only (TestFlight, not th
 Mac-style, one step a screen, shown on launch until the required steps are done. Permission pop-ups are asked automatically when the step opens. Apple Intelligence step can be skipped for now ("Skip for now") or switched to "Use my Mac".
 
 ## Google
-Sign-in goes through nikxel-api.viziontools.com (token swap). That hostname currently has no DNS record, so Google connect and the Nikxel account fail on iPhone, Android and the Mac app until the server is back. Ask the owner where the server went before changing the address.
+Sign-in goes through api.nikxel.ai (token swap; `Google.backend`). Backend code: github.com/nikhildhanda04/nikxel-api. Sign out also calls `POST /api/device/logout`.
 
 ## TestFlight
 - Team: Plixr (DEVELOPMENT_TEAM in the project). App record "Nikxel", bundle com.nikxel.Nikxel, already created.

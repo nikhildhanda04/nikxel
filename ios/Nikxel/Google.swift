@@ -16,7 +16,7 @@ final class Google: NSObject {
     static let shared = Google()
 
     static let clientId = "565089263477-94ghbjslgfp64b7pvgh69vcascqob8os.apps.googleusercontent.com"
-    static let backend = "https://nikxel-api.viziontools.com"
+    static let backend = "https://api.nikxel.ai"
     static let scopes = [
         "https://www.googleapis.com/auth/calendar.readonly",
         "https://www.googleapis.com/auth/calendar.events",

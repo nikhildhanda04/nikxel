@@ -64,6 +64,7 @@ final class Account {
         let body = extra.merging(["id_token": idToken]) { $1 }
         guard let r = await call("POST", "/api/auth/app", body, auth: false) else { return Self.unreachable }
         switch r.status {
+        case 401: return "Google couldn't confirm who you are. Try signing in again."
         case 403: return Self.notInOrg
         case 404: return "That invite link doesn't work any more. Ask your admin for a new one."
         case 503: return "Your organization's server isn't set up for Google sign-in yet. Use a pairing code for now."
@@ -114,6 +115,13 @@ final class Account {
         guard let o = await call("GET", "/api/org")?.obj?["org"] as? [String: Any] else { return }
         if let id = o["id"] as? String, !id.isEmpty { orgId = id }
         if let name = o["name"] as? String, !name.isEmpty { orgName = name }
+    }
+
+    /// Sign out: the server drops this iPhone's token (the membership stays), then the iPhone forgets it.
+    /// Offline, it only forgets.
+    func logOut() async {
+        if signedIn { _ = await call("POST", "/api/device/logout", [:]) }
+        signOut()
     }
 
     /// Forgets the device token and the organization on this iPhone; the notes stay, and so does Google.

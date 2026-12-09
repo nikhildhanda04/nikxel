@@ -59,7 +59,7 @@ fun AccountCard(showSignOut: Boolean) {
             T("Signed in" + (Settings.orgName.ifEmpty { null }?.let { " to $it" } ?: ""), 15, bold = true)
             T(Settings.accountEmail.ifEmpty { "With a pairing code" }, 13, color = C.ink2, modifier = Modifier.padding(top = 2.dp))
             T("Same account as Nikxel on your computer. Share a meeting to a project from its ⋮ menu.", 13, color = C.muted, modifier = Modifier.padding(top = 6.dp))
-            if (showSignOut) SoftButton("Sign out", Modifier.padding(top = 10.dp), color = C.red) { Account.signOut(); pendingId = null }
+            if (showSignOut) SoftButton("Sign out", Modifier.padding(top = 10.dp), color = C.red) { pendingId = null; scope.launch { Account.logOut() } }
             return@Card
         }
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

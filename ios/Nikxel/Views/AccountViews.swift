@@ -31,7 +31,7 @@ struct AccountPanel: View {
             Text("Same account as Nikxel on your computer. Share a meeting to a project from its ⋯ menu.")
                 .font(Theme.font(13)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
             if showSignOut {
-                Button("Sign out", role: .destructive) { account.signOut(); pendingID = nil }
+                Button("Sign out", role: .destructive) { pendingID = nil; Task { await account.logOut() } }
                     .buttonStyle(.bordered).padding(.top, 6)
             }
         }

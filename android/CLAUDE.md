@@ -3,18 +3,17 @@
 Native Kotlin + Jetpack Compose. Never Flutter, never a web wrapper. A port of the iPhone app in `ios/`, plus what Android allows that iOS doesn't. All user data stays on the phone or the user's own Mac, except what the user shares to their Nikxel account (see below).
 
 ## Nikxel account (same as the desktop app)
-- Decided by the owner on 2026-12-09: the phone signs in to the same Nikxel account as the desktop app, on the same server (`nikxel-api.viziontools.com`), so nobody signs up twice. This replaces the old "no Nikxel server" rule for the account only.
+- Decided by the owner on 2026-12-09: the phone signs in to the same Nikxel account as the desktop app, on the same server (`api.nikxel.ai`; it was `nikxel-api.viziontools.com` until 2026-12-09), so nobody signs up twice. This replaces the old "no Nikxel server" rule for the account only.
 - Code: `Account.kt` (server calls, Google sign-in), `ui/AccountUI.kt` (the card in the setup wizard and Settings), "Share to a project…" in a note's ⋮ menu (`ui/Screens.kt`). Routes and messages copied from `src/CloudSync.swift` / `windows/src/main/system/cloudSync.ts`.
 - Google sign-in: the published "Desktop app" client, PKCE, loopback redirect `http://127.0.0.1:<port>`, code swapped by `POST /api/google/token`. Only scopes openid email profile. The browser page after sign-in has a Back to Nikxel button (`nikxel://signin`).
 - What leaves the phone: Google's ID token at sign-in, and a meeting's minutes minus "## Client Summary" (max 20000 characters) when the user shares it. Never the transcript or the audio. `meeting_id` is `android-<stamp>`.
 - The server does not store to-dos; showing them on the phone needs server work (not in this repo).
 - Debug commands: `server <url>` (a stand-in server; `server` alone goes back to the real one), `pairorg <code>`, `signout`. Debug builds allow plain HTTP (`src/debug/AndroidManifest.xml`) for the stand-in.
-- Verified 2026-12-09 on the real phone against a stand-in server: pairing code (right and wrong), Google page opens and names Nikxel, the redirect back with a code, "not in an organization" then Start it, projects list, share (Client Summary left out), sign out. Not verified against the real server: it has no DNS record.
+- Verified 2026-12-09 on the real phone against a stand-in server: pairing code (right and wrong), Google page opens and names Nikxel, the redirect back with a code, "not in an organization" then Start it, projects list, share (Client Summary left out), sign out. Against the real `api.nikxel.ai`: the build is pointed there, not yet tried on the phone. Sign out also calls `POST /api/device/logout`. Backend code: github.com/nikhildhanda04/nikxel-api (cloned beside this repo).
 
 ## Repo
 - URL: https://github.com/nikhildhanda04/nikxel
-- Android work is on branch `ios-app`, in `android/`.
-- As of 2026-12-08 that branch is only on the machine it was written on: the push was refused (403, no write access for the logged-in GitHub account). Before pulling, check the branch is on the remote: `git ls-remote --heads origin ios-app`.
+- Phone work (android/ and ios/) is on branch `mobile-app`, based on `main`. Commit only phone files there: this folder's desktop code is older than `main`.
 - Commit and push only when asked.
 
 ## Build and install

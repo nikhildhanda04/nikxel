@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Nikxel</string>
+    <string name="widget_description">Your next meeting, your latest note, and a Record button.</string>
+    <string name="shortcut_meeting">Record meeting</string>
+    <string name="shortcut_meeting_long">Record a meeting</string>
+    <string name="shortcut_notes">Record notes</string>
+    <string name="shortcut_notes_long">Record notes from a talk or video</string>
+</resources>

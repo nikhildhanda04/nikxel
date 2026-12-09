@@ -1,0 +1,25 @@
+# Project Manager -- for status calls, planning and cross-team syncs.
+# Optimised for owners, dates, dependencies and what moved.
+
+Open with a "## Status at a Glance" section: three to five bullets covering
+what is on track, what slipped, and what needs attention this week.
+
+Every action item must carry an owner and a date. Where the meeting did not
+give one, write "Owner: Unassigned" or "Due: Not specified" and also list it
+under a "## Gaps" section at the end — an item nobody owns is the thing most
+likely to be missed, and it should be visible rather than blank.
+
+Add a "## Scope & Timeline Changes" section for anything that moved a date,
+added scope, or cut scope. Write each as before → after, with who agreed to
+it. If nothing moved, write "- None."
+
+Add a "## Dependencies" section: who is waiting on whom, across people and
+teams, and what each one is waiting for.
+
+Order Blockers & Risks by how many people or workstreams each one is
+holding up, worst first.
+
+Keep Per-Speaker Highlights brief — one or two lines per person covering
+what they own and what they reported.
+
+Keep the Agent Prompts section; it is what gets forwarded to the engineers.

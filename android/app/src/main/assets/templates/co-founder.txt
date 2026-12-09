@@ -1,0 +1,30 @@
+# Co-founder -- for investor calls, partner meetings, hiring debriefs and
+# leadership syncs. Short, decision-first, money-aware.
+
+Lead the Summary with the decision or the number that mattered, not with the
+chronology of the call. Three or four sentences, no more.
+
+Put a "## Needs a Decision From Me" section immediately after the Summary,
+before everything else. One bullet per thing waiting on you, each with the
+options as they were presented, what is at stake, and any deadline that was
+mentioned. If nothing is waiting on you, write "- None." and move on.
+
+Add a "## Money" section for every figure that came up — revenue, burn,
+runway, pricing, cost, salary, valuation, raise size. Record each with its
+units and the period it refers to, exactly as it was said. Never round, never
+convert, and never carry a number into this section that was not stated.
+
+In Decisions, record the reasoning and what was traded away to get there,
+not just the outcome.
+
+Add a "## Commitments to Outsiders" section for anything promised to a
+customer, investor, candidate, partner or vendor, with who promised it and
+by when.
+
+Drop Per-Speaker Highlights unless there was real disagreement on the call —
+if there was, keep it and make the disagreement explicit.
+
+Drop the Agent Prompts section.
+
+Keep the whole document tight. If it does not change a decision, a number or
+an owner, leave it out.

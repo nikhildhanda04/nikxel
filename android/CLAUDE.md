@@ -1,0 +1,67 @@
+# Nikxel for Android (android/)
+
+Native Kotlin + Jetpack Compose. Never Flutter, never a web wrapper. A port of the iPhone app in `ios/`, plus what Android allows that iOS doesn't. All user data stays on the phone or the user's own Mac, except what the user shares to their Nikxel account (see below).
+
+## Nikxel account (same as the desktop app)
+- Decided by the owner on 2026-12-09: the phone signs in to the same Nikxel account as the desktop app, on the same server (`nikxel-api.viziontools.com`), so nobody signs up twice. This replaces the old "no Nikxel server" rule for the account only.
+- Code: `Account.kt` (server calls, Google sign-in), `ui/AccountUI.kt` (the card in the setup wizard and Settings), "Share to a project…" in a note's ⋮ menu (`ui/Screens.kt`). Routes and messages copied from `src/CloudSync.swift` / `windows/src/main/system/cloudSync.ts`.
+- Google sign-in: the published "Desktop app" client, PKCE, loopback redirect `http://127.0.0.1:<port>`, code swapped by `POST /api/google/token`. Only scopes openid email profile. The browser page after sign-in has a Back to Nikxel button (`nikxel://signin`).
+- What leaves the phone: Google's ID token at sign-in, and a meeting's minutes minus "## Client Summary" (max 20000 characters) when the user shares it. Never the transcript or the audio. `meeting_id` is `android-<stamp>`.
+- The server does not store to-dos; showing them on the phone needs server work (not in this repo).
+- Debug commands: `server <url>` (a stand-in server; `server` alone goes back to the real one), `pairorg <code>`, `signout`. Debug builds allow plain HTTP (`src/debug/AndroidManifest.xml`) for the stand-in.
+- Verified 2026-12-09 on the real phone against a stand-in server: pairing code (right and wrong), Google page opens and names Nikxel, the redirect back with a code, "not in an organization" then Start it, projects list, share (Client Summary left out), sign out. Not verified against the real server: it has no DNS record.
+
+## Repo
+- URL: https://github.com/nikhildhanda04/nikxel
+- Android work is on branch `ios-app`, in `android/`.
+- As of 2026-12-08 that branch is only on the machine it was written on: the push was refused (403, no write access for the logged-in GitHub account). Before pulling, check the branch is on the remote: `git ls-remote --heads origin ios-app`.
+- Commit and push only when asked.
+
+## Build and install
+- Debug: `cd android && ./gradlew :app:assembleDebug`, then `adb install -r app/build/outputs/apk/debug/app-debug.apk`
+- Release (what testers get): `./gradlew :app:assembleRelease` → `app/build/outputs/apk/release/app-release.apk`
+- Package `com.nikxel.app`, minSdk 30, arm64 only, NDK 28.2 (16 KB pages), CMake 3.22. The first build fetches whisper.cpp and is slow.
+- If the machine is short on memory, run `./gradlew --stop` first. The Gradle heap is kept at 2 GB on purpose.
+
+## Release signing
+- The key is not in the repo. The build reads `~/.nikxel-signing/keystore.properties` (storeFile, storePassword, keyAlias, keyPassword). Ask the owner for that folder, privately.
+- Without it, release is signed with the debug key. Testers who installed a build signed with the real key then have to uninstall first. Don't hand out such a build.
+- Never commit the keystore or its passwords.
+
+## Testing it yourself (don't ask the user to check)
+- Debug builds take commands: `adb shell "am start -n com.nikxel.app/.MainActivity --es cmd '<command>'"`.
+  Commands: `tab home|library|chat|today|settings`, `mode meeting|notes`, `import <audio path>`, `record`, `stop`, `latest`, `retry`, `dayreview`, `chat <message>`, `pairmac <host> <code>`, `engine <name>`, `model <name>`, `float on|off`, `setup`, `onboarded`, `server <url>`, `pairorg <code>`, `signout`.
+- Release builds ignore those. Drive them with taps, and bring audio in with a share intent:
+  `adb shell "am start -n com.nikxel.app/.MainActivity -a android.intent.action.SEND -t audio/mp4 --eu android.intent.extra.STREAM file://<path>"`
+- The emulator's microphone is silent, so a live recording ends in "Nothing was heard". Test the pipeline with a spoken audio file placed under `/sdcard/Android/data/com.nikxel.app/files/`.
+- From the emulator the host Mac is `10.0.2.2`. The My Mac engine talks to port 47121 (`src/PhoneBridge.swift` on the Mac side).
+- `run-as` only works on debug builds.
+- After a fresh emulator boot the keyboard may show a stylus tutorial over the app: `adb shell settings put secure stylus_handwriting_enabled 0`.
+
+## AI engines (Settings › Who writes the notes)
+- `claude`: the user's own Anthropic API key, kept encrypted with the Android Keystore.
+- `mac`: the user's Mac writes the notes with Claude Code. Found over Wi-Fi (`_nikxel._tcp`) or by typed address, paired with a 6-digit code.
+- `gemini`: Gemini Nano on the phone (ML Kit Prompt API). Only some recent Pixel and Galaxy phones have it.
+
+## Where things are
+See `README.md` for the file map. Prompts and templates are text files in `app/src/main/assets/`, copied word for word from the iPhone app: change them in both places.
+
+## Verified on 2026-12-08 (emulator, Android 15)
+Setup wizard, speech model download, pairing, audio file → transcript → minutes, note edit / undo / PDF, reminders, add to calendar (creates a local calendar when the phone has none), day review, live recording service with Mute/Stop in the notification, floating avatar, quick tile. Debug and release builds both.
+
+The AI text in those runs came from a canned stand-in for the Mac, not from a real model.
+
+## Verified on 2026-12-09 (real phone: Realme, ColorOS, Android 11, over wireless adb)
+Recording a real voice and transcribing it on the phone, the floating avatar's tap-to-chat and double-tap record/stop.
+- ColorOS kills an app that uses lots of CPU in the background (logcat: `OppoGuardElf ... Cpu too high`, then `o-kill ... reason: 59`), even with a foreground service. Whisper on 4 threads ≈ 50% CPU was killed 4 of 4 times with the user in another app, once even with the battery-optimization exemption (`dumpsys deviceidle whitelist +com.nikxel.app`), so that exemption is not the fix. On 2 threads it was never killed (3 of 3), only a little slower. Keep whisper at 2 threads (`Transcriber.transcribe` in Audio.kt); it also keeps the phone cooler.
+- On that phone `pm grant` / `appops set` are refused over adb; go through permissions by tapping. Wireless adb drops every few commands: reconnect with `adb disconnect` then `adb connect`.
+
+## Not verified yet
+Claude with a real key, a real Mac pairing, Gemini Nano, phone-audio capture, the home widget, call detection, alarms firing on time, automations, the "App was denied access" block (Android 13+, only for apps installed from a file).
+
+## What Android can't do
+- Record the other side of a phone, WhatsApp or Meet call: Android blocks every app from call audio. Only the microphone is recorded; phone-audio capture works for apps that allow it.
+- Google Tasks and Gmail: they need the Google sign-in service, which is not running. Calendar uses the phone's own calendar, with no sign-in.
+
+## Privacy
+Nothing personal in files that get shared: no emails, names, GitHub usernames of the owner, IPs, keys. The native library is built with `-ffile-prefix-map` so the build machine's folder names don't end up in the APK; keep that line in `cpp/CMakeLists.txt`.

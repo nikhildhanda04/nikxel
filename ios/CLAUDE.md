@@ -1,0 +1,49 @@
+# Nikxel for iPhone (ios/)
+
+Native SwiftUI app, iOS 26. Never Flutter. Internal use only (TestFlight, not the App Store), so things App Store review would reject are allowed (PiP floating avatar). All user data stays on the phone or the user's own Mac, except what the user shares to their Nikxel account (see below).
+
+## Nikxel account (same as the desktop app)
+- Decided by the owner on 2026-12-09: the phone signs in to the same Nikxel account as the desktop app, on the same server (`nikxel-api.viziontools.com`), so nobody signs up twice. This replaces the old "no Nikxel server" rule for the account only.
+- Code: `Nikxel/Account.swift` (server calls), `Views/AccountViews.swift` (`AccountPanel` in the welcome step and Settings, `ShareToProjectSheet`), "Share to a Project…" in a note's ⋯ menu (`LibraryView.swift`). Routes and messages copied from `src/CloudSync.swift`; Android's `Account.kt` does the same.
+- Google sign-in reuses `Google.shared`: connects if needed, then `freshIDToken()` goes to `POST /api/auth/app`. 403 means no organization yet: the panel offers Start it (`org_name`) or Join (`invite`).
+- What leaves the phone: Google's ID token at sign-in, and a meeting's minutes minus "## Client Summary" (max 20000 characters) when the user shares it. Never the transcript or the audio. `meeting_id` is `ios-<stamp>`. Device token in the Keychain (`nikxelDeviceToken`).
+- The server does not store to-dos; showing them on the phone needs server work (not in this repo).
+- Testing while the server is down: run `python3 ios/Tools/account-stand-in.py` on the Mac and launch the Debug app with `-accountServer http://<mac>.local:8787`. Pairing code 123456. `NSAllowsLocalNetworking` in Info.plist lets that plain-HTTP call through. Eyes commands: `server <url>`, `pairorg <code>`, `signout`.
+- Written on Windows on 2026-12-09 without a compiler: the first Xcode build may need small fixes. Not yet built or run on an iPhone.
+
+## Build, install, run on the real iPhone
+- Build: `xcodebuild -project Nikxel.xcodeproj -scheme Nikxel -configuration Debug -destination 'generic/platform=iOS' -derivedDataPath <scratch>/dd -allowProvisioningUpdates build`
+- Device id: `xcrun devicectl list devices`
+- Install: `xcrun devicectl device install app --device <id> <scratch>/dd/Build/Products/Debug-iphoneos/Nikxel.app`
+- Launch with args: `xcrun devicectl device process launch --terminate-existing --device <id> com.nikxel.Nikxel -- -eyes YES` (the `--` is required)
+- Files in the app: `xcrun devicectl device copy from|to --domain-type appDataContainer --domain-identifier com.nikxel.Nikxel --source ... --destination ...`
+- Restart the phone: `xcrun devicectl device reboot --device <id>`
+
+## Seeing and testing the phone yourself (Debug builds only)
+- `-eyes YES` (DebugEyes.swift): every 2 s the app writes Documents/nikxel/eyes.png and runs one command from Documents/nikxel/eyes-cmd.txt: `tab X`, `setup`, `dismiss`, `selftest`, `note`, `chat <msg>`, `float`, `welcome N`, `onboarded`, `record [notes]`, `stop`, `library`, `skipai`, `usemac`, `pairmac <code>`, `server <url>`, `pairorg <code>`, `signout`.
+  System pop-ups (permissions, Local Network) are not in the snapshot and need the user's tap.
+- `-selfTest YES` (SelfTest.swift): runs every feature end to end and writes Documents/nikxel/selftest.txt (PASS/FAIL per step, ends with `DONE:`). Copy a spoken meeting to Documents/selftest.m4a first. `-selfTestKeep YES` keeps what it made.
+- Test features yourself; don't ask the user to check. Don't relaunch the app in a loop on the user's phone: launch once, then read the report.
+
+## AI engines (Settings › Who writes the notes)
+- `apple`: Apple Intelligence on the phone. Needs iPhone and Siri language set to a supported one (English US/UK/AU; English (India) is NOT supported), then Apple Intelligence on and downloaded. iOS can report "not enabled" even with the switch on.
+- `mac`: the user's own Mac runs Claude Code, no key. Mac side is src/PhoneBridge.swift (port 47121, Bonjour `_nikxel._tcp`, tokens in ~/.nikxel/phone_tokens). Pair: Mac menu bar › Nikxel › Pair iPhone… shows a 6-digit code (and the Mac's address as a fallback); type it on the phone. Same Wi-Fi, Nikxel open on the Mac. iPhone side is Nikxel/MacBridge.swift.
+- `claude`: user's own Anthropic API key.
+
+## Setup wizard (Views/OnboardingView.swift)
+Mac-style, one step a screen, shown on launch until the required steps are done. Permission pop-ups are asked automatically when the step opens. Apple Intelligence step can be skipped for now ("Skip for now") or switched to "Use my Mac".
+
+## Google
+Sign-in goes through nikxel-api.viziontools.com (token swap). That hostname currently has no DNS record, so Google connect and the Nikxel account fail on iPhone, Android and the Mac app until the server is back. Ask the owner where the server went before changing the address.
+
+## TestFlight
+- Team: Plixr (DEVELOPMENT_TEAM in the project). App record "Nikxel", bundle com.nikxel.Nikxel, already created.
+- Internal group "Team" with automatic distribution: every uploaded build goes to it.
+- Release: `xcodebuild ... -configuration Release -archivePath <scratch>/Nikxel.xcarchive archive`, then `xcodebuild -exportArchive -archivePath ... -exportOptionsPlist export.plist -allowProvisioningUpdates` with method `app-store-connect`, destination `upload`, signingStyle `automatic`, `manageAppVersionAndBuildNumber` true.
+- Adding testers sends Apple invite emails: ask the owner who first.
+
+## What iPhone can't do that the Mac app does (iOS limits)
+Record other apps' call audio (only the mic), start recording by itself when a meeting starts, WhatsApp auto-replies, a free-roaming desktop pet (only a PiP window), run Claude Code on the phone (done through "Use my Mac").
+
+## Writing to the owner
+Replies in Gujarati written in English letters. Messages they will forward: plain lines, no `>` quote bar, no `---`, no code box, no table, no em dashes, short and human. Client messages in Hinglish when asked.

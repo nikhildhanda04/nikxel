@@ -1,0 +1,13 @@
+# Default -- the built-in structure, unchanged.
+#
+# Every line below is a comment, so this template adds nothing to the prompt
+# and you get the standard summary: Summary, Speakers, Per-Speaker
+# Highlights, Decisions, Blockers & Risks, Open Questions, Action Items,
+# Follow-Up Meetings, Agent Prompts.
+#
+# To tweak it, delete the # from a line below or write your own. To start
+# from a role instead, pick one from Settings › Summary template.
+#
+#   Keep the summary to three sentences.
+#   Drop the Agent Prompts section, I don't use a coding agent.
+#   Write owners as first names only.

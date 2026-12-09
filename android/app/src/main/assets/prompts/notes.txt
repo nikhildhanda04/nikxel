@@ -1,0 +1,44 @@
+You are generating structured notes from the transcript of a YouTube video,
+lecture, podcast, talk, or other single-source spoken content. Always produce
+the Markdown below — never refuse or output a "not enough content" message.
+
+{{language_instruction}}
+Section headings (Summary, Key Points, etc.) stay in English regardless, so
+the structure is always scannable — only the content inside each section
+follows the language rule above.
+
+Recorded: {{date}}
+Duration: {{duration}}
+
+{{custom_instructions}}
+Output this exact Markdown structure (keep section headings in English):
+
+# Notes — {{date}}
+
+## Summary
+**One sentence, under 25 words: what this is about and its main takeaway.**
+
+2-3 sentences expanding on that: the main thrust and how it develops.
+
+## Key Points
+- The substantive ideas, claims, arguments, facts, or topics covered.
+- Be specific. Quote numbers, names, examples, and concrete claims where they appear.
+- Cover the full arc of the content, not just the opening.
+
+## Notable Quotes / Examples
+- Direct quotes, vivid examples, or stories the speaker used to make a point.
+- If none stand out, write "- None." — don't skip the section.
+
+## Open Questions
+- Unresolved questions, things to look up, or topics flagged for later.
+- If none, write "- None." — don't skip the section.
+
+Rules:
+- Never invent claims, numbers, or quotes not in the transcript.
+- If the transcript is short or sparse, still produce all four sections —
+  scale the content to the source.
+- Output ONLY the Markdown — no preamble, no closing remarks, no commentary.
+
+---
+TRANSCRIPT:
+{{transcript}}

@@ -1,0 +1,75 @@
+#if DEBUG
+import SwiftUI
+import UIKit
+
+/// Debug builds, `-eyes YES`: lets a developer see and steer the app on a real
+/// iPhone from the Mac. Every 2 s the app's own window is saved to
+/// Documents/nikxel/eyes.png, and Documents/nikxel/eyes-cmd.txt is read for one
+/// command: `tab home|library|chat|today|settings`, `setup`, `selftest`, `note`,
+/// `dismiss`, `chat <message>`, `float`, `server <url>`, `pairorg <code>`, `signout`.
+@MainActor
+enum DebugEyes {
+    private static var lastCmd = ""
+    static var showSetup = false
+
+    static func start() {
+        Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in
+            MainActor.assumeIsolated { snap(); command() }
+        }
+    }
+
+    private static func snap() {
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
+        let bounds = scene.screen.bounds
+        let img = UIGraphicsImageRenderer(bounds: bounds, format: { let f = UIGraphicsImageRendererFormat(); f.scale = 1; return f }()).image { _ in
+            for w in scene.windows where !w.isHidden { w.drawHierarchy(in: w.frame, afterScreenUpdates: false) }
+        }
+        try? img.pngData()?.write(to: Paths.root.appendingPathComponent("eyes.png"), options: .atomic)
+    }
+
+    private static func command() {
+        let url = Paths.root.appendingPathComponent("eyes-cmd.txt")
+        guard let raw = try? String(contentsOf: url, encoding: .utf8) else { return }
+        let cmd = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cmd.isEmpty, cmd != lastCmd else { return }
+        lastCmd = cmd
+        try? FileManager.default.removeItem(at: url)
+        let app = AppModel.shared
+        let parts = cmd.split(separator: " ", maxSplits: 1).map(String.init)
+        switch parts[0] {
+        case "tab": if parts.count > 1 { NikxelApp.handle(URL(string: "nikxel://\(parts[1])")!) }
+        case "setup": showSetup = true; NotificationCenter.default.post(name: .eyesSetup, object: nil)
+        case "dismiss":
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+                .first { $0.isKeyWindow }?.rootViewController?.dismiss(animated: true)
+        case "selftest": Task { await SelfTest.run() }
+        case "note": if let n = Library.shared.notes.first { app.tab = .library; app.openNote = n }
+        case "chat": app.tab = .chat; if parts.count > 1 { ChatModel.shared.send(parts[1]) }
+        case "float": FloatingAvatar.shared.start()
+        case "record": Task { await app.startRecording(mode: parts.count > 1 && parts[1] == "notes" ? .notes : .meeting) }
+        case "stop": Task { await app.stopRecording() }
+        case "usemac": Settings.shared.engine = .mac; MacBridge.shared.search()
+        case "pairmac":   // pairmac <code>: pairs with the first Mac found
+            Task {
+                let mb = MacBridge.shared
+                if mb.macs.isEmpty { mb.search(); try? await Task.sleep(for: .seconds(5)) }
+                if let m = mb.macs.first { _ = await mb.pair(mac: m, code: parts.count > 1 ? parts[1] : "") }
+            }
+        case "skipai": Settings.shared.aiSkipped = true; Settings.shared.onboarded = true
+        case "library": app.tab = .library
+        case "welcome": NotificationCenter.default.post(name: .eyesWelcome, object: Int(parts.count > 1 ? parts[1] : "0") ?? 0)
+        case "onboarded": Settings.shared.onboarded = true
+        case "server":    // server <url>: a stand-in for nikxel-api; "server" alone goes back to the real one
+            UserDefaults.standard.set(parts.count > 1 ? parts[1] : "", forKey: "accountServer")
+        case "pairorg": Task { _ = await Account.shared.pair(code: parts.count > 1 ? parts[1] : "") }
+        case "signout": Account.shared.signOut()
+        default: break
+        }
+    }
+}
+
+extension Notification.Name {
+    static let eyesSetup = Notification.Name("nikxel.eyesSetup")
+    static let eyesWelcome = Notification.Name("nikxel.eyesWelcome")
+}
+#endif

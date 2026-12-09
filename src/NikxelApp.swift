@@ -194,6 +194,7 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         reminderWatcher.start()
         dayLogger.start()
         PageShare.start()
+        PhoneBridge.start(agent: meetingCoordinator.momGen)
         ERP.startIfConnected()
         meetingDetector.start()
         chatbotEngine.start(with: meetingCoordinator.momGen)
@@ -399,6 +400,9 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
         let toggle = NSMenuItem(title: "Show/Hide Nikxel", action: #selector(toggleVisibility), keyEquivalent: "")
         toggle.target = self; menu.addItem(toggle)
+
+        let phone = NSMenuItem(title: "Pair iPhone…", action: #selector(pairIPhone), keyEquivalent: "")
+        phone.target = self; menu.addItem(phone)
 
         menu.addItem(NSMenuItem.separator())
         let quit = NSMenuItem(title: "Quit Nikxel", action: #selector(quitApp), keyEquivalent: "q")
@@ -1137,6 +1141,9 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                                     bulleted: bulleted, kind: kind,
                                     lifetime: lifetime, action: action)
     }
+
+    /// Shows the code the iPhone app types to use this Mac's AI (PhoneBridge).
+    @objc func pairIPhone() { PhoneBridge.showPairingCode() }
 
     @objc func quitApp() { NSApp.terminate(nil) }
 

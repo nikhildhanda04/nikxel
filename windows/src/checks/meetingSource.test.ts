@@ -23,6 +23,8 @@ test("labels from what the detector saw", () => {
 test("older recordings are tagged from their transcript", () => {
   assert.equal(MeetingSource.guess("[Google Meet] Joined: a, b\n\n[00:00] Me: hi"), "Google Meet");
   assert.equal(MeetingSource.guess("[00:00] Me: hi\n[00:05] Others: hello"), "Call");
+  assert.equal(MeetingSource.guess("[00:00] Me: hi\n[00:05] Others: hello\n[00:09] Piyush Chandak: yes"), "Google Meet");
+  assert.ok(MeetingSource.start("2026-11-24-170838") && MeetingSource.start("2026-06-12-0930"));
   assert.equal(MeetingSource.guess("[00:00] Me: bhai send it\n[01:10] Me: done"), "Voice note");
   assert.equal(MeetingSource.guess("[00:00] Me: start\n[12:40] Me: end"), "In person");
   assert.equal(MeetingSource.guess(""), "");
@@ -31,11 +33,17 @@ test("older recordings are tagged from their transcript", () => {
 test("tags are saved by timestamp, so a renamed summary keeps its tag", () => {
   const dir = fs.mkdtempSync(path.join(home, "m-"));
   MeetingSource.useFile(path.join(dir, "sources.json"));
-  fs.writeFileSync(path.join(dir, "2026-12-01-101010.transcript.txt"), "[00:00] Me: hi\n[00:09] Ali: yes");
+  fs.writeFileSync(path.join(dir, "2026-12-01-101010.transcript.txt"), "[00:00] Me: hi\n[00:09] Others: yes");
   assert.equal(MeetingSource.tags(["2026-12-01-101010"], dir)["2026-12-01-101010"], "Call");
   assert.equal(MeetingSource.tags(["Acme Kickoff 2026-12-01-101010"], dir)["Acme Kickoff 2026-12-01-101010"], "Call");
   MeetingSource.set("Zoom call", "2026-12-02-090000");
   assert.equal(MeetingSource.load()["2026-12-02-090000"], "Zoom call");
+  // A better guess (new version) redoes guesses but keeps what recordings saved; a file from before versions is all guesses.
+  fs.writeFileSync(path.join(dir, "sources.json"), JSON.stringify({ _v: "1", "2026-12-01-101010": "~In person", "2026-12-02-090000": "Zoom call" }));
+  assert.equal(MeetingSource.tags(["2026-12-01-101010"], dir)["2026-12-01-101010"], "Call");
+  assert.equal(MeetingSource.load()["2026-12-02-090000"], "Zoom call");
+  fs.writeFileSync(path.join(dir, "sources.json"), JSON.stringify({ "2026-12-01-101010": "In person" }));
+  assert.equal(MeetingSource.tags(["2026-12-01-101010"], dir)["2026-12-01-101010"], "Call");
 });
 
 test("titles keep | : / ? as look-alikes", () => {

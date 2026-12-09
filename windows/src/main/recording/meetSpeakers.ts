@@ -134,6 +134,23 @@ export class MeetSpeakers {
     return null;
   }
 
+  /// The call app of the event running at `date` in any connected calendar: a Meet link is "Google Meet", a
+  /// zoom.us link "Zoom call", a Teams link "Teams call". null when nothing with a call link was on. For tagging
+  /// meetings recorded before Nikxel saved where they came from (MeetingSource).
+  static async callApp(date: Date): Promise<string | null> {
+    for (const g of GoogleAuth.all.filter(a => a.isAuthorized).sort((a, b) => (a.email < b.email ? -1 : 1))) {
+      for (const e of await MeetSpeakers.events(date, g)) {
+        if (!MeetSpeakers.overlaps(e, date)) continue;
+        if (e?.hangoutLink) return "Google Meet";
+        const points = (e?.conferenceData?.entryPoints ?? []).map((p: any) => String(p?.uri ?? ""));
+        const text = [e?.location, e?.description, ...points].filter(x => typeof x === "string").join(" ").toLowerCase();
+        if (text.includes("zoom.us")) return "Zoom call";
+        if (text.includes("teams.microsoft") || text.includes("teams.live")) return "Teams call";
+      }
+    }
+    return null;
+  }
+
   /// True when `date` falls inside the event (ten minutes of slack before it starts: people join early).
   static overlaps(event: any, date: Date): boolean {
     const t = (k: string) => { const s = event?.[k]?.dateTime; return typeof s === "string" ? Date.parse(s) : NaN; };

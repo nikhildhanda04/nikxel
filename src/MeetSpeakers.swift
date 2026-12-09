@@ -173,6 +173,22 @@ final class MeetSpeakers {
         return nil
     }
 
+    /// The call app of the event running at `date` in any connected calendar: a Meet link is "Google Meet", a
+    /// zoom.us link "Zoom call", a Teams link "Teams call". nil when nothing with a call link was on. For tagging
+    /// meetings recorded before Nikxel saved where they came from (MeetingSource). Blocks; call off main.
+    static func callApp(at date: Date) -> String? {
+        for g in GoogleAuth.all.filter(\.isAuthorized).sorted(by: { $0.email < $1.email }) {
+            for e in events(around: date, account: g) where overlaps(e, date) {
+                if e["hangoutLink"] != nil { return "Google Meet" }
+                let points = ((e["conferenceData"] as? [String: Any])?["entryPoints"] as? [[String: Any]] ?? []).compactMap { $0["uri"] as? String }
+                let text = ([e["location"], e["description"]].compactMap { $0 as? String } + points).joined(separator: " ").lowercased()
+                if text.contains("zoom.us") { return "Zoom call" }
+                if text.contains("teams.microsoft") || text.contains("teams.live") { return "Teams call" }
+            }
+        }
+        return nil
+    }
+
     /// True when `date` falls inside the event (ten minutes of slack before it starts: people join early).
     static func overlaps(_ event: [String: Any], _ date: Date) -> Bool {
         func t(_ k: String) -> Date? {

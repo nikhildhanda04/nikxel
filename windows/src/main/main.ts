@@ -4,6 +4,7 @@ import * as path from "path";
 import { bus } from "./core/bus";
 import * as Health from "./core/health";
 import { cblog } from "./core/diag";
+import * as MeetingSource from "./system/meetingSource";
 import { openFile, openFolder, openUrl } from "./core/open";
 import { documentsDir, nikxelPath, resourcePath } from "./core/paths";
 import { promptText } from "./core/prompt";
@@ -173,6 +174,7 @@ class NikxelApp {
 
     this.meetingCoordinator = new MeetingCoordinator(sm);
     this.meetingCoordinator.detectedSource = () => this.meetingDetector?.source ?? null;
+    MeetingSource.onRefined(() => Dashboard.refresh());
     this.startUpdatePolling();
     this.avatar = createAvatarWindow(sm, {
       onDoubleClick: () => { if (!CoachTour.gesture?.("double")) this.meetingCoordinator.toggleRecording(); },

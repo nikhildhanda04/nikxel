@@ -17,6 +17,8 @@ import Foundation
 
         check(MeetingSource.guess(transcript: "[Google Meet] Joined: a, b\n\n[00:00] Me: hi") == "Google Meet", "guess Meet")
         check(MeetingSource.guess(transcript: "[00:00] Me: hi\n[00:05] Others: hello") == "Call", "guess call")
+        check(MeetingSource.guess(transcript: "[00:00] Me: hi\n[00:05] Others: hello\n[00:09] Piyush Chandak: yes") == "Google Meet", "Meet's speaker names are Meet")
+        check(MeetingSource.start("2026-11-24-170838") != nil && MeetingSource.start("2026-06-12-0930") != nil, "start times parse")
         check(MeetingSource.guess(transcript: "[00:00] Me: bhai send it\n[01:10] Me: done") == "Voice note", "guess voice note")
         check(MeetingSource.guess(transcript: "[00:00] Me: start\n[12:40] Me: end") == "In person", "guess in person")
         check(MeetingSource.guess(transcript: "[1:02:03] Me: long\n[00:00] Me: x") != "", "hour stamps parse")
@@ -26,11 +28,18 @@ import Foundation
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ms-check-\(UUID().uuidString)")
         try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         MeetingSource.file = dir.appendingPathComponent("sources.json")
-        try! "[00:00] Me: hi\n[00:09] Ali: yes".write(to: dir.appendingPathComponent("2026-12-01-101010.transcript.txt"), atomically: true, encoding: .utf8)
+        MeetingSource.refined = {}
+        try! "[00:00] Me: hi\n[00:09] Others: yes".write(to: dir.appendingPathComponent("2026-12-01-101010.transcript.txt"), atomically: true, encoding: .utf8)
         check(MeetingSource.tags(for: [("2026-12-01-101010", dir)])["2026-12-01-101010"] == "Call", "backfill")
         check(MeetingSource.tags(for: [("Acme Kickoff 2026-12-01-101010", dir)])["Acme Kickoff 2026-12-01-101010"] == "Call", "renamed keeps tag")
         MeetingSource.set("Zoom call", stamp: "2026-12-02-090000")
         check(MeetingSource.load()["2026-12-02-090000"] == "Zoom call", "saved tag")
+        // A better guess (new version) redoes guesses but keeps what recordings saved; a file from before versions is all guesses.
+        try! JSONSerialization.data(withJSONObject: ["_v": "1", "2026-12-01-101010": "~In person", "2026-12-02-090000": "Zoom call"]).write(to: MeetingSource.file)
+        check(MeetingSource.tags(for: [("2026-12-01-101010", dir)])["2026-12-01-101010"] == "Call", "old guess redone")
+        check(MeetingSource.load()["2026-12-02-090000"] == "Zoom call", "recorded tag kept across versions")
+        try! JSONSerialization.data(withJSONObject: ["2026-12-01-101010": "In person"]).write(to: MeetingSource.file)
+        check(MeetingSource.tags(for: [("2026-12-01-101010", dir)])["2026-12-01-101010"] == "Call", "pre-version file redone")
 
         check(NoteName.clean("Acme | Kickoff: Q3/Q4?") == "Acme ｜ Kickoff꞉ Q3∕Q4？", "look-alikes keep the characters")
         check(NoteName.clean("No `ticks` #here") == "No ticks here", "backticks and # still go")

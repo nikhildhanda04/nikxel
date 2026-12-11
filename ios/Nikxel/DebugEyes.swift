@@ -63,6 +63,12 @@ enum DebugEyes {
             UserDefaults.standard.set(parts.count > 1 ? parts[1] : "", forKey: "accountServer")
         case "pairorg": Task { _ = await Account.shared.pair(code: parts.count > 1 ? parts[1] : "") }
         case "signout": Account.shared.signOut()
+        case "sendday":   // sends today's review with nothing unticked, and says how it went
+            Task {
+                guard let md = DayReview.existing(for: Date()) else { return app.say(Bubble(kind: .failure, icon: "xmark", title: "No day review yet")) }
+                let e = await DaySend.send(date: DayReview.dayFormatter.string(from: Date()), md: md, skip: [])
+                app.say(Bubble(kind: e == nil ? .ready : .failure, icon: "paperplane", title: e ?? "Day sent"))
+            }
         default: break
         }
     }

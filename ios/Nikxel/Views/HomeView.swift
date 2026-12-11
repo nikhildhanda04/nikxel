@@ -30,6 +30,7 @@ struct HomeView: View {
                     RecordControl()
                     SetupBanner()
                     if let next = today.next { NextUpCard(item: next) }
+                    if !app.isRecording { OrgCard() }
                     if !library.jobs.isEmpty { UnfinishedCard() }
                     if let n = library.notes.first, !app.isRecording { LatestCard(note: n) }
                 }

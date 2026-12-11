@@ -186,7 +186,7 @@ final class Account {
 
     // MARK: HTTP
 
-    private struct Reply {
+    struct Reply {
         let status: Int
         let json: Any?
         var ok: Bool { (200..<300).contains(status) }
@@ -194,7 +194,7 @@ final class Account {
     }
 
     /// One call to the server; nil when it can't be reached.
-    private func call(_ method: String, _ path: String, _ body: [String: Any]? = nil, auth: Bool = true) async -> Reply? {
+    func call(_ method: String, _ path: String, _ body: [String: Any]? = nil, auth: Bool = true) async -> Reply? {
         guard let url = URL(string: Self.server + path) else { return nil }
         var req = URLRequest(url: url, timeoutInterval: 20)
         req.httpMethod = method

@@ -240,6 +240,7 @@ struct DayReviewSection: View {
     @State private var error: String?
     @State private var showing: URL?
     @State private var tick = 0
+    @State private var sending: SendDayItem?
 
     var body: some View {
         let _ = tick
@@ -261,6 +262,12 @@ struct DayReviewSection: View {
                 }
             }
             .disabled(working)
+            if let md = today, Account.shared.signedIn {
+                let day = DayReview.dayFormatter.string(from: Date())
+                Button { sending = SendDayItem(date: day, md: md) } label: {
+                    Label(DaySend.sent(day) != nil ? "Send again" : "Send my day", systemImage: "paperplane")
+                }
+            }
             if let e = error { Text(e).font(Theme.font(13)).foregroundStyle(Theme.red) }
             let past = DayReview.all().filter { !Calendar.current.isDateInToday($0.day) }
             if !past.isEmpty {
@@ -268,6 +275,7 @@ struct DayReviewSection: View {
             }
         } header: { Text("Day in review") }
         .sheet(item: $showing) { MarkdownFileSheet(url: $0, title: "Day in review") }
+        .sheet(item: $sending, onDismiss: { tick += 1 }) { SendDaySheet(date: $0.date, md: $0.md) }
         .onReceive(NotificationCenter.default.publisher(for: .writeDayReview)) { _ in write() }
     }
 
@@ -282,8 +290,12 @@ struct DayReviewSection: View {
 
 extension Notification.Name { static let writeDayReview = Notification.Name("nikxel.writeDayReview") }
 
+/// A day and its review, for the Send my day sheet.
+struct SendDayItem: Identifiable { let date: String; let md: String; var id: String { date } }
+
 struct PastDaysView: View {
     @State private var showing: URL?
+    @State private var sending: SendDayItem?
     var body: some View {
         List(DayReview.all(), id: \.url) { d in
             Button { showing = d.url } label: {
@@ -292,9 +304,22 @@ struct PastDaysView: View {
                     Text(Note.headline(of: (try? String(contentsOf: d.url, encoding: .utf8)) ?? "")).font(Theme.font(13)).foregroundStyle(Theme.muted).lineLimit(2)
                 }
             }
+            .swipeActions {
+                if Account.shared.signedIn {
+                    Button("Send") { send(d.day, d.url) }.tint(Theme.green)
+                }
+            }
+            .contextMenu {
+                if Account.shared.signedIn { Button("Send this day", systemImage: "paperplane") { send(d.day, d.url) } }
+            }
         }
         .navigationTitle("Past days")
         .sheet(item: $showing) { MarkdownFileSheet(url: $0, title: "Day in review") }
+        .sheet(item: $sending) { SendDaySheet(date: $0.date, md: $0.md) }
+    }
+
+    private func send(_ day: Date, _ url: URL) {
+        sending = SendDayItem(date: DayReview.dayFormatter.string(from: day), md: (try? String(contentsOf: url, encoding: .utf8)) ?? "")
     }
 }
 

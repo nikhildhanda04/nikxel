@@ -50,6 +50,7 @@ final class ChatModel {
         AppModel.shared.flash(.thinking, for: 1.5)
         task = Task {
             do {
+                await Org.shared.refreshForChat()
                 let s = Settings.shared
                 if Gmail.isSendCommand(text), let d = lastDraft {
                     // Matched on the user's own words, never decided by the model.
@@ -141,6 +142,8 @@ final class ChatModel {
         if !today.reminders.isEmpty {
             parts.append("Open reminders:\n" + today.reminders.prefix(15).map { "- \($0.title ?? "")" }.joined(separator: "\n"))
         }
+        let orgBlock = Org.shared.chatBlock(budget: full ? 30_000 : 1_500)
+        if !orgBlock.isEmpty { parts.append(orgBlock) }
 
         let notes = Library.shared.notes
         if !notes.isEmpty {

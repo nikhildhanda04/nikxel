@@ -81,6 +81,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.nikxel.app.Account
 import com.nikxel.app.AiChoice
 import com.nikxel.app.AppModel
+import com.nikxel.app.DaySend
 import com.nikxel.app.AppTab
 import com.nikxel.app.Automation
 import com.nikxel.app.Automations
@@ -121,7 +122,7 @@ import java.util.Locale
 private val dateLine = DateTimeFormatter.ofPattern("EEE d MMM, HH:mm", Locale.US)
 
 @Composable
-private fun Page(title: String, onBack: (() -> Unit)? = null, actions: @Composable () -> Unit = {}, content: @Composable ColumnScope.() -> Unit) {
+internal fun Page(title: String, onBack: (() -> Unit)? = null, actions: @Composable () -> Unit = {}, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxSize().let { if (onBack != null) it.systemBarsPadding() else it.statusBarsPadding() }) {
         Row(Modifier.fillMaxWidth().padding(start = if (onBack != null) 4.dp else 18.dp, end = 8.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             if (onBack != null) IconButton(onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = C.ink) }
@@ -134,7 +135,7 @@ private fun Page(title: String, onBack: (() -> Unit)? = null, actions: @Composab
 }
 
 @Composable
-private fun Confirm(title: String, text: String, yes: String, onYes: () -> Unit, onClose: () -> Unit) {
+internal fun Confirm(title: String, text: String, yes: String, onYes: () -> Unit, onClose: () -> Unit) {
     AlertDialog(onDismissRequest = onClose, containerColor = C.card, title = { T(title, 18, bold = true) }, text = { T(text, 14, color = C.ink2) },
         confirmButton = { SoftButton(yes, color = C.red) { onYes(); onClose() } }, dismissButton = { SoftButton("Cancel") { onClose() } })
 }
@@ -494,6 +495,7 @@ fun TodayScreen() {
     var past by remember { mutableStateOf<Pair<LocalDate, File>?>(null) }
     var showPast by remember { mutableStateOf(false) }
     var reviewVersion by remember { mutableIntStateOf(0) }
+    var sendDay by remember { mutableStateOf<Pair<String, String>?>(null) }
     val today = LocalDate.now()
     val tf = DateTimeFormatter.ofPattern("HH:mm")
 
@@ -564,7 +566,8 @@ fun TodayScreen() {
         Card {
             if (review != null) Markdown(review) else T("In the evening I sum up your day: meetings, what got done, and what's open for tomorrow.", 14, color = C.ink2)
             reviewError?.let { T(it, 13, color = C.red, modifier = Modifier.padding(top = 6.dp)) }
-            Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+            androidx.compose.foundation.layout.FlowRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SoftButton(if (writing) "Writing…" else if (review != null) "Write it again" else "Sum up my day", enabled = !writing) {
                     scope.launch {
                         writing = true; reviewError = null
@@ -572,6 +575,7 @@ fun TodayScreen() {
                         writing = false; reviewVersion++
                     }
                 }
+                if (review != null && Account.signedIn) SoftButton(if (DaySend.sent(today.toString()) != null) "Send again" else "Send my day") { sendDay = today.toString() to review }
                 if (DayReview.all().isNotEmpty()) SoftButton("Past days") { showPast = true }
             }
         }
@@ -584,10 +588,13 @@ fun TodayScreen() {
             }
         }
     }, confirmButton = { SoftButton("Close") { showPast = false } })
+    sendDay?.let { (date, md) -> SendDayDialog(date, md) { sendDay = null; reviewVersion++ } }
     past?.let { d ->
         AlertDialog(onDismissRequest = { past = null }, containerColor = C.card, text = {
             Column(Modifier.verticalScroll(rememberScrollState())) { Markdown(remember(d) { runCatching { d.second.readText() }.getOrDefault("") }) }
-        }, confirmButton = { SoftButton("Close") { past = null } })
+        }, confirmButton = { SoftButton("Close") { past = null } }, dismissButton = {
+            if (Account.signedIn) SoftButton("Send this day") { sendDay = d.first.toString() to runCatching { d.second.readText() }.getOrDefault(""); past = null }
+        })
     }
 }
 
@@ -684,6 +691,10 @@ fun SettingsScreen() {
     Page("Settings") {
         SectionLabel("Nikxel account")
         AccountCard(showSignOut = true)
+        if (Account.signedIn) Card(onClick = { AppModel.openOrg = true }, padding = 14.dp) {
+            T("Open ${Settings.orgName.ifEmpty { "your organization" }}", 15, bold = true)
+            T("Projects, what your teammates shared, and everything you shared.", 13, color = C.ink2)
+        }
         SectionLabel("You")
         Card(padding = 14.dp) {
             Field(Settings.userName, { Settings.userName = it }, "Your name")

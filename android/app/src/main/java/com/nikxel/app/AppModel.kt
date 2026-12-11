@@ -58,6 +58,8 @@ object AppModel {
 
     var tab by mutableStateOf(AppTab.home)
     var openNote by mutableStateOf<Note?>(null)
+    /** The Organization pages (projects, shared minutes, Shared by me), over the tabs. */
+    var openOrg by mutableStateOf(false)
     var bubble by mutableStateOf<Bubble?>(null)
         private set
     /** Job id → what it's doing now, for the avatar's card, the notification and the Library rows. */

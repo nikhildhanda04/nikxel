@@ -89,6 +89,7 @@ import com.nikxel.app.ui.LibraryScreen
 import com.nikxel.app.ui.MacPairPanel
 import com.nikxel.app.ui.NikxelTheme
 import com.nikxel.app.ui.NoteScreen
+import com.nikxel.app.ui.OrgScreen
 import com.nikxel.app.ui.PrimaryButton
 import com.nikxel.app.ui.RestrictedSettingsHint
 import com.nikxel.app.ui.AccountCard
@@ -101,6 +102,7 @@ import com.nikxel.app.ui.TodayScreen
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
@@ -188,6 +190,9 @@ class MainActivity : ComponentActivity() {
         val arg = cmd.substringAfter(" ", "")
         when (cmd.substringBefore(" ")) {
             "onboarded" -> Settings.onboarded = true
+            "org" -> { AppModel.openNote = null; AppModel.openOrg = arg != "off" }
+            "orgblock" -> AppModel.scope.launch { Org.refreshForChat(); Org.chatBlock(30_000).lines().forEach { android.util.Log.d("NikxelOrg", it) } }
+            "sendday" -> AppModel.scope.launch { val d = arg.ifEmpty { DaySend.today() }; android.util.Log.d("Nikxel", "sendday $d: " + (DayReview.existing(LocalDate.parse(d))?.let { DaySend.send(d, it, emptySet()) ?: "sent" } ?: "no review")) }
             "setup" -> Settings.onboarded = false
             "tab" -> AppTab.entries.firstOrNull { it.name == arg }?.let { AppModel.tab = it; AppModel.openNote = null }
             "import" -> AppModel.importAudio(Uri.fromFile(File(arg)), Settings.captureMode)
@@ -229,6 +234,7 @@ fun Root() {
         if (note != null) AppModel.openNote = null else AppModel.tab = AppTab.home
     }
     if (note != null) { NoteScreen(note); return }
+    if (AppModel.openOrg) { OrgScreen { AppModel.openOrg = false }; return }
     Scaffold(
         containerColor = C.paper,
         bottomBar = {
@@ -350,6 +356,13 @@ fun HomeScreen() {
                             scope.launch { runCatching { Transcriber.download(m) }.onFailure { AppModel.say(Bubble(Bubble.Kind.failure, "Download failed", it.userMessage(), seconds = null)) } }
                         }
                     }
+                }
+            }
+
+            if (Account.signedIn && !recording) {
+                Card(onClick = { AppModel.openOrg = true }) {
+                    T(Settings.orgName.ifEmpty { "Your organization" }, 15, bold = true)
+                    T("Your projects and the minutes your teammates shared to them.", 13, color = C.ink2)
                 }
             }
 

@@ -5,6 +5,17 @@ The app reads this file: What's new in Settings.
 Each update is a `## YYYY-MM-DD` heading, newest first; each change a `### Title` and a short paragraph.
 -->
 
+## 2026-12-10
+
+### Your organization, on the phone
+Tap your organization on Home (or in Settings) to see your projects and read the minutes your teammates shared to each, day by day. Shared by me lists everything you sent, and Unshare takes it back off the server. Same as Organization in Nikxel on your computer.
+
+### Send my day
+Under Day in review on Today, Send my day lists what would go: the headline, your meetings and what got done, all ticked. Untick anything you'd rather keep, then send. Open tasks never go. Send an earlier day from Past days.
+
+### Ask the chat about your team
+Signed in, the chat also reads what your teammates shared to your projects and, if your role reads teammates' days, the days they sent. Ask it what someone worked on yesterday.
+
 ## 2026-12-09
 
 ### Sign in with your Nikxel account

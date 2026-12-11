@@ -65,6 +65,7 @@ object ChatModel {
         AppModel.flash(AvatarPose.thinking, 1.5)
         job = AppModel.scope.launch {
             try {
+                Org.refreshForChat()
                 when (Settings.engine) {
                     Engine.claude -> {
                         if (Settings.claudeKey.isEmpty()) throw AppError("Add your Claude API key in Settings first.")
@@ -128,6 +129,8 @@ object ChatModel {
         if (reminders.isNotEmpty()) {
             parts += "Open reminders:\n" + reminders.take(15).joinToString("\n") { "- ${it.title}${it.due?.let { d -> " (due ${d.format(Paths.minute)})" } ?: ""}" }
         }
+
+        Org.chatBlock(if (full) 30_000 else 1_500).takeIf { it.isNotEmpty() }?.let { parts += it }
 
         val notes = Library.notes
         if (notes.isEmpty()) {

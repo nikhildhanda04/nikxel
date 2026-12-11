@@ -25,8 +25,13 @@ struct SettingsView: View {
                 }
                 Section {
                     AccountPanel(showSignOut: true).padding(.vertical, 4)
+                    if Account.shared.signedIn {
+                        NavigationLink { OrgView() } label: {
+                            Label("Open \(Account.shared.orgName.isEmpty ? "your organization" : Account.shared.orgName)", systemImage: "person.3")
+                        }
+                    }
                 } header: { Text("Nikxel account") } footer: {
-                    Text("Only the minutes you share to a project go to your organization, never the transcript or the audio.")
+                    Text("Only what you pick goes to your organization: the minutes you share to a project, and your day when you send it. Never the transcript or the audio.")
                 }
 
                 Section {

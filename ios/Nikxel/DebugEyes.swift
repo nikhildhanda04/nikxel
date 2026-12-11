@@ -6,7 +6,7 @@ import UIKit
 /// iPhone from the Mac. Every 2 s the app's own window is saved to
 /// Documents/nikxel/eyes.png, and Documents/nikxel/eyes-cmd.txt is read for one
 /// command: `tab home|library|chat|today|settings`, `setup`, `selftest`, `note`,
-/// `dismiss`, `chat <message>`, `float`, `server <url>`, `pairorg <code>`, `org [home|projects|shared]`, `dayreview`, `gsignin`, `signout`.
+/// `dismiss`, `chat <message>`, `float`, `server <url>`, `pairorg <code>`, `org [home|projects|shared]`, `dayreview`, `gsignin [org name]`, `signout`.
 @MainActor
 enum DebugEyes {
     private static var lastCmd = ""
@@ -65,12 +65,14 @@ enum DebugEyes {
         case "org":       // org [home|projects|shared]: opens the Organization pages on that tab
             app.tab = .home
             NotificationCenter.default.post(name: .eyesOrg, object: parts.count > 1 ? parts[1] : "home")
-        case "gsignin":   // gsignin: Nikxel account sign-in with the connected Google account; the outcome goes to eyes-log.txt
+        case "gsignin":   // gsignin [org name]: Nikxel account sign-in with the connected Google account, starting
+                          // an organization by that name when given; the outcome goes to eyes-log.txt
             Task {
                 var out: String
                 do {
                     let t = try await Account.shared.googleIDToken()
-                    out = await Account.shared.signIn(idToken: t) ?? "Signed in: \(Account.shared.orgName)"
+                    let extra = parts.count > 1 ? ["org_name": parts[1]] : [:]
+                    out = await Account.shared.signIn(idToken: t, extra: extra) ?? "Signed in: \(Account.shared.orgName)"
                 } catch { out = "Google: \(error.localizedDescription)" }
                 try? out.write(to: Paths.root.appendingPathComponent("eyes-log.txt"), atomically: true, encoding: .utf8)
                 app.say(Bubble(kind: .ready, icon: "person", title: String(out.prefix(80))))

@@ -332,6 +332,13 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// Every setting in one window (DashboardWindow.swift).
     @objc func openDashboard() { DashboardWindowController.show() }
 
+    /// A click on the Dock icon, or opening Nikxel again from Finder or Spotlight: show the
+    /// Nikxel window. The avatar's own window always counts as visible, so don't wait for none.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        DashboardWindowController.show()
+        return true
+    }
+
     func showOnboarding() {
         if onboardingWindowController == nil {
             onboardingWindowController = OnboardingWindowController(momGenerator: meetingCoordinator.momGen)

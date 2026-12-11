@@ -36,6 +36,7 @@ fun AccountCard(showSignOut: Boolean) {
     var job by remember { mutableStateOf<Job?>(null) }
     /** Google's ID token, kept while the user picks start/join after "not in an organization". */
     var pendingId by remember { mutableStateOf<String?>(null) }
+    var usingCode by remember { mutableStateOf(false) }
     var code by remember { mutableStateOf("") }
     var orgName by remember { mutableStateOf("") }
     var invite by remember { mutableStateOf("") }
@@ -80,8 +81,8 @@ fun AccountCard(showSignOut: Boolean) {
                 // A Google account that isn't in any organization: most often not the one used on the
                 // computer. Say so plainly; starting a new organization is the last, smallest choice.
                 T("This Google account isn't in your team yet", 14, bold = true)
-                T("Use the account you use in Nikxel on your computer, or the code it shows.", 13, color = C.ink2)
-                PrimaryButton("Use a code from my computer", Modifier.fillMaxWidth()) { pendingId = null; error = null }
+                T("Pick the Google account you use in Nikxel on your computer, or use a pairing code from your organization's dashboard.", 13, color = C.ink2)
+                PrimaryButton("Use a pairing code", Modifier.fillMaxWidth()) { pendingId = null; usingCode = true; error = null }
                 SoftButton("Try another Google account", Modifier.fillMaxWidth()) { pendingId = null; google() }
                 var more by remember { mutableStateOf(false) }
                 SoftButton(if (more) "New to Nikxel, or invited by someone? ▴" else "New to Nikxel, or invited by someone? ▾", Modifier.fillMaxWidth()) { more = !more }
@@ -91,11 +92,16 @@ fun AccountCard(showSignOut: Boolean) {
                     Field(orgName, { orgName = it }, "Or start an organization: its name")
                     SoftButton("Start it", enabled = orgName.isNotBlank()) { finish(pendingId!!, mapOf("org_name" to orgName.trim())) }
                 }
+            } else if (usingCode) {
+                Field(code, { code = it }, "6-digit code from your organization's dashboard")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PrimaryButton("Connect", enabled = code.isNotBlank()) { go("Connecting…") { Account.pair(code) } }
+                    SoftButton("Back") { usingCode = false; error = null }
+                }
             } else {
-                T("On your computer: Nikxel › Organization › Connect your phone › Show a code. Then type it here.", 13, color = C.muted)
-                Field(code, { code = it }, "6-digit code from your computer")
-                PrimaryButton("Connect", Modifier.fillMaxWidth(), enabled = code.isNotBlank()) { go("Connecting…") { Account.pair(code) } }
-                SoftButton("Or sign in with Google", Modifier.fillMaxWidth()) { google() }
+                PrimaryButton("Sign in with Google", Modifier.fillMaxWidth()) { google() }
+                T("Pick the same Google account you use in Nikxel on your computer.", 13, color = C.muted)
+                SoftButton("Use a pairing code instead", Modifier.fillMaxWidth()) { usingCode = true; error = null }
             }
             error?.takeIf { it != Account.NOT_IN_ORG }?.let { T(it, 13, color = C.red) }
         }

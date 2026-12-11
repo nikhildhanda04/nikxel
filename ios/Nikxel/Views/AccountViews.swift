@@ -11,6 +11,7 @@ struct AccountPanel: View {
     @State private var work: Task<Void, Never>?
     /// Google's ID token, kept while the user picks start/join after "not in an organization".
     @State private var pendingID: String?
+    @State private var usingCode = false
     @State private var code = ""
     @State private var orgName = ""
     @State private var invite = ""
@@ -51,10 +52,10 @@ struct AccountPanel: View {
             // computer. Say so plainly; starting a new organization is the last, smallest choice.
             let who = Account.profile(fromIDToken: id).email ?? "This Google account"
             Text("\(who) isn't in your team yet").font(Theme.font(15, .bold)).foregroundStyle(Theme.ink)
-            Text("Use the account you use in Nikxel on your computer, or the code it shows.")
+            Text("Pick the Google account you use in Nikxel on your computer, or use a pairing code from your organization's dashboard.")
                 .font(Theme.font(14)).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
-            Button { pendingID = nil; error = nil } label: {
-                Text("Use a code from my computer").font(Theme.font(16, .bold)).frame(maxWidth: .infinity, minHeight: 44)
+            Button { pendingID = nil; usingCode = true; error = nil } label: {
+                Text("Use a pairing code").font(Theme.font(16, .bold)).frame(maxWidth: .infinity, minHeight: 44)
             }
             .buttonStyle(.borderedProminent).tint(Theme.ink).foregroundStyle(Theme.paper)
             Button { pendingID = nil; Google.shared.disconnect(); signInWithGoogle() } label: {
@@ -74,18 +75,24 @@ struct AccountPanel: View {
                 }.padding(.top, 6)
             }
             .font(Theme.font(14, .semibold)).tint(Theme.muted)
-        } else {
-            Text("On your computer: Nikxel › Organization › Connect your phone › Show a code. Then type it here.")
-                .font(Theme.font(13)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
-            field("6-digit code from your computer", $code)
+        } else if usingCode {
+            field("6-digit code from your organization's dashboard", $code)
                 .keyboardType(.numberPad)
-            Button { run("Connecting…") { await account.pair(code: code) } } label: {
-                Text("Connect").font(Theme.font(16, .bold)).frame(maxWidth: .infinity, minHeight: 44)
+            HStack(spacing: 10) {
+                Button("Connect") { run("Connecting…") { await account.pair(code: code) } }
+                    .buttonStyle(.borderedProminent).tint(Theme.ink).foregroundStyle(Theme.paper)
+                    .disabled(code.trimmingCharacters(in: .whitespaces).isEmpty)
+                Button("Back") { usingCode = false; error = nil }.buttonStyle(.bordered)
+            }
+        } else {
+            Button { signInWithGoogle() } label: {
+                Text("Sign in with Google").font(Theme.font(16, .bold)).frame(maxWidth: .infinity, minHeight: 44)
             }
             .buttonStyle(.borderedProminent).tint(Theme.ink).foregroundStyle(Theme.paper)
-            .disabled(code.trimmingCharacters(in: .whitespaces).isEmpty)
-            Button { signInWithGoogle() } label: {
-                Text("Or sign in with Google").font(Theme.font(15, .semibold)).frame(maxWidth: .infinity, minHeight: 40)
+            Text("Pick the same Google account you use in Nikxel on your computer.")
+                .font(Theme.font(13)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+            Button { usingCode = true; error = nil } label: {
+                Text("Use a pairing code instead").font(Theme.font(15, .semibold)).frame(maxWidth: .infinity, minHeight: 40)
             }
             .buttonStyle(.bordered).tint(Theme.ink)
         }

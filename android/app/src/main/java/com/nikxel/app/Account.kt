@@ -89,10 +89,10 @@ object Account {
     /** A pairing code from the dashboard for a device token. null when connected, else what to tell the user. */
     suspend fun pair(code: String): String? {
         val c = code.trim()
-        if (c.isEmpty()) return "Type the 6-digit code from Nikxel on your computer."
+        if (c.isEmpty()) return "Type the pairing code from your organization's dashboard."
         val r = call("POST", "/api/pair", JSONObject().put("code", c), bearer = null) ?: return UNREACHABLE
         val token = r.obj?.optString("deviceToken").orEmpty()
-        if (!r.ok || token.isEmpty()) return "That code didn't work. Each code works once, for 10 minutes: on your computer, Organization › Connect your phone › New code, then type the new one."
+        if (!r.ok || token.isEmpty()) return "That code didn't work. Each code works once, for 10 minutes: make a new one in your organization's dashboard and try again."
         save(token, "")
         fillOrg()
         return null

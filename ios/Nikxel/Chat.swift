@@ -70,9 +70,11 @@ final class ChatModel {
                 case .mac:
                     // Claude Code on the Mac: one shot with the briefing and the conversation so far.
                     toolStatus = "Asking your Mac…"
-                    let convo = turns.suffix(20).map { ($0.role == .user ? "User: " : "Nikxel: ") + $0.text }.joined(separator: "\n\n")
-                    streaming = try await MacBridge.complete(system: system(full: true),
-                                                             prompt: convo + "\n\nReply to the user's last message as Nikxel.", kind: "chat")
+                    let stamp = DateFormatter(); stamp.dateFormat = "EEE d MMM HH:mm"
+                    let convo = turns.suffix(20).map {
+                        "[\($0.at.map { stamp.string(from: $0) } ?? "earlier")] " + ($0.role == .user ? "User: " : "Nikxel: ") + $0.text
+                    }.joined(separator: "\n\n")
+                    streaming = try await macChat(convo)
                 case .apple:
                     try AppleLLM.check()
                     if appleSession == nil { appleSession = newAppleSession() }
@@ -96,6 +98,48 @@ final class ChatModel {
             toolStatus = nil
             save()
         }
+    }
+
+    /// The Mac answers in one shot and can't reach this iPhone, so it asks for the phone's
+    /// tools in <tool> lines; the phone runs them and asks again with the results.
+    private func macChat(_ convo: String) async throws -> String {
+        let tools = ChatTools.definitions.map { d -> String in
+            let schema = d["input_schema"] as? [String: Any]
+            let props = (schema?["properties"] as? [String: Any])?.keys.sorted().joined(separator: ", ") ?? ""
+            return "- \(d["name"] ?? ""): \(d["description"] ?? "") Input: {\(props)}"
+        }.joined(separator: "\n")
+        let system = system(full: true) + """
+
+
+        You are answering from the user's Mac, but you live on their iPhone, and only the iPhone can change \
+        their notes, tasks, reminders, calendar and mail. Never run commands on the Mac to do it instead. \
+        To use one of the iPhone's tools, reply with only lines like
+        <tool name="add_reminder">{"title": "Call Riya", "due": "2026-12-11 17:00"}</tool>
+        and nothing else. The iPhone runs them and sends you the results; then answer the user. \
+        Say something was done only when a tool result says so. The iPhone's tools:
+        \(tools)
+        """
+        var prompt = convo + "\n\nReply to the user's last message as Nikxel."
+        let pattern = /<tool name="([a-z_]+)">([\s\S]*?)<\/tool>/
+        for _ in 0..<4 {
+            let reply = try await MacBridge.complete(system: system, prompt: prompt, kind: "chat")
+            let calls = reply.matches(of: pattern)
+            if calls.isEmpty { return reply }
+            var results: [String] = []
+            for c in calls.prefix(6) {
+                let name = String(c.output.1)
+                toolStatus = ChatTools.label(name)
+                let input = (try? JSONSerialization.jsonObject(with: Data(c.output.2.utf8))) as? [String: Any] ?? [:]
+                let out = await ChatTools.run(name, input)
+                results.append("<result name=\"\(name)\">\n\(out.prefix(6_000))\n</result>")
+            }
+            toolStatus = "Asking your Mac…"
+            let asked: String = calls.map { String($0.output.0) }.joined(separator: "\n")
+            let got: String = results.joined(separator: "\n")
+            prompt += "\n\nYou asked the iPhone for:\n\(asked)\n\nThe iPhone's results:\n\(got)"
+            prompt += "\n\nUse more tools the same way if you need to, or answer the user now."
+        }
+        return "I couldn't finish that. Try asking again in fewer steps."
     }
 
     private func newAppleSession() -> LanguageModelSession {

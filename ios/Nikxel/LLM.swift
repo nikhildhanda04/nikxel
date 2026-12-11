@@ -7,6 +7,9 @@ struct ChatTurn: Codable, Hashable {
     enum Role: String, Codable { case user, assistant }
     var role: Role
     var text: String
+    /// When it was said; nil for turns saved before this was kept. The Mac's one-shot chat
+    /// sees it, so an old answer isn't read as today's.
+    var at: Date? = Date()
 }
 
 /// Apple Intelligence, on the device. Free and private, but a small model with a

@@ -44,7 +44,7 @@ object ChatModel {
     fun init() {
         turns = runCatching {
             val a = JSONArray(file.readText())
-            (0 until a.length()).map { a.getJSONObject(it) }.map { ChatTurn(it.getString("role"), it.getString("text")) }
+            (0 until a.length()).map { a.getJSONObject(it) }.map { ChatTurn(it.getString("role"), it.getString("text"), it.optLong("at", 0)) }
         }.getOrDefault(emptyList())
     }
 
@@ -55,6 +55,44 @@ object ChatModel {
     }
 
     fun stop() { job?.cancel() }
+
+    /**
+     * The Mac answers in one shot and can't reach this phone, so it asks for the phone's tools
+     * in <tool> lines; the phone runs them and asks again with the results.
+     */
+    private suspend fun macChat(convo: String): String {
+        val defs = ChatTools.definitions()
+        val tools = (0 until defs.length()).joinToString("\n") { i ->
+            val d = defs.getJSONObject(i)
+            val props = d.optJSONObject("input_schema")?.optJSONObject("properties")?.keys()?.asSequence()?.sorted()?.joinToString(", ") ?: ""
+            "- ${d.optString("name")}: ${d.optString("description")} Input: {$props}"
+        }
+        val sys = system(full = true) + """
+
+
+You are answering from the user's Mac, but you live on their Android phone, and only the phone can change their notes, tasks, reminders, calendar and mail. Never run commands on the Mac to do it instead. To use one of the phone's tools, reply with only lines like
+<tool name="add_reminder">{"title": "Call Riya", "due": "2026-12-11 17:00"}</tool>
+and nothing else. The phone runs them and sends you the results; then answer the user. Say something was done only when a tool result says so. The phone's tools:
+$tools"""
+        var prompt = "$convo\n\nReply to the user's last message as Nikxel."
+        val pattern = Regex("""<tool name="([a-z_]+)">([\s\S]*?)</tool>""")
+        repeat(4) {
+            val reply = MacBridge.complete(sys, prompt, "chat")
+            val calls = pattern.findAll(reply).toList()
+            if (calls.isEmpty()) return reply
+            val results = calls.take(6).map { c ->
+                val name = c.groupValues[1]
+                toolStatus = ChatTools.label(name)
+                val input = runCatching { JSONObject(c.groupValues[2]) }.getOrElse { JSONObject() }
+                "<result name=\"$name\">\n${ChatTools.run(name, input).take(6_000)}\n</result>"
+            }
+            toolStatus = "Asking your Mac…"
+            prompt += "\n\nYou asked the phone for:\n" + calls.joinToString("\n") { it.value } +
+                "\n\nThe phone's results:\n" + results.joinToString("\n") +
+                "\n\nUse more tools the same way if you need to, or answer the user now."
+        }
+        return "I couldn't finish that. Try asking again in fewer steps."
+    }
 
     fun send(raw: String) {
         val text = raw.trim()
@@ -77,12 +115,12 @@ object ChatModel {
                     Engine.mac -> {
                         // Claude Code on the Mac: one shot with the briefing and the conversation so far.
                         toolStatus = "Asking your Mac…"
-                        val convo = turns.takeLast(20).joinToString("\n\n") { (if (it.isUser) "User: " else "Nikxel: ") + it.text }
-                        streaming = MacBridge.complete(system(full = true), "$convo\n\nReply to the user's last message as Nikxel.", "chat")
+                        val convo = turns.takeLast(20).joinToString("\n\n") { it.stamped() }
+                        streaming = macChat(convo)
                     }
                     Engine.gemini -> {
                         toolStatus = "Thinking…"
-                        val convo = turns.takeLast(6).joinToString("\n\n") { (if (it.isUser) "User: " else "Nikxel: ") + it.text.take(600) }
+                        val convo = turns.takeLast(6).joinToString("\n\n") { it.stamped(600) }
                         streaming = GeminiNano.complete(system(full = false), "$convo\n\nReply to the user's last message as Nikxel.")
                     }
                 }
@@ -100,7 +138,7 @@ object ChatModel {
     }
 
     private fun save() {
-        runCatching { file.writeText(JSONArray(turns.takeLast(200).map { JSONObject().put("role", it.role).put("text", it.text) }).toString()) }
+        runCatching { file.writeText(JSONArray(turns.takeLast(200).map { JSONObject().put("role", it.role).put("text", it.text).put("at", it.at) }).toString()) }
     }
 
     /**

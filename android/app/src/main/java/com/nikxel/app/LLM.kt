@@ -23,8 +23,18 @@ import java.net.URL
 import kotlin.coroutines.resume
 
 /** One turn of a chat, for any engine. */
-data class ChatTurn(val role: String, val text: String) {
+data class ChatTurn(
+    val role: String,
+    val text: String,
+    /** When it was said (epoch ms); 0 for turns saved before this was kept. Mac and Gemini see it, so an old answer isn't read as today's. */
+    val at: Long = System.currentTimeMillis(),
+) {
     val isUser: Boolean get() = role == "user"
+    /** "[Fri 11 Dec 10:02] User: ..." for the one-shot engines. */
+    fun stamped(max: Int = Int.MAX_VALUE): String {
+        val whenSaid = if (at > 0) java.text.SimpleDateFormat("EEE d MMM HH:mm", java.util.Locale.US).format(java.util.Date(at)) else "earlier"
+        return "[$whenSaid] " + (if (isUser) "User: " else "Nikxel: ") + text.take(max)
+    }
 }
 
 /**

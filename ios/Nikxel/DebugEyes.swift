@@ -6,7 +6,7 @@ import UIKit
 /// iPhone from the Mac. Every 2 s the app's own window is saved to
 /// Documents/nikxel/eyes.png, and Documents/nikxel/eyes-cmd.txt is read for one
 /// command: `tab home|library|chat|today|settings`, `setup`, `selftest`, `note`,
-/// `dismiss`, `chat <message>`, `float`, `server <url>`, `pairorg <code>`, `signout`.
+/// `dismiss`, `chat <message>`, `float`, `server <url>`, `pairorg <code>`, `org [home|projects|shared]`, `dayreview`, `signout`.
 @MainActor
 enum DebugEyes {
     private static var lastCmd = ""
@@ -62,7 +62,15 @@ enum DebugEyes {
         case "server":    // server <url>: a stand-in for nikxel-api; "server" alone goes back to the real one
             UserDefaults.standard.set(parts.count > 1 ? parts[1] : "", forKey: "accountServer")
         case "pairorg": Task { _ = await Account.shared.pair(code: parts.count > 1 ? parts[1] : "") }
+        case "org":       // org [home|projects|shared]: opens the Organization pages on that tab
+            app.tab = .home
+            NotificationCenter.default.post(name: .eyesOrg, object: parts.count > 1 ? parts[1] : "home")
         case "signout": Account.shared.signOut()
+        case "dayreview": // dayreview: writes today's Day in review, as Today's button does
+            Task {
+                do { _ = try await DayReview.write(); app.say(Bubble(kind: .ready, icon: "sun.max", title: "Day review written")) }
+                catch { app.say(Bubble(kind: .failure, icon: "xmark", title: error.localizedDescription)) }
+            }
         case "sendday":   // sends today's review with nothing unticked, and says how it went
             Task {
                 guard let md = DayReview.existing(for: Date()) else { return app.say(Bubble(kind: .failure, icon: "xmark", title: "No day review yet")) }
@@ -77,5 +85,6 @@ enum DebugEyes {
 extension Notification.Name {
     static let eyesSetup = Notification.Name("nikxel.eyesSetup")
     static let eyesWelcome = Notification.Name("nikxel.eyesWelcome")
+    static let eyesOrg = Notification.Name("nikxel.eyesOrg")
 }
 #endif

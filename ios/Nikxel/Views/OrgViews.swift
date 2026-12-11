@@ -17,6 +17,11 @@ func dayLabel(_ date: String) -> String {
 /// and the dashboard. Android's OrgUI.kt is the same screen.
 struct OrgView: View {
     enum Tab: String, CaseIterable { case home = "Overview", projects = "Projects", shared = "Shared by me" }
+    #if DEBUG
+    /// The eyes command `org <tab>`: the tab to show when the sheet opens.
+    static var eyesPending: Tab?
+    static func eyesTab(_ o: Any?) -> Tab { o as? String == "projects" ? .projects : o as? String == "shared" ? .shared : .home }
+    #endif
     @State private var org = Org.shared
     @State private var account = Account.shared
     @State private var tab = Tab.home
@@ -59,6 +64,10 @@ struct OrgView: View {
         .navigationTitle(org.state?.orgName ?? "Organization")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await org.load() }
+        #if DEBUG
+        .onReceive(NotificationCenter.default.publisher(for: .eyesOrg)) { n in tab = Self.eyesTab(n.object) }
+        .onAppear { if let t = Self.eyesPending { tab = t; Self.eyesPending = nil } }
+        #endif
         .task(id: account.signedIn) { if account.signedIn { org.note = nil; await org.load() } }
         .alert("Are you sure?", isPresented: Binding(get: { ask != nil }, set: { if !$0 { ask = nil } })) {
             Button("Yes", role: .destructive) { ask?.yes() }
@@ -312,6 +321,9 @@ struct OrgCard: View {
             }
             .buttonStyle(.plain)
             .card()
+            #if DEBUG
+            .onReceive(NotificationCenter.default.publisher(for: .eyesOrg)) { n in OrgView.eyesPending = OrgView.eyesTab(n.object); open = true }
+            #endif
             .sheet(isPresented: $open) {
                 NavigationStack {
                     OrgView().toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { open = false } } }

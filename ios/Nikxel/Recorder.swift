@@ -50,7 +50,13 @@ final class Recorder {
             Task { @MainActor in self?.level = (self?.level ?? 0) * 0.6 + lvl * 0.4 }
         }
         engine.prepare()
-        try engine.start()
+        do { try engine.start() } catch {
+            // Leave nothing behind, so trying again can install the tap afresh.
+            input.removeTap(onBus: 0)
+            file = nil
+            try? FileManager.default.removeItem(at: url)
+            throw error
+        }
         isRecording = true
         startedAt = Date()
         observe()

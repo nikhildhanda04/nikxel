@@ -96,12 +96,23 @@ final class AppModel {
                        body: "Allow the microphone in Settings › Nikxel, then try again.", action: .openSettings, seconds: nil))
             return
         }
+        // Started from the widget, Control Center or Siri, the app is still coming to the front,
+        // and iOS refuses the microphone until it's there ("Session activation failed").
+        for _ in 0..<30 where UIApplication.shared.applicationState != .active {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
         let stamp = Paths.stampFormatter.string(from: Date())
+        let url = Paths.recordings.appendingPathComponent("\(stamp).m4a")
         do {
-            try recorder.start(to: Paths.recordings.appendingPathComponent("\(stamp).m4a"))
+            do { try recorder.start(to: url) } catch {
+                // Once more after a moment: another app (a call, a video) may just be letting go.
+                try? await Task.sleep(for: .milliseconds(700))
+                try recorder.start(to: url)
+            }
         } catch {
             say(Bubble(kind: .failure, icon: "exclamationmark.triangle", title: "Recording didn't start",
-                       body: error.localizedDescription, seconds: nil))
+                       body: "iPhone didn't give Nikxel the microphone. If you're on a call or something else is recording, finish that, then open Nikxel and tap Record.",
+                       seconds: nil))
             return
         }
         currentStamp = stamp

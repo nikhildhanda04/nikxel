@@ -10,6 +10,7 @@ import { Transcriber } from "../recording/transcriber";
 import { wavHeader } from "../recording/wavWriter";
 import { CloudSync } from "./cloudSync";
 import * as Learning from "./learning";
+import * as LibrarySync from "./librarySync";
 import * as NoteName from "./noteName";
 import { TwinProfile } from "./twinProfile";
 
@@ -114,6 +115,7 @@ export function undo(page: string): boolean {
 function save(markdown: string, md: string, page: string): void {
   writeAtomic(md, markdown);
   writeAtomic(page, NotePage.html(markdown));
+  LibrarySync.soon();
 }
 
 function prompt(instruction: string, summary: string, transcript: string): string {

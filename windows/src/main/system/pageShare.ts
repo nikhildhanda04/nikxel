@@ -20,6 +20,7 @@ import * as OrgRecord from "./orgRecord";
 import { DayLogger } from "./dayLogger";
 import * as DashboardData from "./dashboardData";
 import * as Dashboard from "./dashboardWindow";
+import * as LibrarySync from "./librarySync";
 import * as ProjectShare from "./projectShare";
 import * as NoteName from "./noteName";
 
@@ -98,6 +99,8 @@ export async function handle(url: URL): Promise<Record<string, unknown>> {
   const file = allowedFile(q("path"));
   if (!file) return { error: "Only Nikxel's own pages can be shared." };
 
+  // A tick or a rename changes the library on every device (an edit syncs from PageEdit's save, when it lands).
+  if (["/task", "/mtask", "/name"].includes(url.pathname)) LibrarySync.soon();
   switch (url.pathname) {
     case "/edit":
       if (!PageEdit.editable(file)) return { error: "This summary can't be edited." };

@@ -124,6 +124,8 @@ enum PageShare {
         guard q("t") == token else { return ["error": "This page can only be shared from the Mac that made it."] }
         let route = req.split(separator: " ").dropFirst().first?.split(separator: "?").first ?? ""
         guard let file = allowedFile(q("path")) else { return ["error": "Only Nikxel's own pages can be shared."] }
+        // A tick or a rename changes the library on every device (an edit syncs from PageEdit.save, when it lands).
+        if ["/task", "/mtask", "/name"].contains(route) { LibrarySync.soon() }
 
         switch route {
         case "/edit":

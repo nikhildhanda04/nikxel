@@ -97,6 +97,7 @@ import com.nikxel.app.FloatingAvatar
 import com.nikxel.app.JobRow
 import com.nikxel.app.LLM
 import com.nikxel.app.Library
+import com.nikxel.app.LibrarySync
 import com.nikxel.app.MacBridge
 import com.nikxel.app.Note
 import com.nikxel.app.NoteEdit
@@ -182,7 +183,7 @@ fun LibraryScreen() {
                         T(n.title, 15, bold = true, modifier = Modifier.weight(1f), maxLines = 1)
                         T(n.mode.title, 11, color = C.muted)
                     }
-                    T(n.date.format(dateLine), 12, color = C.muted)
+                    T(n.date.format(dateLine) + (LibrarySync.from(n)?.let { " · $it" } ?: ""), 12, color = C.muted)
                     AppModel.status[n.id]?.let { T(it, 13, color = C.accent) }
                     if (n.headline.isNotEmpty()) T(n.headline, 13, color = C.ink2, maxLines = 2, modifier = Modifier.padding(top = 3.dp))
                 }
@@ -262,7 +263,7 @@ fun NoteScreen(initial: Note) {
             IconButton({ AppModel.openNote = null }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = C.ink) }
             Column(Modifier.weight(1f)) {
                 T(note.title, 18, bold = true, maxLines = 1)
-                T("${note.mode.title} · ${note.date.format(dateLine)}", 12, color = C.muted)
+                T("${note.mode.title} · ${note.date.format(dateLine)}" + (LibrarySync.from(note)?.let { " · $it" } ?: ""), 12, color = C.muted)
             }
             SoftButton("Edit", enabled = working == null) { dialog = "edit" }
             Box {
@@ -742,6 +743,11 @@ fun SettingsScreen() {
                 FloatingAvatar.sync(context)
             }
             if (Settings.floatingAvatar && !overlay) RestrictedSettingsHint(Modifier.padding(bottom = 10.dp))
+            if (Settings.floatingAvatar && overlay) {
+                Divider()
+                ToggleRow("Only while the mic is busy", "Comes out by itself when a call starts or Nikxel records, and goes away after.",
+                    Settings.floatOnlyWhenMicBusy) { Settings.floatOnlyWhenMicBusy = it; FloatingAvatar.sync(context) }
+            }
             Divider()
             val cal = tick >= 0 && Today.calendarAccess
             ToggleRow("Calendar", if (cal) "Today's meetings, a reminder before each, follow-ups added for you." else "Tap to allow the phone's calendars.", Settings.useCalendar && cal) { on ->

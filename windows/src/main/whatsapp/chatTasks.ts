@@ -5,6 +5,7 @@ import { HOME, writeAtomic } from "../core/paths";
 import { Settings } from "../core/settings";
 import { cblog } from "../core/diag";
 import type { WAChatPreview } from "./chromeWhatsApp";
+import { isMe } from "../system/dashboardData";
 
 /// Things people ask of you in WhatsApp chats. Each poll's chat list (whatsAppActivityLogger, every 2 min)
 /// is diffed against the last one; latest messages from someone else go to one small AI call per batch, and
@@ -14,10 +15,14 @@ import type { WAChatPreview } from "./chromeWhatsApp";
 /// ponytail: reads each chat's latest message as the list previews it every 2 min, so of two asks sent within
 /// one poll only the last is seen; read the open thread too if that misses real tasks.
 
-export interface ChatTask { id: string; contact: string; text: string; at: number; done: boolean }
+/// `source` is set on a to-do made on another device (librarySync): "mac", "ios", "android". Its id is the server's.
+export interface ChatTask { id: string; contact: string; text: string; at: number; done: boolean; source?: string; due?: string; owner?: string }
 
 let file = path.join(HOME, ".nikxel", "chat-tasks.json");
 export function setFile(f: string): void { file = f; }   // tests
+/// A task added or ticked here (librarySync: sync soon).
+let changed: () => void = () => {};
+export function onChanged(f: () => void): void { changed = f; }
 
 /// Chat -> latest message last seen, and whether the first list (what was already there) was taken.
 const seen = new Map<string, string>();
@@ -98,6 +103,22 @@ export function add(contact: string, text: string, at = Date.now()): boolean {
   if (all.some(t => t.contact === contact && t.text.toLowerCase() === text.toLowerCase())) return false;
   all.push({ id: crypto.randomUUID(), contact, text, at: at / 1000, done: false });
   save(all.slice(-500));
+  changed();
+  return true;
+}
+
+/// A to-do from another device (librarySync), added or replaced by id. No sync back.
+export function upsert(t: ChatTask): void {
+  const all = load(), i = all.findIndex(x => x.id === t.id);
+  if (i >= 0) all[i] = t; else all.push(t);
+  save(all);
+}
+
+/// Deleted on another device. False when it wasn't here.
+export function remove(id: string): boolean {
+  const all = load(), left = all.filter(x => x.id !== id);
+  if (left.length === all.length) return false;
+  save(left);
   return true;
 }
 
@@ -106,6 +127,7 @@ export function setDone(id: string, done: boolean): boolean {
   if (!t) return false;
   t.done = done;
   save(all);
+  changed();
   return true;
 }
 
@@ -113,8 +135,12 @@ export function setDone(id: string, done: boolean): boolean {
 export function dicts(): Record<string, unknown>[] {
   const two = (n: number) => String(n).padStart(2, "0");
   const stamp = (s: number) => { const d = new Date(s * 1000); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`; };
-  return load().map(t => ({ md: "chat:" + t.id, n: 0, text: t.text, owner: "", due: "", done: t.done, mine: true,
-    meeting: { id: "", title: t.contact.startsWith("Nikxel · ") ? t.contact : "WhatsApp · " + t.contact, date: stamp(t.at) } }));
+  const devices: Record<string, string> = { ios: "iPhone", android: "Android", windows: "Windows", mac: "Mac" };
+  return load().map(t => {
+    const from = t.source ? "From " + (devices[t.source] ?? t.source) + (t.contact ? " · " + t.contact : "") : null;
+    return { md: "chat:" + t.id, n: 0, text: t.text, owner: t.owner ?? "", due: t.due ?? "", done: t.done, mine: t.owner ? isMe(t.owner) : true,
+      meeting: { id: "", title: from ?? (t.contact.startsWith("Nikxel · ") ? t.contact : "WhatsApp · " + t.contact), date: stamp(t.at) } };
+  });
 }
 
 /// Messages waiting for the next AI call: each chat's latest only.

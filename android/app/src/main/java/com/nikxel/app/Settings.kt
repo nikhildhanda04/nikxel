@@ -85,6 +85,8 @@ object Settings {
     var keepAudio by Pref("keepAudio", true)
     /** The avatar floats over other apps when you leave Nikxel. */
     var floatingAvatar by Pref("floatingAvatar", false)
+    /** The avatar only comes out while the mic is busy (a call, or Nikxel recording) and goes when it ends. */
+    var floatOnlyWhenMicBusy by Pref("floatOnlyWhenMicBusy", true)
     /** Also record what the phone itself is playing (a video, a call on speaker), mixed with the mic. */
     var capturePhoneAudio by Pref("capturePhoneAudio", false)
     /** Offer to record when another app starts using the microphone for a call. */

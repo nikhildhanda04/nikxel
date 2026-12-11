@@ -139,6 +139,7 @@ object AppModel {
             if (recorder.withPhoneAudio) "The mic and this phone's sound. Lock the phone if you like." else "Lock the phone if you like. I'll keep listening.",
             seconds = 4.0))
         RecordService.sync()
+        FloatingAvatar.sync(Paths.app)
         FloatingAvatar.refresh()
         NikxelWidget.refresh()
         RecordTile.refresh()
@@ -152,6 +153,7 @@ object AppModel {
         currentStamp = null
         val job = Job(stamp, currentMode, started, duration, Job.Stage.transcribing)
         Library.upsert(job)
+        FloatingAvatar.sync(Paths.app)
         FloatingAvatar.refresh()
         NikxelWidget.refresh()
         RecordTile.refresh()

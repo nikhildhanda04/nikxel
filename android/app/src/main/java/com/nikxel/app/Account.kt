@@ -82,6 +82,7 @@ object Account {
             if (Settings.userName.isBlank() && name.isNotBlank()) Settings.userName = name
         }
         fillOrg()
+        LibrarySync.foreground()
         return null
     }
     const val NOT_IN_ORG = "Your Google account isn't in an organization yet. Start one, or paste the invite link your admin sent you."
@@ -95,6 +96,7 @@ object Account {
         if (!r.ok || token.isEmpty()) return "That code didn't work. Each code works once, for 10 minutes: on your computer, Organization › Connect your phone › New code, then type the new one."
         save(token, "")
         fillOrg()
+        LibrarySync.foreground()
         return null
     }
 
@@ -106,6 +108,7 @@ object Account {
         Settings.orgId = ""
         Settings.orgName = org
         Settings.accountProjects = ""
+        LibrarySync.reset()   // a new account starts its library sync from scratch
     }
 
     /** The organization's id and name, from GET /api/org. */
@@ -169,6 +172,7 @@ object Account {
     /** Forgets the device token and the organization on this phone; the notes stay. */
     fun signOut() {
         Settings.accountToken = ""; Settings.accountEmail = ""; Settings.orgId = ""; Settings.orgName = ""; Settings.accountProjects = ""
+        LibrarySync.reset()
     }
 }
 

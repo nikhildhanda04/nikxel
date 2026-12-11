@@ -17,6 +17,7 @@ import { createAvatarWindow } from "./avatar/avatarWindow";
 import * as AvatarChat from "./system/avatarChat";
 import { Automations } from "./system/automations";
 import * as Dashboard from "./system/dashboardWindow";
+import * as LibrarySync from "./system/librarySync";
 import { inviteToken } from "./core/invite";
 import * as SelfKnowledge from "./system/selfKnowledge";
 import * as WhatsNew from "./system/whatsNew";
@@ -186,7 +187,8 @@ class NikxelApp {
     setInterval(() => { void pruneOldRecordings(); ChromeWhatsApp.cleanStorage(); }, 86_400_000).unref();
     // A migrated or code-paired profile learns its org id and name (and drops "Personal") once online.
     // Then two workspaces on one org become one.
-    void (async () => { for (const p of allProfiles()) await CloudSync.fillOrg(p.id).catch(() => {}); CloudSync.mergeDuplicates(); })();
+    // The Nikxel window is told, or its Organization page could keep showing Join for a workspace just filled in.
+    void (async () => { for (const p of allProfiles()) await CloudSync.fillOrg(p.id).catch(() => {}); CloudSync.mergeDuplicates(); Dashboard.refresh(); })();
     // Auto-replies became off by default; someone already set up had them on, so pin that.
     if (Settings.onboardingCompleted && Settings.botEnabledUnset) Settings.botEnabled = true;
     const sm = this.stateMachine;
@@ -228,6 +230,7 @@ class NikxelApp {
         kind: "info", lifetime: 600, action: () => openFile(filePath),
       });
       Automations.fire("day", filePath.replace(/\.[^.\\/]+$/, ".md"));
+      LibrarySync.soon();
     };
 
     // Both land around 9am on a Sunday. Each waits for an answer, and the
@@ -259,6 +262,10 @@ class NikxelApp {
     SummaryTemplates.seedIfMissing();
     this.setupDashboard();
     Automations.start(this.meetingCoordinator.momGen);
+    // The same library on every device signed in to this account (meetings, notes, days, to-dos, the avatar).
+    LibrarySync.onChanged(() => Dashboard.refresh());
+    LibrarySync.start();
+    app.on("browser-window-focus", () => LibrarySync.soon());
     this.setupTray();
     this.agentMonitor.startMonitoring();
     this.inputHandler.startMonitoring();

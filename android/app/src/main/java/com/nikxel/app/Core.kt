@@ -180,6 +180,7 @@ object Library {
         }
         notes = all.sortedByDescending { it.date }
         NikxelWidget.refresh()
+        LibrarySync.changed()
     }
 
     fun delete(note: Note) {

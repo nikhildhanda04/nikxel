@@ -96,7 +96,12 @@ fun AccountCard(showSignOut: Boolean) {
                 T("On your computer: Nikxel › Organization › Connect your phone › Show a code.", 13, color = C.muted)
                 Field(code, { code = it }, "6-digit code from Nikxel on your computer")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PrimaryButton("Connect", enabled = code.isNotBlank()) { go("Connecting…") { Account.pair(code) } }
+                    PrimaryButton("Connect", enabled = code.isNotBlank()) { go("Connecting…") {
+                        // The Mac's code pairs over the Wi-Fi and signs in; Windows' is a server code.
+                        val e = Account.pair(code) ?: return@go null
+                        val m = com.nikxel.app.MacBridge.pairAny(code)
+                        if (Account.signedIn) null else (m ?: e)
+                    } }
                     SoftButton("Back") { usingCode = false; error = null }
                 }
             } else {

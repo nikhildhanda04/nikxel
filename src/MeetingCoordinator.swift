@@ -281,6 +281,7 @@ class MeetingCoordinator: AudioRecorderDelegate {
                 case .success(let outURL):
                     self.processing = max(0, self.processing - 1)
                     MeetingSource.set(source, stamp: NoteName.stamp(outURL.deletingPathExtension().lastPathComponent))
+                    LibrarySync.soon()   // on your other devices too
                     // endWritingMOM first: .writingMOM is sticky in setState,
                     // so triggerMomReady would be swallowed while it's held.
                     self.stateMachine.endWritingMOM()

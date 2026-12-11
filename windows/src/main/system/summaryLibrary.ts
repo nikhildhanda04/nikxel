@@ -85,6 +85,8 @@ export function entryDate(stem: string, file: string): string {
   const stamp = NoteName.stamp(stem);
   if (/^\d{4}-\d{2}-\d{2}-\d{4}/.test(stamp)) return `${stamp.slice(0, 10)} ${stamp.slice(11, 13)}:${stamp.slice(13, 15)}`;
   if (/^\d{4}-\d{2}-\d{2}$/.test(stem)) return stem + " 00:00";
+  // A day review from another device (librarySync): "2026-11-24 iPhone".
+  if (/^\d{4}-\d{2}-\d{2} /.test(stem)) return stem.slice(0, 10) + " 00:00";
   let mod = new Date(0);
   try { mod = fs.statSync(file).mtime; } catch { /* epoch */ }
   const p = (n: number) => String(n).padStart(2, "0");

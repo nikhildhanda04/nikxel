@@ -57,7 +57,11 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         Profiles.migrate()
         // A migrated or code-paired profile learns its org id and name (and drops "Personal") once online.
         // Then two workspaces on one org become one.
-        DispatchQueue.global(qos: .utility).async { for p in Profiles.all() { CloudSync.fillOrg(p.id) }; CloudSync.mergeDuplicates() }
+        // The Nikxel window is told, or its Organization page could keep showing Join for a workspace just filled in.
+        DispatchQueue.global(qos: .utility).async {
+            for p in Profiles.all() { CloudSync.fillOrg(p.id) }; CloudSync.mergeDuplicates()
+            DispatchQueue.main.async { DashboardWindowController.refresh() }
+        }
         DispatchQueue.global(qos: .background).async { AudioRecorder.pruneOld(); ChromeBot.cleanStorage() }
         // Daily too: Nikxel often runs for days without a relaunch.
         Timer.scheduledTimer(withTimeInterval: 86400, repeats: true) { _ in
@@ -116,6 +120,8 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
         dayLogger = DayLogger(momGenerator: meetingCoordinator.momGen)
         Automations.shared.start(agent: meetingCoordinator.momGen)
+        // The same library on every device signed in to this account (meetings, notes, days, to-dos).
+        LibrarySync.start()
         dayLogger.onSummaryReady = { [weak self] line, fileURL in
             // Ten minutes: this fires at 10pm, so it has to survive the user
             // being away from the Mac when it lands.
@@ -124,6 +130,7 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 kind: .info, lifetime: 600,
                 action: { NSWorkspace.shared.openFile(fileURL) })
             Automations.shared.fire("day", file: fileURL.deletingPathExtension().appendingPathExtension("md"))
+            LibrarySync.soon()
         }
 
         // Both land around 9am on a Sunday. Each waits for an answer, and the

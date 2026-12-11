@@ -33,10 +33,16 @@ enum PhoneBridge {
 
     // MARK: Pairing
 
-    /// Shows a fresh code, good for 10 minutes.
-    static func showPairingCode() {
+    /// A fresh code, good for 10 minutes: the Nikxel window's Connect your phone shows it.
+    static func newCode() -> String {
         let c = String(format: "%06d", Int.random(in: 0...999_999))
         queue.sync { code = (c, Date().addingTimeInterval(600)) }
+        return c
+    }
+
+    /// Shows a fresh code, good for 10 minutes.
+    static func showPairingCode() {
+        let c = newCode()
         let a = NSAlert()
         a.messageText = "Pair your iPhone"
         let ips = addresses()
@@ -115,7 +121,12 @@ enum PhoneBridge {
             code = nil
             let t = UUID().uuidString + UUID().uuidString
             addToken(t)
-            done(["token": t, "name": Host.current().localizedName ?? "Mac"])
+            // One code does both: the phone also gets a one-time code for this Mac's Nikxel account,
+            // so it signs in to the same account and organization (nothing when this Mac isn't in one).
+            var out: [String: Any] = ["token": t, "name": Host.current().localizedName ?? "Mac"]
+            let acct = CloudSync.orgRequest(method: "GET", path: "/api/pairing-code", body: nil)
+            if let ac = (acct.data as? [String: Any])?["code"] as? String { out["accountCode"] = ac }
+            done(out)
         case "/ping":
             guard tokens().contains(obj["token"] as? String ?? "") else { return done(["error": "unpaired"]) }
             done(["ok": true, "name": Host.current().localizedName ?? "Mac"])

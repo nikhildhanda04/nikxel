@@ -120,6 +120,7 @@ enum PageEdit {
 
     private static func save(_ markdown: String, md: URL, page: URL) throws {
         try markdown.write(to: md, atomically: true, encoding: .utf8)
+        LibrarySync.soon()
         #if NIKXEL_PRIVATE
         if let html = PrivateEdits.page(markdown: markdown, md: md) {
             try html.write(to: page, atomically: true, encoding: .utf8); return

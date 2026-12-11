@@ -302,10 +302,10 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
         case "task":
             // A meeting's action item, ticked in the Tasks list or a person's page.
             if let path = body["md"] as? String, path.hasPrefix("chat:") { ChatTasks.setDone(String(path.dropFirst(5)), done: body["done"] as? Bool ?? false) }
-            else if let path = body["md"] as? String, let n = body["n"] as? Int { tickItem(URL(fileURLWithPath: path), n: n, done: body["done"] as? Bool ?? false) }
+            else if let path = body["md"] as? String, let n = body["n"] as? Int { tickItem(URL(fileURLWithPath: path), n: n, done: body["done"] as? Bool ?? false); LibrarySync.soon() }
             push()
         case "dayTask":
-            if let path = body["id"] as? String, let i = body["i"] as? Int { _ = DayPage.tick(URL(fileURLWithPath: path), index: i, done: true) }
+            if let path = body["id"] as? String, let i = body["i"] as? Int { _ = DayPage.tick(URL(fileURLWithPath: path), index: i, done: true); LibrarySync.soon() }
             push()
         case "search":
             let q = body["q"] as? String ?? ""
@@ -366,6 +366,9 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
                 let info = CloudSync.httpGet("/api/invites/" + token, nil).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
                 DispatchQueue.main.async { self.reply(id, info ?? NSNull()) }
             }
+        case "phoneCode":
+            // Connect your phone: the code that pairs the phone with this Mac and signs it in to this account.
+            reply(body["id"] as? Int ?? 0, ["code": PhoneBridge.newCode()])
         case "orgSignIn", "orgSwitch":
             // The Organization page's Sign in with Google, join and start: through the same path as the join sheet.
             // A signed-out workspace signs in again to its own org.
@@ -846,6 +849,7 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
             for name in SummaryLibrary.parts(of: url, among: (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []) {
                 try? FileManager.default.trashItem(at: dir.appendingPathComponent(name), resultingItemURL: nil)
             }
+            LibrarySync.soon()   // gone from your other devices too
             closeTab(url.path); push()
         default: break
         }

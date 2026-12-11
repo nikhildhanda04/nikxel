@@ -281,11 +281,24 @@ object MacBridge {
             Settings.macToken = t
             Settings.macName = if (isAddress(mac)) r.optString("name").ifEmpty { mac } else mac
             Settings.macHost = host
+            // The same code also signs the phone in to the Mac's Nikxel account, when the Mac is in one.
+            r.optString("accountCode").takeIf { it.isNotEmpty() && !Account.signedIn }?.let { Account.pair(it) }
             true
         } catch (e: Exception) {
             lastError = e.userMessage()
             false
         }
+    }
+
+    /** A code from the computer typed where an account code goes: pair with the first Mac on the
+     *  Wi-Fi (which signs in too). null when that worked, else what to tell the user. */
+    suspend fun pairAny(code: String): String? {
+        if (macs.isEmpty()) {
+            search()
+            withTimeoutOrNull(3_000) { while (macs.isEmpty()) kotlinx.coroutines.delay(150) }
+        }
+        val m = macs.firstOrNull() ?: return null
+        return if (pair(m, code)) null else lastError
     }
 
     /** Is the paired Mac on this Wi-Fi with Nikxel open right now? */

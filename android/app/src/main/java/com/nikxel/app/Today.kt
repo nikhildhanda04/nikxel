@@ -160,7 +160,12 @@ object Today {
         reminders = list
         remindersFile.writeText(JSONArray(list.map { it.json() }).toString())
         Alarms.scheduleAll()
+        LibrarySync.changed()
     }
+
+    /** A to-do from another device (LibrarySync): added, or replaced under the same id. */
+    fun put(r: Reminder) = saveReminders(reminders.filter { it.id != r.id } + r)
+    fun remove(id: String) { if (reminders.any { it.id == id }) saveReminders(reminders.filter { it.id != id }) }
 
     val openReminders: List<Reminder> get() = reminders.filter { !it.done }.sortedBy { it.due ?: LocalDateTime.MAX }
 

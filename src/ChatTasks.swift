@@ -14,6 +14,10 @@ enum ChatTasks {
         let text: String
         let at: TimeInterval
         var done: Bool
+        /// Set on a to-do made on another device (LibrarySync): "ios", "android", "windows". Its id is the server's.
+        var source: String? = nil
+        var due: String? = nil
+        var owner: String? = nil
     }
 
     static var file = NSHomeDirectory() + "/.nikxel/chat-tasks.json"
@@ -102,6 +106,23 @@ enum ChatTasks {
         guard !all.contains(where: { $0.contact == contact && $0.text.lowercased() == text.lowercased() }) else { return false }
         all.append(Task(id: UUID().uuidString, contact: contact, text: text, at: at.timeIntervalSince1970, done: false))
         save(Array(all.suffix(500)))
+        LibrarySync.soon()
+        return true
+    }
+
+    /// A to-do from another device (LibrarySync), added or replaced by id. No sync back.
+    static func upsert(_ t: Task) {
+        var all = load()
+        if let i = all.firstIndex(where: { $0.id == t.id }) { all[i] = t } else { all.append(t) }
+        save(all)
+    }
+
+    /// Deleted on another device. False when it wasn't here.
+    @discardableResult
+    static func remove(_ id: String) -> Bool {
+        let all = load(), left = all.filter { $0.id != id }
+        guard left.count != all.count else { return false }
+        save(left)
         return true
     }
 
@@ -111,6 +132,7 @@ enum ChatTasks {
         guard let i = all.firstIndex(where: { $0.id == id }) else { return false }
         all[i].done = done
         save(all)
+        LibrarySync.soon()
         return true
     }
 
@@ -118,9 +140,10 @@ enum ChatTasks {
     static func dicts() -> [[String: Any]] {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd HH:mm"
-        return load().map { t in
-            ["md": "chat:" + t.id, "n": 0, "text": t.text, "owner": "", "due": "", "done": t.done, "mine": true,
-             "meeting": ["id": "", "title": t.contact.hasPrefix("Nikxel · ") ? t.contact : "WhatsApp · " + t.contact, "date": f.string(from: Date(timeIntervalSince1970: t.at))]]
+        return load().map { t -> [String: Any] in
+            let from = t.source.map { "From " + (LibrarySync.devices[$0] ?? $0) + (t.contact.isEmpty ? "" : " · " + t.contact) }
+            return ["md": "chat:" + t.id, "n": 0, "text": t.text, "owner": t.owner ?? "", "due": t.due ?? "", "done": t.done, "mine": t.owner.map(DashboardData.isMe) ?? true,
+             "meeting": ["id": "", "title": from ?? (t.contact.hasPrefix("Nikxel · ") ? t.contact : "WhatsApp · " + t.contact), "date": f.string(from: Date(timeIntervalSince1970: t.at))]]
         }
     }
 

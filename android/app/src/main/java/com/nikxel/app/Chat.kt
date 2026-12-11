@@ -447,8 +447,11 @@ object DayReview {
         """.trimMargin().replace("{{about}}", about).replace("{{facts}}", facts.take(budget))
         val md = Summarizer.clean(LLM.complete("You write a short, factual end-of-day review.", prompt, "dayreview"))
         if (!md.startsWith("#")) throw AppError("The review came back empty. Try again.")
-        return file(day).also { it.writeText(md + "\n"); version++ }
+        return file(day).also { it.writeText(md + "\n"); version++; LibrarySync.changed() }
     }
+
+    /** A review came in from another device: show it. */
+    fun touch() { version++ }
 
     /** The day's facts as plain text. */
     suspend fun gather(day: LocalDate): String {

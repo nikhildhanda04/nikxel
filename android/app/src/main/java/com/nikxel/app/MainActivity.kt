@@ -147,6 +147,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         FloatingAvatar.covered("app", false)
+        LibrarySync.background()
         super.onStop()
     }
 
@@ -154,6 +155,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         FloatingAvatar.covered("app", true)
         FloatingAvatar.sync(this)
+        LibrarySync.foreground()   // the same library as the other devices: now, then every 5 minutes
         AppModel.scope.launch {
             Today.refresh()
             if (Settings.engine == Engine.gemini) GeminiNano.refresh()
@@ -223,6 +225,7 @@ class MainActivity : ComponentActivity() {
                 AppModel.say(Bubble(Bubble.Kind.info, if (err == null) "Signed in to ${Settings.orgName}" else "Pairing failed", err ?: ""))
             }
             "signout" -> Account.signOut()
+            "librarysync" -> AppModel.scope.launch { android.util.Log.d("NikxelSync", "librarysync: " + LibrarySync.sync()) }
         }
     }
 }

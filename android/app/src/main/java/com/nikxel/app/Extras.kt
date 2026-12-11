@@ -47,6 +47,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import java.io.File
 import kotlin.math.abs
 
 /**
@@ -62,10 +63,25 @@ enum class AvatarPose(val fps: Double, val frameCount: Int = 4) {
 /** Crops frames out of the sheet once and keeps them. */
 object SpriteSheet {
     private const val SIZE = 64
-    private val sheet: Bitmap by lazy {
-        BitmapFactory.decodeResource(Paths.app.resources, R.drawable.sprites, BitmapFactory.Options().apply { inScaled = false })
+    /** The user's own avatar from the desktop (library sync), when there is one. */
+    private val custom get() = File(Paths.support, "sprites-custom.png")
+    private var loaded: Bitmap? = null
+    private val sheet: Bitmap get() = loaded ?: run {
+        val opts = BitmapFactory.Options().apply { inScaled = false }
+        (custom.takeIf { it.isFile }?.let { BitmapFactory.decodeFile(it.path, opts) }
+            ?.takeIf { it.width >= SIZE * 4 && it.height >= SIZE * 10 }
+            ?: BitmapFactory.decodeResource(Paths.app.resources, R.drawable.sprites, opts)).also { loaded = it }
     }
     private val cache = HashMap<Int, Bitmap>()
+
+    /** Saves (base64 PNG) or clears the desktop's avatar; every avatar on screen redraws with it. */
+    @Synchronized
+    fun setCustom(base64: String?) {
+        if (base64 == null) custom.delete()
+        else runCatching { custom.writeBytes(android.util.Base64.decode(base64, android.util.Base64.DEFAULT)) }
+        loaded = null; cache.clear()
+        FloatingAvatar.refresh()
+    }
 
     @Synchronized
     fun frame(pose: AvatarPose, index: Int): Bitmap {
@@ -200,7 +216,8 @@ class FloatingAvatar : Service() {
 
         /** Starts or stops the service to match the setting. Call while the app is on screen. */
         fun sync(context: Context) {
-            val want = Settings.floatingAvatar && allowed
+            val want = Settings.floatingAvatar && allowed &&
+                (!Settings.floatOnlyWhenMicBusy || CallWatcher.onCall || AppModel.isRecording)
             if (want && live == null) {
                 runCatching { ContextCompat.startForegroundService(context, Intent(context, FloatingAvatar::class.java)) }
             } else if (!want && live != null) {
@@ -527,7 +544,9 @@ class NikxelWidget : AppWidgetProvider() {
  * starting by itself when a meeting begins.
  */
 object CallWatcher {
-    private var onCall = false
+    /** Another app has the mic for a call right now. */
+    var onCall = false
+        private set
 
     fun start(context: Context) {
         val am = context.getSystemService(AudioManager::class.java)
@@ -541,7 +560,7 @@ object CallWatcher {
                         setTimeoutAfter(120_000)
                     }
                 }
-                onCall = call
+                if (call != onCall) { onCall = call; FloatingAvatar.sync(context) }
             }
         }, Handler(Looper.getMainLooper()))
     }

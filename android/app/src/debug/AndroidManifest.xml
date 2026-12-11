@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds only: lets the account code talk to a plain-HTTP test server
+     (debug command `server http://127.0.0.1:8787` with `adb reverse`). Release builds stay HTTPS-only. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application android:usesCleartextTraffic="true" />
+</manifest>

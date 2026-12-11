@@ -77,6 +77,8 @@ enum SummaryLibrary {
             return "\(String(c[0..<10])) \(String(c[11..<13])):\(String(c[13..<15]))"
         }
         if stem.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil { return stem + " 00:00" }
+        // A day review from another device (LibrarySync): "2026-11-24 iPhone".
+        if stem.range(of: #"^\d{4}-\d{2}-\d{2} "#, options: .regularExpression) != nil { return stem.prefix(10) + " 00:00" }
         let mod = (try? FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date) ?? Date(timeIntervalSince1970: 0)
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd HH:mm"

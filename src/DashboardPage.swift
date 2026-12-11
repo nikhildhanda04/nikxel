@@ -1144,7 +1144,8 @@ var VIEWS = {
 var W = { email: null, orgs: null, busy: false, note: '' };
 function profile(id) { return wsList().filter(function (x) { return x.id === id; })[0]; }
 function wsList() { return (S && S.profiles && S.profiles.profiles) || []; }
-function wsOrgs() { return wsList().filter(function (x) { return x.orgId; }); }
+// orgName too: a workspace just signed in (or paired by code) learns its org id a moment later (CloudSync.fillOrg).
+function wsOrgs() { return wsList().filter(function (x) { return x.orgId || x.orgName; }); }
 function wsUse(kind, value) { return wsList().filter(function (x) { return x[kind] === value && x.orgId; }).map(function (x) { return esc(x.title); }).join(', '); }
 function wsAvatar(p) { return avatar({ name: p.title || p.orgName || 'Just me' }); }
 function wsHave(orgId) { return wsList().filter(function (x) { return orgId && x.orgId === orgId; })[0]; }
@@ -1193,6 +1194,7 @@ VIEWS['orgs'] = function (s) {
       return '<button type="button" class="orgcard" data-orgopen="' + esc(p.id) + '">' + wsAvatar(p) + '<span><b>' + esc(p.title) + '</b><small>' +
         (p.signedOut ? 'Signed out · sign in again inside' : esc(p.google || 'No email picked')) + '</small></span></button>';
     }).join('') + '</div></section>' +
+    phoneConnect() +
     group('Another organization', row('Join or create an organization', 'Another company, or one you’re in with a different email.', '<button type="button" class="btn" data-prof="new">Join or create…</button>'));
 };
 function wsAdd(extra) {
@@ -1241,8 +1243,9 @@ function profClick(t) {
     });
   }
   if (op === 'useemail') return wsPickEmail(t.dataset.email);
-  if (op === 'join') return wsAdd({ org: t.dataset.org });
-  if (op === 'open') { var w = wsHave(t.dataset.org); if (w) post({ type: 'workspace', op: 'switch', pid: w.id }); O.loaded = false; return goTo('org-home'); }
+  // data-oid, not data-org: a button with data-org goes to orgClick first, and Open and Add did nothing.
+  if (op === 'join') return wsAdd({ org: t.dataset.oid });
+  if (op === 'open') { var w = wsHave(t.dataset.oid); if (w) post({ type: 'workspace', op: 'switch', pid: w.id }); O.loaded = false; return goTo('org-home'); }
 }
 function profSubmit(form) {
   if (form.id !== 'wsjoin' && form.id !== 'wsnew') return false;
@@ -1253,7 +1256,7 @@ function profSubmit(form) {
 }
 VIEWS['workspace-new'] = function (s) {
   var pr = s.profiles || { profiles: [], accounts: [], erps: [] }, busy = W.busy ? ' disabled' : '';
-  var out = '<div data-in><h1 class="display">Join or create an organization</h1><p class="lead">Pick the email you’re in it with, then the organization. It joins the list under Organization, with its own sign-in and ERP. ' + WS_SWITCH + '</p></div>' +
+  var out = '<div data-in><h1 class="display">Join or create an organization</h1><p class="lead">Pick the email you’re in it with, then the organization. It joins the list under Organization, with its own sign-in and ERP. ' + WS_SWITCH + '</p></div>' + phoneConnect() +
     (W.note ? '<p class="note-line" role="status">' + esc(W.note) + '</p>' : '') +
     group('1. Which email?', pr.accounts.map(function (a) {
       return row(esc(a), wsUse('google', a) ? 'Used in ' + wsUse('google', a) + '.' : 'Not in a workspace here yet.',
@@ -1262,8 +1265,8 @@ VIEWS['workspace-new'] = function (s) {
   if (!W.email) return out;
   out += W.orgs === null ? '<p class="busy" data-in><span class="dots"><i></i><i></i><i></i></span>Looking up the organizations ' + esc(W.email) + ' is in…</p>'
     : group('2. ' + esc(W.email) + '’s organizations', W.orgs.length ? W.orgs.map(function (o) {
-        return row(esc(o.name), esc(o.role_name), o.have ? '<button type="button" class="btn" data-prof="open" data-org="' + esc(o.id) + '">Open</button>'
-          : '<button type="button" class="btn primary" data-prof="join" data-org="' + esc(o.id) + '"' + busy + '>Add</button>');
+        return row(esc(o.name), esc(o.role_name), o.have ? '<button type="button" class="btn" data-prof="open" data-oid="' + esc(o.id) + '">Open</button>'
+          : '<button type="button" class="btn primary" data-prof="join" data-oid="' + esc(o.id) + '"' + busy + '>Add</button>');
       }).join('') : row('None yet', esc(W.email) + ' isn’t in an organization. Join one with an invite link or create one.', ''));
   return out + group('Or', row('Join with an invite link', 'Paste the link its admin sent you.',
       '<form class="newproj" id="wsjoin"><input placeholder="Invite link" autocomplete="off" aria-label="Invite link"><button class="btn"' + busy + '>Join</button></form>') +
@@ -1756,6 +1759,7 @@ VIEWS['org-home'] = function () {
     var sh = O.shared || { meetings: [], days: [] };
     return orgHead(esc(O.org.name), 'You’re ' + (O.me.role === 'owner' ? 'the owner' : esc(aRole(O.me.role))) + ' here. This side of Nikxel is shared: what you see comes from your team, and what you send here leaves your computer.') +
       '<div class="orgstats" data-in><div class="card"><b>' + O.members.length + '</b><small>people</small></div><div class="card"><b>' + mine.length + '</b><small>your projects</small></div><div class="card"><b>' + (sh.meetings.length + sh.days.length) + '</b><small>things you’ve shared</small></div></div>' +
+      phoneConnect() +
       '<section class="group" data-in><h2>What can leave your computer</h2><div class="card"><ul class="rules">' +
         '<li>A meeting’s minutes, without the client summary, to one project, when you click Send.</li>' +
         '<li>Your day’s work summary, after you cross out anything you’d rather keep.</li>' +
@@ -1838,6 +1842,20 @@ VIEWS['org-shared'] = function () {
   });
 };
 // In an organization's settings: the email you're in it as (where its tasks, events and emails go) and its ERP.
+// "Connect your phone": a code for Nikxel on iPhone or Android, so the phone joins this same account
+// and organization without a Google sign-in (or a second account). Codes last 10 minutes, one use.
+function phoneConnect() {
+  var onMac = !(S && S.platform === 'win');
+  if (!S || !S.status || (!onMac && !S.status.dashboard)) return '';
+  var c = O.phoneCode, live = c && Date.now() - c.at < 10 * 60 * 1000;
+  var btn2 = '<button type="button" class="btn' + (live ? '' : ' primary') + '" data-org="phonecode">' + (live ? 'New code' : 'Show a code') + '</button>';
+  var how = onMac
+    ? 'On the phone, in Nikxel’s setup (Use my Mac) or Settings › Nikxel account › Use a code from my computer, type this. Same Wi-Fi as this Mac. It signs the phone in to this account and lets this Mac write its notes. Works once, for 10 minutes.'
+    : 'On the phone: Nikxel › Settings › Nikxel account › Use a code from my computer, then type this. It works once, for 10 minutes.';
+  return group('Connect your phone', live
+    ? row('<span style="font-size:28px;letter-spacing:6px">' + esc(c.code) + '</span>', how, btn2)
+    : row('Nikxel on iPhone or Android', 'One code connects it to this same account' + (onMac ? ' and to this Mac' : '') + '. No new account.' + (O.phoneErr ? ' ' + esc(O.phoneErr) : ''), btn2));
+}
 function orgSelf() {
   var cur = S.profiles && profile(S.profiles.active);
   if (!cur) return '';
@@ -1900,6 +1918,15 @@ function orgClick(t) {
   if (a === 'closeproj') { O.open = null; return orgRedraw(); }
   if (a === 'unshare') { if (!confirm('Unshare this? It’s deleted from the server for everyone on the project.')) return; return orgDo(orgCall('DELETE', '/api/projects/' + encodeURIComponent(t.dataset.proj) + '/meetings/' + encodeURIComponent(id)), 'Unshared.'); }
   if (a === 'unday') { if (!confirm('Delete your day summary for ' + day(id) + ' from the server?')) return; return orgDo(orgCall('DELETE', '/api/summaries/mine/' + id), 'Deleted.'); }
+  if (a === 'phonecode') {
+    if (!(S && S.platform === 'win')) return chatAsk('phoneCode').then(function (r) {
+      O.phoneCode = { code: r.code, at: Date.now() }; O.phoneErr = ''; if (!(S && S.editor)) show(current, false);
+    });
+    return orgCall('GET', '/api/pairing-code').then(function (r) {
+      if (ok(r) && r.data && r.data.code) { O.phoneCode = { code: r.data.code, at: Date.now() }; O.phoneErr = ''; } else O.phoneErr = orgErr(r);
+      if (!(S && S.editor)) show(current, false);
+    });
+  }
   if (a === 'disconnect') { if (!confirm('Remove ' + O.org.name + ' from this computer? You stay in it; nothing more is shared from here until you sign in again.')) return; O.loaded = false; return post({ type: 'orgDisconnect' }); }
   if (a === 'projout') {
     var pid = t.dataset.proj;

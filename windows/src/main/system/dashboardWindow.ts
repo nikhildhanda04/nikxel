@@ -17,6 +17,7 @@ import { wavHeader } from "../recording/wavWriter";
 import { ChatbotEngine } from "../whatsapp/chatbotEngine";
 import { ChromeWhatsApp } from "../whatsapp/chromeWhatsApp";
 import * as ChatTasks from "../whatsapp/chatTasks";
+import * as LibrarySync from "./librarySync";
 import { MeetingDetector } from "../whatsapp/meetingDetector";
 import { WAContactLists } from "../whatsapp/waContactLists";
 import * as Automation from "./automation";
@@ -334,11 +335,11 @@ function handle(m: Record<string, any>): void {   // eslint-disable-line @typesc
     }
     case "task":
       if (typeof m.md === "string" && m.md.startsWith("chat:")) ChatTasks.setDone(m.md.slice(5), !!m.done);
-      else if (typeof m.md === "string" && typeof m.n === "number") tickItem(m.md, m.n, !!m.done);
+      else if (typeof m.md === "string" && typeof m.n === "number") { tickItem(m.md, m.n, !!m.done); LibrarySync.soon(); }
       push();
       break;
     case "dayTask":
-      if (typeof m.id === "string" && typeof m.i === "number") DayPage.tick(m.id, m.i, true);
+      if (typeof m.id === "string" && typeof m.i === "number") { DayPage.tick(m.id, m.i, true); LibrarySync.soon(); }
       push();
       break;
     case "search": {
@@ -549,7 +550,7 @@ function run(name: string): void {
       let names: string[] = [];
       try { names = fs.readdirSync(dir); } catch { /* gone already */ }
       void Promise.all(SummaryLibrary.parts(file, names).map(n => shell.trashItem(path.join(dir, n)).catch(() => {})))
-        .then(() => { closeTab(file); push(); });
+        .then(() => { closeTab(file); push(); LibrarySync.soon(); });   // gone from your other devices too
       return;
     }
     default: host?.action(name);

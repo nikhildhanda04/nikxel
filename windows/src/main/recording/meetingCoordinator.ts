@@ -18,6 +18,7 @@ import { TwinProfile } from "../system/twinProfile";
 import { GoogleSync } from "../google/googleSync";
 import { Automations } from "../system/automations";
 import * as MeetingSource from "../system/meetingSource";
+import * as LibrarySync from "../system/librarySync";
 import * as NoteName from "../system/noteName";
 
 /// Port of MeetingCoordinator.swift.
@@ -308,6 +309,7 @@ export class MeetingCoordinator implements AudioRecorderDelegate {
     }
     this.processing = Math.max(0, this.processing - 1);
     MeetingSource.set(source, NoteName.stamp(path.basename(outPath, path.extname(outPath))));
+    LibrarySync.soon();   // on your other devices too
     // endWritingMOM first: writingMOM is sticky in setState, so
     // triggerMomReady would be swallowed while it's held.
     this.stateMachine.endWritingMOM();

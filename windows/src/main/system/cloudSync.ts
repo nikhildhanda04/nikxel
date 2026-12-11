@@ -282,7 +282,7 @@ export class CloudSync {
 
   /// The Nikxel window's Organization side: one call to the org API as this device, any method.
   /// Only these routes; the page can't reach anything else with the token. Status 0 when unreachable.
-  static readonly orgRoutes = /^\/api\/(org(\/leave|\/owner)?|me\/orgs|roles(\/[\w-]+)?|members(\/[\w-]+)?|invites|projects(\/[\w-]+(\/members\/[\w-]+|\/meetings\/[^/?#]+)?)?|shared\/mine|summaries\/mine\/\d{4}-\d\d-\d\d)$/;
+  static readonly orgRoutes = /^\/api\/(org(\/leave|\/owner)?|me\/orgs|roles(\/[\w-]+)?|members(\/[\w-]+)?|invites|projects(\/[\w-]+(\/members\/[\w-]+|\/meetings\/[^/?#]+)?)?|shared\/mine|summaries\/mine\/\d{4}-\d\d-\d\d|pairing-code)$/;
   static async orgRequest(method: string, path: string, body: unknown): Promise<{ status: number; data: unknown }> {
     const tok = CloudSync.token();
     if (!tok || !["GET", "POST", "PATCH", "PUT", "DELETE"].includes(method) || !CloudSync.orgRoutes.test(path)) return { status: 0, data: null };

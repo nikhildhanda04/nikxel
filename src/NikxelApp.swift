@@ -57,7 +57,11 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         Profiles.migrate()
         // A migrated or code-paired profile learns its org id and name (and drops "Personal") once online.
         // Then two workspaces on one org become one.
-        DispatchQueue.global(qos: .utility).async { for p in Profiles.all() { CloudSync.fillOrg(p.id) }; CloudSync.mergeDuplicates() }
+        // The Nikxel window is told, or its Organization page could keep showing Join for a workspace just filled in.
+        DispatchQueue.global(qos: .utility).async {
+            for p in Profiles.all() { CloudSync.fillOrg(p.id) }; CloudSync.mergeDuplicates()
+            DispatchQueue.main.async { DashboardWindowController.refresh() }
+        }
         DispatchQueue.global(qos: .background).async { AudioRecorder.pruneOld(); ChromeBot.cleanStorage() }
         // Daily too: Nikxel often runs for days without a relaunch.
         Timer.scheduledTimer(withTimeInterval: 86400, repeats: true) { _ in
@@ -116,6 +120,8 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
         dayLogger = DayLogger(momGenerator: meetingCoordinator.momGen)
         Automations.shared.start(agent: meetingCoordinator.momGen)
+        // The same library on every device signed in to this account (meetings, notes, days, to-dos).
+        LibrarySync.start()
         dayLogger.onSummaryReady = { [weak self] line, fileURL in
             // Ten minutes: this fires at 10pm, so it has to survive the user
             // being away from the Mac when it lands.
@@ -124,6 +130,7 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 kind: .info, lifetime: 600,
                 action: { NSWorkspace.shared.openFile(fileURL) })
             Automations.shared.fire("day", file: fileURL.deletingPathExtension().appendingPathExtension("md"))
+            LibrarySync.soon()
         }
 
         // Both land around 9am on a Sunday. Each waits for an answer, and the
@@ -194,6 +201,7 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         reminderWatcher.start()
         dayLogger.start()
         PageShare.start()
+        PhoneBridge.start(agent: meetingCoordinator.momGen)
         ERP.startIfConnected()
         meetingDetector.start()
         chatbotEngine.start(with: meetingCoordinator.momGen)
@@ -333,6 +341,13 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// Every setting in one window (DashboardWindow.swift).
     @objc func openDashboard() { DashboardWindowController.show() }
 
+    /// A click on the Dock icon, or opening Nikxel again from Finder or Spotlight: show the
+    /// Nikxel window. The avatar's own window always counts as visible, so don't wait for none.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        DashboardWindowController.show()
+        return true
+    }
+
     func showOnboarding() {
         if onboardingWindowController == nil {
             onboardingWindowController = OnboardingWindowController(momGenerator: meetingCoordinator.momGen)
@@ -401,6 +416,9 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
         let toggle = NSMenuItem(title: "Show/Hide Nikxel", action: #selector(toggleVisibility), keyEquivalent: "")
         toggle.target = self; menu.addItem(toggle)
+
+        let phone = NSMenuItem(title: "Pair iPhone…", action: #selector(pairIPhone), keyEquivalent: "")
+        phone.target = self; menu.addItem(phone)
 
         menu.addItem(NSMenuItem.separator())
         let quit = NSMenuItem(title: "Quit Nikxel", action: #selector(quitApp), keyEquivalent: "q")
@@ -1165,6 +1183,9 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                                     bulleted: bulleted, kind: kind,
                                     lifetime: lifetime, action: action)
     }
+
+    /// Shows the code the iPhone app types to use this Mac's AI (PhoneBridge).
+    @objc func pairIPhone() { PhoneBridge.showPairingCode() }
 
     @objc func quitApp() { NSApp.terminate(nil) }
 

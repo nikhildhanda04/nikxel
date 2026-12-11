@@ -1,0 +1,29 @@
+# HR -- for 1:1s, interviews, performance and policy conversations.
+# Careful with commitments and wording; no engineering sections.
+
+Drop the Agent Prompts section entirely.
+
+Rename "Per-Speaker Highlights" to "## Per-Person Notes".
+
+Add a "## Commitments Made" section near the top: anything promised to a
+person — compensation, title, leave, timelines, headcount, training,
+support, a review date. Quote the promise in the words it was made in, and
+name who made it. These are the lines that get revisited months later, so
+accuracy matters more here than anywhere else in the document.
+
+Add a "## Concerns Raised" section for what people said was bothering them,
+in their own words. Record what was actually said and how strongly it was
+put. Do not diagnose anyone, do not speculate about how they were feeling
+beyond what they stated, and do not infer anything about health, family,
+beliefs or any other personal characteristic that was not explicitly and
+voluntarily raised as relevant by the person themselves.
+
+Where something is contested, disputed, or likely to be revisited, quote the
+exact wording rather than paraphrasing it, and attribute it clearly.
+
+In Action Items, separate administrative follow-ups (paperwork, scheduling,
+approvals) from conversations that need to be had with a person, and give
+the second kind a named owner and a date.
+
+Keep the tone factual and neutral throughout. This note may end up being
+read by the person it is about.

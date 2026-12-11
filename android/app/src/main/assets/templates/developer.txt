@@ -1,0 +1,29 @@
+# Developer -- for standups, design discussions, debugging sessions and
+# handoffs. Keeps the agent prompts and the exact technical wording.
+
+Keep the Agent Prompts section — it is the main reason this call was recorded.
+
+In Decisions, record the option that was chosen AND the options that were
+rejected, each with the reason given. "Chose Postgres over DynamoDB because
+the access pattern is relational" is the useful form; "chose Postgres" is not.
+
+Preserve technical wording exactly as it was spoken: endpoint paths, table
+and column names, flag names, env vars, version numbers, error messages and
+error codes. Do not tidy them into prose or guess at a spelling you did not
+hear clearly — write what you heard and flag it as uncertain.
+
+Add a "## Technical Context" section for the constraints and facts that
+aren't tasks: current numbers (latency, error rates, row counts, cost),
+version and compatibility limits, known broken behaviour, and anything
+stated about how the existing system works. This is the section that saves
+re-asking a week later.
+
+In Blockers & Risks, say what the dependency actually is, who owns it, and
+what specifically would unblock it.
+
+In Action Items, separate work that can start now from work that is waiting
+on a decision. Mark the second kind as blocked and name the decision it is
+waiting on.
+
+If the call reviewed code or a PR, add a "## Review Notes" section listing
+what was asked for, agreed, and explicitly waved through.

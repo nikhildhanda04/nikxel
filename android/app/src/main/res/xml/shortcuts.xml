@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="record_meeting" android:enabled="true" android:icon="@drawable/ic_stat_nikxel"
+        android:shortcutShortLabel="@string/shortcut_meeting" android:shortcutLongLabel="@string/shortcut_meeting_long">
+        <intent android:action="com.nikxel.app.RECORD" android:targetPackage="com.nikxel.app" android:targetClass="com.nikxel.app.MainActivity">
+            <extra android:name="mode" android:value="meeting" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="record_notes" android:enabled="true" android:icon="@drawable/ic_stat_nikxel"
+        android:shortcutShortLabel="@string/shortcut_notes" android:shortcutLongLabel="@string/shortcut_notes_long">
+        <intent android:action="com.nikxel.app.RECORD" android:targetPackage="com.nikxel.app" android:targetClass="com.nikxel.app.MainActivity">
+            <extra android:name="mode" android:value="notes" />
+        </intent>
+    </shortcut>
+</shortcuts>

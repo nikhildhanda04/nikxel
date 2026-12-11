@@ -95,6 +95,7 @@ enum DebugEyes {
                 }
                 try? out.write(to: Paths.root.appendingPathComponent("eyes-log.txt"), atomically: true, encoding: .utf8)
             }
+        case "scroll": app.tab = .home; NotificationCenter.default.post(name: .eyesScroll, object: nil)   // Home, scrolled to the bottom
         case "route":     // route: the audio input and output in use right now
             let session = AVAudioSession.sharedInstance()
             let ins: [String] = session.currentRoute.inputs.map { "\($0.portType.rawValue) \($0.portName)" }
@@ -189,5 +190,6 @@ extension Notification.Name {
     static let eyesSetup = Notification.Name("nikxel.eyesSetup")
     static let eyesWelcome = Notification.Name("nikxel.eyesWelcome")
     static let eyesOrg = Notification.Name("nikxel.eyesOrg")
+    static let eyesScroll = Notification.Name("nikxel.eyesScroll")
 }
 #endif

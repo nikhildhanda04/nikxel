@@ -22,6 +22,7 @@ struct HomeView: View {
                 .allowsHitTesting(false)
                 .ignoresSafeArea(edges: .bottom)
 
+            ScrollViewReader { proxy in
             ScrollView {
                 VStack(spacing: 18) {
                     header
@@ -33,11 +34,16 @@ struct HomeView: View {
                     if !app.isRecording { OrgCard() }
                     if !library.jobs.isEmpty { UnfinishedCard() }
                     if let n = library.notes.first, !app.isRecording { LatestCard(note: n) }
+                    if !app.isRecording { ConnectedCard().id("connected") }
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, 32)
             }
             .scrollIndicators(.hidden)
+            #if DEBUG
+            .onReceive(NotificationCenter.default.publisher(for: .eyesScroll)) { _ in withAnimation { proxy.scrollTo("connected", anchor: .bottom) } }
+            #endif
+            }
         }
     }
 

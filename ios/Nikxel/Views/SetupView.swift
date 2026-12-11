@@ -343,3 +343,69 @@ struct SetupChecklistPage: View {
             .navigationTitle("Setup")
     }
 }
+
+/// Home's "What's connected", like the Mac's: each thing Nikxel works with, on or off,
+/// and one tap to turn it on (or to where it's changed).
+struct ConnectedCard: View {
+    @State private var setup = Setup.shared
+    @State private var account = Account.shared
+    @State private var settings = Settings.shared
+    @State private var busy: Setup.Item.ID?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("What's connected").font(Theme.font(15, .bold)).foregroundStyle(Theme.ink)
+            VStack(spacing: 0) {
+                row("Notes written by", writer.name, writer.on, icon: "sparkles") { AppModel.shared.tab = .settings }
+                Divider()
+                row("Team", account.signedIn ? (account.orgName.isEmpty ? "Signed in" : account.orgName) : "Not signed in",
+                    account.signedIn, icon: "person.2.fill") { AppModel.shared.tab = .settings }
+                ForEach([Setup.Item.ID.google, .calendar, .reminders], id: \.self) { id in
+                    if let item = setup.items.first(where: { $0.id == id }) {
+                        Divider()
+                        row(item.title, item.state == .done ? "Connected" : item.state == .denied ? "Turned off in iPhone Settings" : "Not connected",
+                            item.state == .done, icon: item.icon) {
+                            if item.state == .denied { setup.openAppSettings() }
+                            else if item.state != .done { busy = id; Task { await setup.act(id); busy = nil } }
+                        }
+                    }
+                }
+            }
+            .card(padding: 4)
+        }
+        .task { await setup.refresh() }
+    }
+
+    /// Who writes the notes, and whether it can right now.
+    private var writer: (name: String, on: Bool) {
+        switch settings.engine {
+        case .apple:
+            let ok = setup.items.first { $0.id == .ai }?.state == .done
+            return ("Apple Intelligence", ok)
+        case .claude: return ("Claude", !settings.claudeKey.isEmpty)
+        case .mac:
+            let mb = MacBridge.shared
+            return (mb.isPaired ? mb.macName : "My Mac (not paired)", mb.isPaired)
+        }
+    }
+
+    private func row(_ title: String, _ sub: String, _ on: Bool, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon).font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.accent).frame(width: 26)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(Theme.font(15, .semibold)).foregroundStyle(Theme.ink)
+                    Text(sub).font(Theme.font(12)).foregroundStyle(Theme.muted).lineLimit(1)
+                }
+                Spacer()
+                Text(on ? "On" : "Off").font(Theme.font(12, .bold))
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .foregroundStyle(on ? Theme.green : Theme.red)
+                    .background((on ? Theme.green : Theme.red).opacity(0.14), in: Capsule())
+            }
+            .padding(.horizontal, 12).padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}

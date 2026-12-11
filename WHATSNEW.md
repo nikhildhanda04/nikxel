@@ -18,6 +18,25 @@ the first time someone opens Nikxel after updating (and again from Show me).
 
 ## 2026-12-11
 
+### Add your own tasks
+Type a task into the new box at the top of Tasks, or tell chat "make a task to send Piyush the invoice by Friday". It shows up under Yours with the tasks from WhatsApp and meetings, and you tick it off the same way.
+tour: tasks | Add your own tasks | Type a task here and it joins the ones from WhatsApp and meetings.
+
+### Give a summary a file
+The chat bar on a meeting summary has a + button now. Attach a PDF, Word file or image, then say what to do with it, like "add the pricing from this quote", and Nikxel updates the summary from it.
+
+### Fewer permission prompts on the Mac
+Nikxel no longer asks for Screen Recording again when it's already switched on in Settings.
+
+### Screen recording turns off properly
+A recording that went quiet could leave screen capture running after it ended, which kept the recording light on and made Netflix go black. It now stops with the recording.
+
+### A failed update says why
+If an update on the Mac doesn't finish, Nikxel tells you why once it's back, and tapping the card opens the update log. Opened from Downloads? It now says to move Nikxel to Applications first, since it can't update itself from there.
+
+### Dock icon opens Nikxel
+Clicking Nikxel in the Dock opens its window, and a window that turned blank reloads itself.
+
 ### Updating shows it's working
 When you update, the "Updating…" card now stays up until Nikxel closes. On Windows an installing window with a progress bar shows while it swaps in the new version, and on the Mac a notification says Nikxel is updating and again when it's back.
 

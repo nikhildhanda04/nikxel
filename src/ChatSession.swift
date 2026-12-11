@@ -153,6 +153,10 @@ final class ChatSession {
             if !automation, let reply = self.handleMove(text: text, context: context, today: today, agent: agent) {
                 return finish(reply, answered: true)
             }
+            // Not an ERP task (none connected, or "to-do" / "in Nikxel" said): it goes in the Tasks tab.
+            if !automation, let reply = ChatTasks.localRequest(text, erpConnected: ERP.isConnected) {
+                return finish(reply, answered: true)
+            }
             if ERP.looksLikeTaskRequest(text) {
                 return finish(ChatSession.makeERPTask(request: text, context: context, today: today, agent: agent), answered: true)
             }

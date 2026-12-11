@@ -110,6 +110,33 @@ export function setDone(id: string, done: boolean): boolean {
 }
 
 /// For the Tasks tab, shaped like a meeting's action item: "chat:<id>" stands where the .md would be.
+/// "make a task to send Piyush the invoice" / "add a to-do: call Sam": adds it to the Tasks tab and says so.
+/// null when it isn't a request for one of Nikxel's own tasks: an ERP task ("create an ERP task", or any
+/// "task" when the ERP is connected and neither Nikxel nor a to-do is named) is the ERP's.
+export function localRequest(text: string, erpConnected: boolean): string | null {
+  const lower = text.toLowerCase();
+  if (!/\b(make|create|add|new|log|raise|set ?up|put)\b[^.?!\n]{0,40}\b(tasks?|to-?dos?)\b/.test(lower) || lower.includes("erp")) return null;
+  const own = lower.includes("nikxel") || /\bto-?dos?\b/.test(lower);
+  if (erpConnected && !own) return null;
+  const body = taskText(text);
+  if (!body) return "What should the task say? Try “add a task to send Piyush the invoice by Friday”.";
+  if (!add("Nikxel · You", body)) return `That's already in your Tasks: “${body}”.`;
+  try { (require("../system/dashboardWindow") as typeof import("../system/dashboardWindow")).refresh(); } catch { /* window not built yet */ }
+  return `Added to your Tasks: “${body}”.`;
+}
+
+/// What the task says in "make a task to X" / "add a to-do: X" (without a trailing "in Nikxel"); null when it names none.
+export function taskText(request: string): string | null {
+  const lead = /^.*?\b(?:tasks?|to-?dos?)\b(?:\s+in\s+(?:the\s+)?nikxel(?:\s+only)?)?\s*(?:to|for|called|named|that|saying|[:\-–])\s*(?=\S)/i;
+  if (!lead.test(request)) return null;
+  let t = request.replace(lead, "");
+  t = t.replace(/\s+(?:in|on)\s+(?:the\s+)?(?:nikxel|tasks?)(?:\s+(?:only|section|tab))*\s*[.!]?$/i, "");
+  t = t.replace(/^[ .!"“”]+|[ .!"“”]+$/g, "");
+  if (t.length < 3) return null;
+  t = t.slice(0, 200);
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+
 export function dicts(): Record<string, unknown>[] {
   const two = (n: number) => String(n).padStart(2, "0");
   const stamp = (s: number) => { const d = new Date(s * 1000); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`; };

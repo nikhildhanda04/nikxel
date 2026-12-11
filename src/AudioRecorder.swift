@@ -63,6 +63,7 @@ class AudioRecorder: NSObject {
     /// kicking off beginCapture so the two Tasks don't race on self.stream /
     /// self.extAudioFile / self.mic.
     private var teardownTask: Task<Void, Never>?
+    private var restarting = false
 
     let mic = MicRecorder()
     private var micURL: URL?
@@ -82,7 +83,9 @@ class AudioRecorder: NSObject {
     // Call this on app launch to trigger the TCC prompt once, before user hits record.
     func warmUpPermission() {
         Task {
-            _ = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            if (try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)) != nil {
+                Permissions.screenCaptureWorks = true
+            }
         }
         MicRecorder.warmUpPermission()
     }
@@ -212,6 +215,7 @@ class AudioRecorder: NSObject {
     private func beginCapture() async {
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            Permissions.screenCaptureWorks = true
             guard let display = content.displays.first else { throw err("No display") }
 
             let filter = SCContentFilter(display: display, excludingApplications: [], exceptingWindows: [])
@@ -343,11 +347,17 @@ class AudioRecorder: NSObject {
     }
 
     private func restartStream(why: String) {
-        guard isRecording, let filter = filter, let config = config else { return }
+        // One restart at a time: the watchdog and the silence check can both
+        // fire, and a second restart overwrote self.stream with its own, so
+        // the first new stream kept capturing with nothing left to stop it
+        // (the screen-recording indicator stayed on, Netflix went black).
+        guard isRecording, !restarting, let filter = filter, let config = config else { return }
+        restarting = true
         lastSampleAt = Date()
         cblog("AudioRecorder: restarting system audio (\(why))")
         let old = stream
         Task { [weak self] in
+            defer { self?.restarting = false }
             try? await old?.stopCapture()
             guard let self = self, self.isRecording else { return }
             do {

@@ -268,11 +268,18 @@ extension NSAlert {
 
 /// The macOS permissions Nikxel runs on, asked for from one bubble.
 enum Permissions {
+    /// Set when ScreenCaptureKit actually answered (launch warm-up or a
+    /// recording start). CGPreflightScreenCaptureAccess() can say no while
+    /// the grant works -- it's cached per process and stale after a rebuild --
+    /// and acting on that "no" reset a working grant, so people were asked
+    /// again and again with the switch already on in Settings.
+    static var screenCaptureWorks = false
+
     /// What's missing right now, as (label, TCC service).
     static var missing: [(String, String)] {
         var m: [(String, String)] = []
         if !AXIsProcessTrusted() { m.append(("Accessibility — typing animation, window titles", "Accessibility")) }
-        if !CGPreflightScreenCaptureAccess() { m.append(("Screen & audio recording — meeting capture", "ScreenCapture")) }
+        if !screenCaptureWorks && !CGPreflightScreenCaptureAccess() { m.append(("Screen & audio recording — meeting capture", "ScreenCapture")) }
         return m
     }
 
@@ -294,7 +301,8 @@ enum Permissions {
     static func request(_ services: [String]) {
         let id = Bundle.main.bundleIdentifier ?? "com.nikxel.Nikxel"
         // A grant that's working now is never reset: the check that raised the bubble can be a moment stale.
-        for s in services where !(s == "Accessibility" && AXIsProcessTrusted()) {
+        for s in services where !(s == "Accessibility" && AXIsProcessTrusted())
+                              && !(s == "ScreenCapture" && screenCaptureWorks) {
             let p = Process()
             p.launchPath = "/usr/bin/tccutil"
             p.arguments = ["reset", s, id]

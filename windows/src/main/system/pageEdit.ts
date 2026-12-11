@@ -8,6 +8,7 @@ import { favicon } from "../recording/markdown";
 import { NotePage } from "../recording/notePage";
 import { Transcriber } from "../recording/transcriber";
 import { wavHeader } from "../recording/wavWriter";
+import * as Attachments from "./attachments";
 import { CloudSync } from "./cloudSync";
 import * as Learning from "./learning";
 import * as NoteName from "./noteName";
@@ -70,13 +71,13 @@ export async function suggestName(page: string): Promise<string | null> {
 
 /// Runs the instruction against `page`'s summary. Resolves to the agent's
 /// one-line note on what changed.
-export async function apply(instruction: string, page: string): Promise<string> {
+export async function apply(instruction: string, page: string, files: string[] = []): Promise<string> {
   const md = stem(page) + ".md", transcriptPath = stem(page) + ".transcript.txt";
   const current = readText(md);
   if (!editable(page) || current === null) throw new Error("This summary can't be edited.");
   const transcript = readText(transcriptPath) ?? "";
   agent ??= new MOMGenerator();
-  const reply = parseReply(await agent.runPrompt(prompt(instruction, current, transcript), "summary-edit", "sonnet"));
+  const reply = parseReply(await agent.runPrompt(prompt(instruction, current, transcript, files.map((id) => Attachments.block(id)).filter(Boolean).join("\n\n")), "summary-edit", "sonnet"));
   if (!reply) throw new Error("The agent's reply wasn't a summary. Nothing changed.");
   reply.markdown = CloudSync.keepMeetingSources(current, reply.markdown);
   if (reply.markdown === current) return reply.note;
@@ -116,7 +117,7 @@ function save(markdown: string, md: string, page: string): void {
   writeAtomic(page, NotePage.html(markdown));
 }
 
-function prompt(instruction: string, summary: string, transcript: string): string {
+function prompt(instruction: string, summary: string, transcript: string, attached = ""): string {
   return `You are editing a summary Nikxel already wrote. Apply the user's instruction to the Markdown below and change nothing else: keep every heading, the section order and the formatting conventions exactly as they are. If the instruction renames a speaker, rename them everywhere in the summary.
 
 Instruction: ${instruction}
@@ -131,6 +132,7 @@ If you can't apply the instruction, give the NOTE and the Markdown unchanged.
 
 ===== SUMMARY (Markdown) =====
 ${summary}
+${attached ? `\n===== FILES THE USER ATTACHED (use them as the instruction says) =====\n${attached}\n` : ""}
 ${transcript ? `\n===== TRANSCRIPT (for reference only; do not output it) =====\n${transcript.slice(0, 120_000)}` : ""}`;
 }
 

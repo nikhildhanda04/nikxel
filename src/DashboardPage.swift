@@ -656,7 +656,7 @@ var nav = document.getElementById('nav'), main = document.getElementById('main')
 nav.addEventListener('scroll', function () { navFade(); }, { passive: true });
 window.addEventListener('resize', function () { navFade(); });
 var S = null, current = null, rows = [], tick = 0, libKind = 'meetings', libQuery = '';
-var taskView = 'mine', person = null, found = { q: '', list: [] };
+var taskView = 'mine', newTask = '', person = null, found = { q: '', list: [] };
 var pickFor = null; // the automation whose "Run on…" list is open
 var draft = null, making = false, makeText = '', makeError = '', suggesting = false, suggestions = null;
 var md = (function () {
@@ -941,7 +941,8 @@ var VIEWS = {
     var list = s.tasks.filter(function (t) { return taskView === 'done' ? t.done : !t.done && (taskView === 'all' || t.mine); });
     list.sort(function (a, b) { return a.meeting.date < b.meeting.date ? 1 : a.meeting.date > b.meeting.date ? -1 : a.n - b.n; });
     var mine = s.tasks.filter(function (t) { return t.mine && !t.done; }).length, open = s.tasks.filter(function (t) { return !t.done; }).length;
-    return '<div data-in><h1 class="display">Tasks</h1><p class="lead">Every action item from your meetings and notes, and every ask from your WhatsApp chats. Tick one here and it’s ticked in the summary too.</p></div>' +
+    return '<div data-in><h1 class="display">Tasks</h1><p class="lead">Every action item from your meetings and notes, every ask from your WhatsApp chats, and any task you add here. Tick one here and it’s ticked in the summary too.</p></div>' +
+      '<form class="field" id="taskf" data-in style="margin:0 0 16px"><input id="nt" type="text" placeholder="Add a task of your own…" aria-label="Add a task" autocomplete="off" value="' + esc(newTask) + '"><button class="btn primary" type="submit">Add</button></form>' +
       '<div class="tabs" data-in><div class="seg" role="tablist">' + [['mine', 'Yours', mine], ['all', 'Everyone’s', open], ['done', 'Done', s.tasks.length - open]].map(function (k) {
         return '<button type="button" role="tab" aria-checked="' + (k[0] === taskView) + '" data-taskview="' + k[0] + '">' + k[1] + '<span>' + k[2] + '</span></button>';
       }).join('') + '</div></div>' +
@@ -2742,6 +2743,14 @@ document.addEventListener('submit', function (e) {
     });
     return;
   }
+  if (e.target.id === 'taskf') {
+    e.preventDefault();
+    var tt = newTask.trim();
+    if (!tt) return;
+    newTask = ''; taskView = 'mine';
+    post({ type: 'addTask', text: tt });
+    return;
+  }
   if (e.target.id !== 'chatf') return;
   e.preventDefault();
   var ci = document.getElementById('ci'), text = ci.value.trim();
@@ -2753,6 +2762,7 @@ document.addEventListener('submit', function (e) {
 document.addEventListener('input', function (e) {
   if (e.target.dataset && e.target.dataset.draft && draft) { draft[e.target.dataset.draft] = e.target.value; return; }
   if (e.target.id === 'mk') { makeText = e.target.value; return; }
+  if (e.target.id === 'nt') { newTask = e.target.value; return; }
   if (e.target.id === 'np') { O.newProj = e.target.value; return; }
   if (e.target.id === 'ci') { chatDraft = e.target.value; syncChat(); return; }
   if (e.target.id !== 'q') return;

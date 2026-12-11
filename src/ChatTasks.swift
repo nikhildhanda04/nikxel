@@ -114,6 +114,35 @@ enum ChatTasks {
         return true
     }
 
+    /// "make a task to send Piyush the invoice" / "add a to-do: call Sam": adds it to the Tasks tab and says so.
+    /// nil when it isn't a request for one of Nikxel's own tasks: an ERP task ("create an ERP task", or any
+    /// "task" when the ERP is connected and neither Nikxel nor a to-do is named) is the ERP's.
+    static func localRequest(_ text: String, erpConnected: Bool) -> String? {
+        let lower = text.lowercased()
+        guard lower.range(of: #"\b(make|create|add|new|log|raise|set ?up|put)\b[^.?!\n]{0,40}\b(tasks?|to-?dos?)\b"#, options: .regularExpression) != nil,
+              !lower.contains("erp") else { return nil }
+        let own = lower.contains("nikxel") || lower.range(of: #"\bto-?dos?\b"#, options: .regularExpression) != nil
+        guard !erpConnected || own else { return nil }
+        guard let body = taskText(text) else {
+            return "What should the task say? Try “add a task to send Piyush the invoice by Friday”."
+        }
+        guard add(contact: "Nikxel · You", text: body) else { return "That's already in your Tasks: “\(body)”." }
+        DispatchQueue.main.async { DashboardWindowController.refresh() }
+        return "Added to your Tasks: “\(body)”."
+    }
+
+    /// What the task says in "make a task to X" / "add a to-do: X" (without a trailing "in Nikxel"); nil when it names none.
+    static func taskText(_ request: String) -> String? {
+        guard let m = request.range(of: #"\b(?:tasks?|to-?dos?)\b(?:\s+in\s+(?:the\s+)?nikxel(?:\s+only)?)?\s*(?:to|for|called|named|that|saying|[:\-–])\s*(.+)$"#,
+                                    options: [.regularExpression, .caseInsensitive]) else { return nil }
+        var t = String(request[m])
+        t = t.replacingOccurrences(of: #"^.*?\b(?:tasks?|to-?dos?)\b(?:\s+in\s+(?:the\s+)?nikxel(?:\s+only)?)?\s*(?:to|for|called|named|that|saying|[:\-–])\s*"#, with: "", options: [.regularExpression, .caseInsensitive])
+        t = t.replacingOccurrences(of: #"\s+(?:in|on)\s+(?:the\s+)?(?:nikxel|tasks?)(?:\s+(?:only|section|tab))*\s*[.!]?$"#, with: "", options: [.regularExpression, .caseInsensitive])
+        t = t.trimmingCharacters(in: CharacterSet(charactersIn: " .!\"“”"))
+        guard t.count >= 3 else { return nil }
+        return String(t.prefix(200)).prefix(1).uppercased() + t.prefix(200).dropFirst()
+    }
+
     /// For the Tasks tab, shaped like a meeting's action item: "chat:<id>" stands where the .md would be.
     static func dicts() -> [[String: Any]] {
         let f = DateFormatter()

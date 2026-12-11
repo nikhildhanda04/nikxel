@@ -332,6 +332,13 @@ function handle(m: Record<string, any>): void {   // eslint-disable-line @typesc
       push();
       break;
     }
+    case "addTask": {
+      // A task typed into the Tasks tab.
+      const text = typeof m.text === "string" ? m.text.trim() : "";
+      if (text) ChatTasks.add("Nikxel · You", text.slice(0, 200));
+      push();
+      break;
+    }
     case "task":
       if (typeof m.md === "string" && m.md.startsWith("chat:")) ChatTasks.setDone(m.md.slice(5), !!m.done);
       else if (typeof m.md === "string" && typeof m.n === "number") tickItem(m.md, m.n, !!m.done);

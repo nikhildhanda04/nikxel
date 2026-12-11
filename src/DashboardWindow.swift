@@ -213,6 +213,14 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
         alert.beginSheetModal(for: window) { completionHandler($0 == .alertFirstButtonReturn) }
     }
 
+    /// macOS ends a web view's page process under memory pressure or after sleep, and the window is left
+    /// blank white until the page is loaded again.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        cblog("Dashboard: the page's process ended — reloading it")
+        pageLoaded = false
+        webView.loadHTMLString(DashboardPage.html, baseURL: nil)
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         pageLoaded = true
         if let json = PageAssets.json(PageAssets.spriteRows()) { web.evaluateJavaScript("nx.frames(\(json))") }
@@ -299,6 +307,12 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate, WKS
             chat?.stopMic()
             chat = nil
             startChat()
+        case "addTask":
+            // A task typed into the Tasks tab.
+            if let text = (body["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+                ChatTasks.add(contact: "Nikxel · You", text: String(text.prefix(200)))
+            }
+            push()
         case "task":
             // A meeting's action item, ticked in the Tasks list or a person's page.
             if let path = body["md"] as? String, path.hasPrefix("chat:") { ChatTasks.setDone(String(path.dropFirst(5)), done: body["done"] as? Bool ?? false) }

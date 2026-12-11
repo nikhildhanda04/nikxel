@@ -225,6 +225,15 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             // After the avatar's puff, so the bubble has somewhere to land.
             // Before the tour, the tour's end asks instead.
             if NikxelSettings.tourDone { DispatchQueue.main.asyncAfter(deadline: .now() + 4) { Permissions.offer() } }
+            // A failed update put the old build back and reopened it; say why instead of nothing.
+            if let failed = Updater.lastFailure() {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+                    self?.presentCard(icon: "⚠️", title: "The last update didn't finish",
+                                      lines: failed.components(separatedBy: "\n") + ["Tap to open the update log."],
+                                      kind: .warning, lifetime: 60,
+                                      action: { NSWorkspace.shared.open(Updater.logURL) })
+                }
+            }
             maybeAskRole()
             // Once, for anyone who set up before the tour existed: the menus moved into the Nikxel window.
             DispatchQueue.main.asyncAfter(deadline: .now() + 10) { CoachTour.startIfNew() }
@@ -639,6 +648,14 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             .appendingPathComponent("Documents/nikxel/daily", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         NSWorkspace.shared.open(dir)
+    }
+
+    /// A click on Nikxel's Dock icon (or opening the app again) opens its window; the avatar's own window
+    /// is always on screen, so macOS never opens one by itself.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard NikxelSettings.onboardingCompleted else { return true }
+        DashboardWindowController.show()
+        return false
     }
 
     @objc func handleWake() {

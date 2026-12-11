@@ -32,7 +32,7 @@ enum PageEdit {
 
     /// Runs the instruction against `page`'s summary. Returns the agent's
     /// one-line note on what changed. Slow (an agent run): call off main.
-    static func apply(_ instruction: String, to page: URL) throws -> String {
+    static func apply(_ instruction: String, to page: URL, files: [String] = []) throws -> String {
         let md = page.deletingPathExtension().appendingPathExtension("md")
         let transcriptURL = page.deletingPathExtension().appendingPathExtension("transcript.txt")
         guard editable(page), let current = try? String(contentsOf: md, encoding: .utf8) else {
@@ -48,7 +48,8 @@ enum PageEdit {
         #if NIKXEL_PRIVATE
         extra = PrivateEdits.numbersPrompt(md: md, page: page)
         #endif
-        let out = try agent.runPrompt(extra + prompt(instruction, current, transcript), kind: "summary-edit", claudeModel: "sonnet")
+        let attached = files.compactMap { Attachments.block($0) }.joined(separator: "\n\n")
+        let out = try agent.runPrompt(extra + prompt(instruction, current, transcript, attached), kind: "summary-edit", claudeModel: "sonnet")
         guard let split = out.range(of: "\n---\n") else { throw edit("The agent's reply wasn't a summary. Nothing changed.") }
         let head = out[..<split.lowerBound]
         var updated = CloudSync.keepMeetingSources(from: current, in: String(out[split.upperBound...])
@@ -132,7 +133,7 @@ enum PageEdit {
         NSError(domain: "Nikxel", code: 1, userInfo: [NSLocalizedDescriptionKey: s])
     }
 
-    private static func prompt(_ instruction: String, _ summary: String, _ transcript: String) -> String {
+    private static func prompt(_ instruction: String, _ summary: String, _ transcript: String, _ attached: String = "") -> String {
         """
         You are editing a summary Nikxel already wrote. Apply the user's instruction to the Markdown below and change nothing else: keep every heading, the section order and the formatting conventions exactly as they are. If the instruction renames a speaker, rename them everywhere in the summary.
 
@@ -148,6 +149,7 @@ enum PageEdit {
 
         ===== SUMMARY (Markdown) =====
         \(summary)
+        \(attached.isEmpty ? "" : "\n===== FILES THE USER ATTACHED (use them as the instruction says) =====\n\(attached)\n")
         \(transcript.isEmpty ? "" : "\n===== TRANSCRIPT (for reference only; do not output it) =====\n\(transcript.prefix(120_000))")
         """
     }

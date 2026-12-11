@@ -228,6 +228,25 @@ enum Updater {
         return (task.terminationStatus == 0, out)
     }
 
+    /// The last update run's failure, once, so Nikxel can say it when it's back: a failed run
+    /// restores the old build and reopens it, which otherwise just looks like the update
+    /// didn't happen. Marks the log so it isn't told twice. Nil when it worked.
+    /// Mirrors lastFailure in windows/src/main/system/updater.ts.
+    static func lastFailure(log: URL = logURL) -> String? {
+        guard let text = try? String(contentsOf: log, encoding: .utf8),
+              let start = text.range(of: "update started", options: .backwards) else { return nil }
+        let run = text[start.lowerBound...]
+        if run.contains("=== update complete") || run.contains("=== failure shown") { return nil }
+        if let h = try? FileHandle(forWritingTo: log) { h.seekToEndOfFile(); h.write(Data("=== failure shown\n".utf8)); try? h.close() }
+        let lines = run.split(whereSeparator: \.isNewline).map(String.init)
+        let said = lines.filter { $0.hasPrefix("--- ") && !$0.hasPrefix("--- before") && !$0.hasPrefix("--- after") && !$0.hasPrefix("--- restored") }
+            .first { $0.range(of: #"fail|couldn't|didn't"#, options: [.regularExpression, .caseInsensitive]) != nil && !$0.contains("restoring") }
+            ?? "--- The update stopped part way."
+        // git's or the compiler's own words, when there are some.
+        let why = lines.first { $0.hasPrefix("fatal:") || $0.hasPrefix("error:") || $0.contains(": error:") }
+        return String(said.dropFirst(4)) + (why.map { "\n" + String($0.prefix(160)) } ?? "")
+    }
+
     // MARK: - Updating
 
     /// Hands the update to a detached script and quits. Returns false if the
@@ -274,9 +293,9 @@ enum Updater {
         done
 
         echo "--- before: $(git log --oneline -1)"
-        git pull --ff-only || restore
+        git pull --ff-only || { echo "--- couldn't download the new version (git pull failed)"; restore; }
         echo "--- after:  $(git log --oneline -1)"
-        ./build.sh || restore
+        ./build.sh || { echo "--- the new version didn't build"; restore; }
 
         rm -rf "$BACKUP"
         echo "=== update complete"
@@ -297,6 +316,10 @@ enum Updater {
     private static func stageRelease(_ zip: URL) -> String? {
         let app = Bundle.main.bundleURL.resolvingSymlinksInPath()
         let folder = app.deletingLastPathComponent()
+        // Opened straight from Downloads or the .dmg, macOS runs a read-only copy (App Translocation).
+        if app.path.contains("/AppTranslocation/") || app.path.hasPrefix("/Volumes/") {
+            return "Nikxel is running from Downloads or the disk image, where it can't update itself. Drag Nikxel into Applications, open it from there, then update."
+        }
         guard FileManager.default.isWritableFile(atPath: folder.path) else {
             return "Nikxel can't replace itself in \(folder.path). Download the new version from GitHub instead."
         }

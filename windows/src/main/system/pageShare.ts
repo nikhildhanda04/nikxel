@@ -1,4 +1,4 @@
-import { clipboard } from "electron";
+import { app, clipboard, dialog } from "electron";
 import * as crypto from "crypto";
 import * as fs from "fs";
 import * as http from "http";
@@ -11,6 +11,7 @@ import { TourCoach } from "./tourCoach";
 import { ChatbotEngine } from "../whatsapp/chatbotEngine";
 import { ChromeWhatsApp } from "../whatsapp/chromeWhatsApp";
 import * as PageEdit from "./pageEdit";
+import * as Attachments from "./attachments";
 import * as ERP from "./erp";
 import { NotePage } from "../recording/notePage";
 import { DayPage } from "./dayPage";
@@ -49,7 +50,7 @@ function token(): string {
 /// `editable` adds the "tell Nikxel what to change" chat bar (PageEdit).
 /// The inline chat bar docked at the bottom of an editable summary (replaces
 /// the old Edit window). Same markup as chatBar in PageShare.swift.
-const chatBar = String.raw`<div id="nx-chat"><div class="nxc-log" hidden><div class="nxc-head"><button type="button" class="nxc-undo" title="Undo the last change">↺ Undo</button><button type="button" class="nxc-clear" title="Clear the chat">Clear</button></div><div class="nxc-msgs"></div></div><form class="nxc-form"><button type="button" class="nxc-mic" title="Speak" aria-label="Speak"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5"/></svg></button><input class="nxc-in" placeholder="Tell Nikxel what to change…" autocomplete="off"><button class="nxc-send" title="Send" aria-label="Send">↑</button></form></div>`;
+const chatBar = String.raw`<div id="nx-chat"><div class="nxc-log" hidden><div class="nxc-head"><button type="button" class="nxc-undo" title="Undo the last change">↺ Undo</button><button type="button" class="nxc-clear" title="Clear the chat">Clear</button></div><div class="nxc-msgs"></div></div><form class="nxc-form"><button type="button" class="nxc-att" title="Attach a document or image" aria-label="Attach a file"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button><button type="button" class="nxc-mic" title="Speak" aria-label="Speak"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5"/></svg></button><input class="nxc-in" placeholder="Tell Nikxel what to change…" autocomplete="off"><button class="nxc-send" title="Send" aria-label="Send">↑</button></form></div>`;
 
 export function widget(editable: boolean): string {
   return widgetTemplate.replace("__NIKXEL_TOKEN__", token())
@@ -107,7 +108,14 @@ export async function handle(url: URL): Promise<Record<string, unknown>> {
         return { note: ok ? "Undone — back to before the last change." : "Nothing to undo." };
       }
       if (!q("text")?.trim()) return { error: "Nothing to change." };
-      try { return { note: await PageEdit.apply(q("text")!, file) }; } catch (e) { return { error: (e as Error).message }; }
+      try { return { note: await PageEdit.apply(q("text")!, file, (q("files") ?? "").split(",").filter(Boolean)) }; } catch (e) { return { error: (e as Error).message }; }
+    case "/attach": {
+      // The chat bar's +: a file picker here (the bridge can't carry the bytes), read like the main chat's files.
+      if (!PageEdit.editable(file)) return { error: "This summary can't be edited." };
+      app.focus({ steal: true });
+      const r = await dialog.showOpenDialog({ properties: ["openFile", "multiSelections"], message: "Give Nikxel a document or image to use for this summary" });
+      return { files: r.canceled ? [] : r.filePaths.map(Attachments.addFile) };
+    }
     case "/mic":
       // ponytail: the page runs in the user's browser and this server is GET-only, so
       // Windows has no way to hear it yet; record in a hidden window if people ask for it.
@@ -297,7 +305,7 @@ function migrateWidgets(): void {
       if (e.isDirectory()) { walk(full); continue; }
       if (!e.name.toLowerCase().endsWith(".html")) continue;
       const html = readText(full);
-      if (!html || !html.includes("<!--nikxel-share-->") || html.includes("<!--nxw:8-->")) continue;
+      if (!html || !html.includes("<!--nikxel-share-->") || html.includes("<!--nxw:9-->")) continue;
       const block = widget(html.includes("nx-edit") || html.includes("nx-chat"));
       // Replacer function so "$1" inside the block isn't treated specially.
       const out = html.replace(/<!--nikxel-share-->[\s\S]*?<!--\/nikxel-share-->/, () => block);
@@ -344,7 +352,7 @@ function allowedFile(p: string | null): string | null {
 // MARK: - The button
 
 /// Same markup as src/PageShare.swift.
-const widgetTemplate = String.raw`<!--nikxel-share--><!--nxw:8--><p id="nx-local" style="margin:40px auto 24px;max-width:720px;padding:0 24px;text-align:center;font:13px/1.5 system-ui,-apple-system,'Segoe UI',sans-serif;color:#8a8a8e">🔒 Saved only on this computer. Nothing here leaves it unless you push or share it.</p><div id="nx-share"><button class="nx-btn nx-sharebtn" type="button">Share</button><div class="nx-pop" hidden>
+const widgetTemplate = String.raw`<!--nikxel-share--><!--nxw:9--><p id="nx-local" style="margin:40px auto 24px;max-width:720px;padding:0 24px;text-align:center;font:13px/1.5 system-ui,-apple-system,'Segoe UI',sans-serif;color:#8a8a8e">🔒 Saved only on this computer. Nothing here leaves it unless you push or share it.</p><div id="nx-share"><button class="nx-btn nx-sharebtn" type="button">Share</button><div class="nx-pop" hidden>
 <button class="nx-copy" type="button">Copy link</button><div class="nx-or">or send on WhatsApp to</div>
 <input class="nx-q" placeholder="Search a chat or contact"><div class="nx-list"></div><div class="nx-msg"></div></div></div>
 __NIKXEL_CHAT__
@@ -363,9 +371,9 @@ __NIKXEL_CHAT__
 #nx-chat .nxc-bot{align-self:flex-start;background:rgba(0,0,0,.06);color:#1d1d1f;border-bottom-left-radius:5px}
 #nx-chat .nxc-form{display:flex;align-items:center;gap:4px;padding:5px 5px 5px 8px;background:rgba(255,255,255,.58);-webkit-backdrop-filter:blur(20px) saturate(1.7);backdrop-filter:blur(20px) saturate(1.7);border:1px solid rgba(0,0,0,.1);border-radius:999px;box-shadow:0 8px 30px rgba(0,0,0,.16)}
 #nx-chat .nxc-in{flex:1;min-width:0;border:0;outline:0;background:transparent;font:inherit;color:#1d1d1f;padding:9px 6px}
-#nx-chat .nxc-mic,#nx-chat .nxc-send{width:34px;height:34px;border:0;border-radius:50%;cursor:pointer;flex:none;display:grid;place-items:center}
-#nx-chat .nxc-mic{background:transparent;color:#6e6e73}
-#nx-chat .nxc-mic:hover{background:rgba(0,0,0,.08)}
+#nx-chat .nxc-att,#nx-chat .nxc-mic,#nx-chat .nxc-send{width:34px;height:34px;border:0;border-radius:50%;cursor:pointer;flex:none;display:grid;place-items:center}
+#nx-chat .nxc-att,#nx-chat .nxc-mic{background:transparent;color:#6e6e73}
+#nx-chat .nxc-att:hover,#nx-chat .nxc-mic:hover{background:rgba(0,0,0,.08)}
 #nx-chat .nxc-mic.rec{background:#ff3b30;color:#fff;animation:nxc-pulse 1.3s infinite}
 #nx-chat .nxc-send{background:#5e5ce6;color:#fff;font:17px/1 system-ui}
 #nx-chat .nxc-send:disabled{opacity:.5;cursor:default}
@@ -379,8 +387,8 @@ body.nx-has-chat{padding-bottom:104px}
 #nx-chat .nxc-bot{background:rgba(255,255,255,.12);color:#f5f5f7}
 #nx-chat .nxc-form{background:rgba(36,36,40,.55);border-color:rgba(255,255,255,.14)}
 #nx-chat .nxc-in{color:#f5f5f7}
-#nx-chat .nxc-mic{color:#a0a0a8}
-#nx-chat .nxc-mic:hover{background:rgba(255,255,255,.1)}
+#nx-chat .nxc-att,#nx-chat .nxc-mic{color:#a0a0a8}
+#nx-chat .nxc-att:hover,#nx-chat .nxc-mic:hover{background:rgba(255,255,255,.1)}
 }
 @media print{#nx-chat{display:none}}
 #nx-share .nx-pop{position:absolute;right:0;bottom:52px;width:290px;background:#fff;border-radius:14px;padding:12px;box-shadow:0 10px 40px rgba(0,0,0,.22)}
@@ -482,19 +490,33 @@ li.task .nx-assign.done{background:#34c759;opacity:1}
     };
     var cstore = function (role, text) { try { var a = JSON.parse(sessionStorage.getItem(LK) || "[]"); a.push([role, text]); sessionStorage.setItem(LK, JSON.stringify(a.slice(-20))); } catch (e) {} };
     try { JSON.parse(sessionStorage.getItem(LK) || "[]").forEach(function (m) { cbubble(m[0], m[1]); }); } catch (e) {}
-    var cbusy = false, rec = false;
-    var csync = function () { csend.disabled = cbusy || !cin.value.trim(); cin.disabled = cbusy; cmic.disabled = cbusy; };
+    var cbusy = false, rec = false, cfiles = [], catt = chat.querySelector(".nxc-att");
+    var csync = function () { csend.disabled = cbusy || (!cin.value.trim() && !cfiles.length); cin.disabled = cbusy; cmic.disabled = cbusy; if (catt) catt.disabled = cbusy; };
     var creload = function () { setTimeout(function () { location.reload(); }, 600); };
     var crun = function (text) {
       cbubble("me", text); cstore("me", text);
       var w = cbubble("bot", "…"); cbusy = true; csync();
-      call("edit", { text: text }).then(function (r) {
+      var ids = cfiles.map(function (f) { return f.id; }).join(","); cfiles = [];
+      call("edit", ids ? { text: text, files: ids } : { text: text }).then(function (r) {
         var note = (r && (r.note || r.error)) || "Something went wrong.";
         w.textContent = note; cstore("bot", note); cbusy = false; csync();
         if (r && r.note) creload();   // applied — reload to show it; the log survives in sessionStorage
       });
     };
-    chat.querySelector(".nxc-form").onsubmit = function (e) { e.preventDefault(); var t = cin.value.trim(); if (!t || cbusy) return; cin.value = ""; csync(); crun(t); };
+    // Files go with the next message; the summary agent reads their text.
+    if (catt) catt.onclick = function () {
+      if (cbusy) return; cbusy = true; csync();
+      call("attach").then(function (r) {
+        cbusy = false;
+        ((r && r.files) || []).forEach(function (f) {
+          if (f.id) { cfiles.push(f); cbubble("bot", "Attached " + f.name + ". Say what to do with it, or just send."); }
+          else if (f.error) cbubble("bot", f.error);
+        });
+        if (r && r.error) cbubble("bot", r.error);
+        csync(); cin.focus();
+      });
+    };
+    chat.querySelector(".nxc-form").onsubmit = function (e) { e.preventDefault(); var t = cin.value.trim() || (cfiles.length ? "Update the summary with what I attached." : ""); if (!t || cbusy) return; cin.value = ""; csync(); crun(t); };
     cin.oninput = csync;
     cundo.onclick = function () {
       if (cbusy) return; cbusy = true; csync();

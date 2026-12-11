@@ -11,6 +11,7 @@ import * as ChatLog from "./chatLog";
 import * as WorkApps from "./workApps";
 import { CloudSync } from "./cloudSync";
 import * as ERP from "./erp";
+import * as ChatTasks from "../whatsapp/chatTasks";
 import { looksLikeReminder } from "./automation";
 import { Automations } from "./automations";
 import * as Attachments from "./attachments";
@@ -157,6 +158,8 @@ export class ChatSession {
     // meeting/WhatsApp/project context, then opens it to review.
     // "move my tasks to In Progress": listed first, moved on a yes.
     if (!automation) { const mv = await this.handleMove(text, context, today); if (mv !== null) return finish(mv, true); }
+    // Not an ERP task (none connected, or "to-do" / "in Nikxel" said): it goes in the Tasks tab.
+    if (!automation) { const own = ChatTasks.localRequest(text, ERP.isConnected()); if (own !== null) return finish(own, true); }
     if (ERP.looksLikeTaskRequest(text)) return finish(await ChatSession.makeERPTask(text, context, today, this.agent), true);
     try {
       // An automation writes more (an SOP, a follow-up email) and nobody's waiting on it.

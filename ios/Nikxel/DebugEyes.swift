@@ -6,7 +6,7 @@ import UIKit
 /// iPhone from the Mac. Every 2 s the app's own window is saved to
 /// Documents/nikxel/eyes.png, and Documents/nikxel/eyes-cmd.txt is read for one
 /// command: `tab home|library|chat|today|settings`, `setup`, `selftest`, `note`,
-/// `dismiss`, `chat <message>`, `float`, `server <url>`, `pairorg <code>`, `org [home|projects|project|shared]` (project opens the first one; send it with the sheet already open), `dayreview`, `gsignin [org name]`, `api METHOD path [json]`, `share`, `signout`.
+/// `dismiss`, `chat <message>`, `float`, `server <url>`, `pairorg <code>`, `org [home|projects|project|shared]` (project opens the first one; send it with the sheet already open), `dayreview`, `gsignin [org name]`, `api METHOD path [json]`, `share`, `notesample`, `rename <name>`, `pdf`, `gtask`, `senddayskip`, `sendpast <yyyy-MM-dd>`, `unshare <project> <meeting>`, `deleteday [date]`, `signout`.
 @MainActor
 enum DebugEyes {
     private static var lastCmd = ""
@@ -94,7 +94,19 @@ enum DebugEyes {
                 }
                 try? out.write(to: Paths.root.appendingPathComponent("eyes-log.txt"), atomically: true, encoding: .utf8)
             }
-        case "signout": Account.shared.signOut()
+        case "notesample", "rename", "pdf", "gtask", "senddayskip", "sendpast", "unshare", "deleteday":
+            Task { log(await feature(parts[0], parts.count > 1 ? parts[1] : "")) }
+        case "signout":   // as Settings › Sign out: the server drops this iPhone's token, then the iPhone forgets it
+            Task {
+                let before = await Account.shared.call("GET", "/api/device/projects")?.status ?? 0
+                let token = Keychain.get("nikxelDeviceToken")
+                await Account.shared.logOut()
+                // The old token, tried once more: the server should refuse it now.
+                var req = URLRequest(url: URL(string: Account.server + "/api/device/projects")!)
+                req.setValue("Bearer \(token ?? "")", forHTTPHeaderField: "Authorization")
+                let after = ((try? await URLSession.shared.data(for: req))?.1 as? HTTPURLResponse)?.statusCode ?? 0
+                log("signed out; before \(before), old token now \(after), signedIn=\(Account.shared.signedIn)")
+            }
         case "dayreview": // dayreview: writes today's Day in review, as Today's button does
             Task {
                 do { _ = try await DayReview.write(); app.say(Bubble(kind: .ready, icon: "sun.max", title: "Day review written")) }
@@ -107,6 +119,61 @@ enum DebugEyes {
                 app.say(Bubble(kind: e == nil ? .ready : .failure, icon: "paperplane", title: e ?? "Day sent"))
             }
         default: break
+        }
+    }
+
+    private static func log(_ s: String) {
+        try? s.write(to: Paths.root.appendingPathComponent("eyes-log.txt"), atomically: true, encoding: .utf8)
+        AppModel.shared.say(Bubble(kind: .ready, icon: "ant", title: String(s.prefix(80))))
+    }
+
+    /// One feature run the way its button runs it; the outcome as text for eyes-log.txt.
+    private static func feature(_ name: String, _ arg: String) async -> String {
+        let lib = Library.shared
+        let meeting = lib.notes.first { $0.mode == .meeting }
+        let today = DayReview.dayFormatter.string(from: Date())
+        switch name {
+        case "notesample":   // Documents/selftest.m4a through Notes mode, kept in the Library
+            let sample = Paths.documents.appendingPathComponent("selftest.m4a")
+            let stamp = Paths.stampFormatter.string(from: Date())
+            let job = Job(stamp: stamp, mode: .notes, startedAt: Date(), duration: AppModel.audioDuration(sample), stage: .transcribing)
+            try? FileManager.default.copyItem(at: sample, to: job.audioURL)
+            lib.upsert(job)
+            await AppModel.shared.process(job)
+            lib.reload()
+            if let j = lib.jobs.first(where: { $0.id == stamp }) { return "FAIL: \(j.error ?? "still a job")" }
+            guard let n = lib.notes.first(where: { NoteName.stamp($0.stem) == stamp }) else { return "FAIL: no note" }
+            return "mode=\(n.mode) title=\(n.title)\n\(n.markdown.prefix(700))"
+        case "rename":
+            guard let n = meeting else { return "FAIL: no meeting" }
+            do { let r = try lib.rename(n, to: arg); lib.reload(); return "renamed to \(r?.title ?? "nil"), file \(r?.url.lastPathComponent ?? "")" }
+            catch { return "FAIL: \(error.localizedDescription)" }
+        case "pdf":
+            guard let n = meeting, let u = PDFExport.make(n), let d = try? Data(contentsOf: u) else { return "FAIL: no pdf" }
+            return "pdf \(u.lastPathComponent) \(d.count) bytes, starts \(String(decoding: d.prefix(5), as: UTF8.self)), markdown file \(n.url.lastPathComponent)"
+        case "gtask":        // the first open action item, as the Google sheet sends it
+            guard let n = meeting, let t = n.actionItems.first(where: { !$0.done }) else { return "FAIL: no open item" }
+            do {
+                try await Google.shared.addTask(t, source: n.title); Synced.mark(n, t.id)
+                return "sent \(t.task); marked=\(Synced.has(n, t.id))"
+            } catch { return "FAIL: \(error.localizedDescription)" }
+        case "senddayskip":  // today's day with its first item unticked
+            guard let md = DayReview.existing(for: Date()) else { return "FAIL: no review" }
+            let (_, items) = DaySend.items(md)
+            guard let first = items.first else { return "FAIL: no items" }
+            let e = await DaySend.send(date: today, md: md, skip: [first.id])
+            let sent = DaySend.sent(today)
+            return (e ?? "Day sent") + "; skipped \(first.what); record skip=\(sent?.skip.sorted() ?? []) at \(sent?.sentAt.description ?? "-")"
+        case "sendpast":     // an earlier day's review, as Past days' Send does
+            guard let d = DayReview.dayFormatter.date(from: arg), let md = DayReview.existing(for: d) else { return "FAIL: no review for \(arg)" }
+            return await DaySend.send(date: arg, md: md, skip: []) ?? "Sent \(arg)"
+        case "unshare":      // unshare <project id> <meeting id>
+            let a = arg.split(separator: " ").map(String.init)
+            guard a.count == 2 else { return "FAIL: unshare <project> <meeting>" }
+            return await Org.shared.unshare(project: a[0], meeting: a[1]) ? "Unshared" : "FAIL: \(Org.shared.note ?? "")"
+        case "deleteday":
+            return await Org.shared.deleteDay(arg.isEmpty ? today : arg) ? "Deleted \(arg.isEmpty ? today : arg); sent record \(DaySend.sent(arg.isEmpty ? today : arg) == nil ? "gone" : "kept")" : "FAIL: \(Org.shared.note ?? "")"
+        default: return "?"
         }
     }
 }

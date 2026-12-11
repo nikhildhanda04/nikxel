@@ -1193,6 +1193,7 @@ VIEWS['orgs'] = function (s) {
       return '<button type="button" class="orgcard" data-orgopen="' + esc(p.id) + '">' + wsAvatar(p) + '<span><b>' + esc(p.title) + '</b><small>' +
         (p.signedOut ? 'Signed out · sign in again inside' : esc(p.google || 'No email picked')) + '</small></span></button>';
     }).join('') + '</div></section>' +
+    phoneConnect() +
     group('Another organization', row('Join or create an organization', 'Another company, or one you’re in with a different email.', '<button type="button" class="btn" data-prof="new">Join or create…</button>'));
 };
 function wsAdd(extra) {
@@ -1253,7 +1254,7 @@ function profSubmit(form) {
 }
 VIEWS['workspace-new'] = function (s) {
   var pr = s.profiles || { profiles: [], accounts: [], erps: [] }, busy = W.busy ? ' disabled' : '';
-  var out = '<div data-in><h1 class="display">Join or create an organization</h1><p class="lead">Pick the email you’re in it with, then the organization. It joins the list under Organization, with its own sign-in and ERP. ' + WS_SWITCH + '</p></div>' +
+  var out = '<div data-in><h1 class="display">Join or create an organization</h1><p class="lead">Pick the email you’re in it with, then the organization. It joins the list under Organization, with its own sign-in and ERP. ' + WS_SWITCH + '</p></div>' + phoneConnect() +
     (W.note ? '<p class="note-line" role="status">' + esc(W.note) + '</p>' : '') +
     group('1. Which email?', pr.accounts.map(function (a) {
       return row(esc(a), wsUse('google', a) ? 'Used in ' + wsUse('google', a) + '.' : 'Not in a workspace here yet.',
@@ -1756,6 +1757,7 @@ VIEWS['org-home'] = function () {
     var sh = O.shared || { meetings: [], days: [] };
     return orgHead(esc(O.org.name), 'You’re ' + (O.me.role === 'owner' ? 'the owner' : esc(aRole(O.me.role))) + ' here. This side of Nikxel is shared: what you see comes from your team, and what you send here leaves your computer.') +
       '<div class="orgstats" data-in><div class="card"><b>' + O.members.length + '</b><small>people</small></div><div class="card"><b>' + mine.length + '</b><small>your projects</small></div><div class="card"><b>' + (sh.meetings.length + sh.days.length) + '</b><small>things you’ve shared</small></div></div>' +
+      phoneConnect() +
       '<section class="group" data-in><h2>What can leave your computer</h2><div class="card"><ul class="rules">' +
         '<li>A meeting’s minutes, without the client summary, to one project, when you click Send.</li>' +
         '<li>Your day’s work summary, after you cross out anything you’d rather keep.</li>' +
@@ -1838,6 +1840,17 @@ VIEWS['org-shared'] = function () {
   });
 };
 // In an organization's settings: the email you're in it as (where its tasks, events and emails go) and its ERP.
+// "Connect your phone": a code for Nikxel on iPhone or Android, so the phone joins this same account
+// and organization without a Google sign-in (or a second account). Codes last 10 minutes, one use.
+function phoneConnect() {
+  if (!S || !S.status || !S.status.dashboard) return '';
+  var c = O.phoneCode, live = c && Date.now() - c.at < 10 * 60 * 1000;
+  var btn2 = '<button type="button" class="btn' + (live ? '' : ' primary') + '" data-org="phonecode">' + (live ? 'New code' : 'Show a code') + '</button>';
+  return group('Connect your phone', live
+    ? row('<span style="font-size:28px;letter-spacing:6px">' + esc(c.code) + '</span>',
+        'On the phone: Nikxel › Settings › Nikxel account › Use a code from my computer, then type this. It works once, for 10 minutes.', btn2)
+    : row('Nikxel on iPhone or Android', 'Use it with this same account and organization. No new account, no Google sign-in.' + (O.phoneErr ? ' ' + esc(O.phoneErr) : ''), btn2));
+}
 function orgSelf() {
   var cur = S.profiles && profile(S.profiles.active);
   if (!cur) return '';
@@ -1900,6 +1913,12 @@ function orgClick(t) {
   if (a === 'closeproj') { O.open = null; return orgRedraw(); }
   if (a === 'unshare') { if (!confirm('Unshare this? It’s deleted from the server for everyone on the project.')) return; return orgDo(orgCall('DELETE', '/api/projects/' + encodeURIComponent(t.dataset.proj) + '/meetings/' + encodeURIComponent(id)), 'Unshared.'); }
   if (a === 'unday') { if (!confirm('Delete your day summary for ' + day(id) + ' from the server?')) return; return orgDo(orgCall('DELETE', '/api/summaries/mine/' + id), 'Deleted.'); }
+  if (a === 'phonecode') {
+    return orgCall('GET', '/api/pairing-code').then(function (r) {
+      if (ok(r) && r.data && r.data.code) { O.phoneCode = { code: r.data.code, at: Date.now() }; O.phoneErr = ''; } else O.phoneErr = orgErr(r);
+      if (!(S && S.editor)) show(current, false);
+    });
+  }
   if (a === 'disconnect') { if (!confirm('Remove ' + O.org.name + ' from this computer? You stay in it; nothing more is shared from here until you sign in again.')) return; O.loaded = false; return post({ type: 'orgDisconnect' }); }
   if (a === 'projout') {
     var pid = t.dataset.proj;

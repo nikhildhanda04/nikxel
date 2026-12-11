@@ -18,6 +18,9 @@ the first time someone opens Nikxel after updating (and again from Show me).
 
 ## 2026-12-11
 
+### Updating shows it's working
+When you update, the "Updating…" card now stays up until Nikxel closes. On Windows an installing window with a progress bar shows while it swaps in the new version, and on the Mac a notification says Nikxel is updating and again when it's back.
+
 ### Recordings stop when the call does
 A recording Nikxel started for a call, by itself or after you said Record, now stops about 20 seconds after the call ends. Sending a WhatsApp voice note no longer leaves Nikxel recording for hours. Closing the lid or putting the computer to sleep stops any recording too.
 

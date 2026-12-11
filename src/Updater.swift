@@ -326,6 +326,7 @@ enum Updater {
         exec >> "\(logURL.path)" 2>&1
         echo ""
         echo "=== release update started $(date)"
+        osascript -e 'display notification "Nikxel is updating and will reopen in a moment." with title "Nikxel"' 2>/dev/null
         for i in {1..60}; do
             kill -0 \(ProcessInfo.processInfo.processIdentifier) 2>/dev/null || break
             sleep 0.5
@@ -339,6 +340,7 @@ enum Updater {
             mv "\(dir.path)/previous.app" "\(app.path)"
         fi
         open "\(app.path)"
+        osascript -e 'display notification "Nikxel is updated and running again." with title "Nikxel"' 2>/dev/null
         rm -rf "\(dir.path)"
         """
         return launch(script) ? nil : "Nikxel couldn't write its update script."

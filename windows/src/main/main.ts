@@ -752,7 +752,7 @@ class NikxelApp {
   private startUpdate(status: UpdateStatus): void {
     if (status.release) {
       this.presentCard({ icon: "⬇️", title: "Updating…",
-        lines: ["Downloading the new version.", "Nikxel restarts by itself when it's ready."], kind: "info", lifetime: 10 });
+        lines: ["Downloading the new version.", "Nikxel closes, shows an installing window, and reopens by itself."], kind: "info", lifetime: Infinity });
       ReleaseUpdater.install(message => this.presentCard({ icon: "⚠️", title: "Couldn't update",
         lines: [message.slice(0, 160)], kind: "error", lifetime: 30 }));
       return;

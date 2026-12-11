@@ -1129,8 +1129,8 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private func startUpdate(_ status: Updater.Status) {
         if let zip = status.release {
             presentCard(icon: "⬇️", title: "Updating…",
-                        lines: ["Downloading the new version.", "Nikxel restarts by itself when it's ready."],
-                        kind: .info, lifetime: 10)
+                        lines: ["Downloading the new version.", "Nikxel closes for a few seconds and reopens by itself."],
+                        kind: .info, lifetime: .infinity)
             Updater.installRelease(zip) { [weak self] error in
                 guard let error else { NSApp.terminate(nil); return }
                 self?.presentCard(icon: "⚠️", title: "Couldn't update", lines: [error], kind: .error, lifetime: 30)

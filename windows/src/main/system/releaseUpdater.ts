@@ -27,9 +27,10 @@ export async function check(): Promise<UpdateStatus> {
   };
 }
 
-/// Downloads the update, then quits into the installer, which starts Nikxel again.
+/// Downloads the update, then quits into the installer, which starts Nikxel again. Not silent: the
+/// installer's own progress window is what shows Nikxel is updating rather than gone.
 export function install(onError: (message: string) => void): void {
   autoUpdater.downloadUpdate()
-    .then(() => autoUpdater.quitAndInstall(true, true))
+    .then(() => autoUpdater.quitAndInstall(false, true))
     .catch(e => onError(String((e as Error)?.message ?? e)));
 }

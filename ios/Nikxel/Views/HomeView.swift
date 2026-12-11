@@ -208,6 +208,7 @@ struct NextUpCard: View {
 struct UnfinishedCard: View {
     @State private var library = Library.shared
     @State private var app = AppModel.shared
+    @State private var deleting: Job?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -222,16 +223,32 @@ struct UnfinishedCard: View {
                             .lineLimit(2)
                     }
                     Spacer()
-                    if app.status[job.id] == nil {
-                        Button("Retry") { Task { await app.process(job) } }
-                            .font(Theme.font(14, .bold))
-                    } else {
+                    if app.status[job.id] != nil {
                         ProgressView()
+                    } else {
+                        // Silence can't be summarized however often it's retried: only Delete.
+                        if job.error != Summarizer.nothingHeard {
+                            Button("Retry") { Task { await app.process(job) } }
+                                .font(Theme.font(14, .bold))
+                        }
+                        Button { deleting = job } label: {
+                            if job.error == Summarizer.nothingHeard { Text("Delete").font(Theme.font(14, .bold)) }
+                            else { Image(systemName: "trash").font(.system(size: 15, weight: .semibold)) }
+                        }
+                        .foregroundStyle(Theme.red)
+                        .accessibilityLabel("Delete this recording")
                     }
                 }
+                .buttonStyle(.borderless)
             }
         }
         .card()
+        .confirmationDialog("Delete this recording?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                            titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { if let j = deleting { library.discard(j) }; deleting = nil }
+        } message: {
+            Text("The audio is deleted from this iPhone. This can't be undone.")
+        }
     }
 }
 

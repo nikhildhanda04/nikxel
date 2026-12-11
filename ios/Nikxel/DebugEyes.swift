@@ -102,7 +102,7 @@ enum DebugEyes {
             let outs: [String] = session.currentRoute.outputs.map { "\($0.portType.rawValue) \($0.portName)" }
             let avail: [String] = (session.availableInputs ?? []).map { $0.portName }
             log("in: \(ins.joined(separator: ", ")) | out: \(outs.joined(separator: ", ")) | available: \(avail.joined(separator: ", "))")
-        case "notesample", "rename", "pdf", "gtask", "senddayskip", "sendpast", "unshare", "deleteday":
+        case "notesample", "wipetest", "rename", "pdf", "gtask", "senddayskip", "sendpast", "unshare", "deleteday":
             Task { log(await feature(parts[0], parts.count > 1 ? parts[1] : "")) }
         case "signout":   // as Settings › Sign out: the server drops this iPhone's token, then the iPhone forgets it
             Task {
@@ -181,6 +181,34 @@ enum DebugEyes {
             return await Org.shared.unshare(project: a[0], meeting: a[1]) ? "Unshared" : "FAIL: \(Org.shared.note ?? "")"
         case "deleteday":
             return await Org.shared.deleteDay(arg.isEmpty ? today : arg) ? "Deleted \(arg.isEmpty ? today : arg); sent record \(DaySend.sent(arg.isEmpty ? today : arg) == nil ? "gone" : "kept")" : "FAIL: \(Org.shared.note ?? "")"
+        case "wipetest":     // removes what testing made: notes, unfinished recordings, day reviews, the chat,
+                             // the "Call Riya" reminder and the test task in Google Tasks
+            var out: [String] = []
+            let notes = lib.notes; notes.forEach { lib.delete($0) }; out.append("\(notes.count) notes")
+            let jobs = lib.jobs; jobs.forEach { lib.discard($0) }; out.append("\(jobs.count) unfinished")
+            let days = (try? FileManager.default.contentsOfDirectory(at: DayReview.dir, includingPropertiesForKeys: nil)) ?? []
+            days.forEach { try? FileManager.default.removeItem(at: $0) }; out.append("\(days.count) day files")
+            ChatModel.shared.clear(); out.append("chat cleared")
+            let store = Today.shared.store
+            let rems = Today.shared.reminders.filter { $0.title == "Call Riya" }
+            for r in rems { try? store.remove(r, commit: false) }
+            try? store.commit(); out.append("\(rems.count) reminders")
+            do {
+                let g = Google.shared, tok = try await g.token()
+                let list = try await g.send("GET", URL(string: "https://tasks.googleapis.com/tasks/v1/lists/@default/tasks?maxResults=100")!, tok, nil)
+                let test = ["Send the updated pricing deck to the client"]
+                var n = 0
+                for t in (list["items"] as? [[String: Any]]) ?? [] where test.contains(t["title"] as? String ?? "")
+                    && (t["notes"] as? String ?? "").contains("(Nikxel)") {
+                    if let id = t["id"] as? String {
+                        _ = try? await g.send("DELETE", URL(string: "https://tasks.googleapis.com/tasks/v1/lists/@default/tasks/\(id)")!, tok, nil)
+                        n += 1
+                    }
+                }
+                out.append("\(n) Google tasks")
+            } catch { out.append("Google: \(error.localizedDescription)") }
+            await Today.shared.refresh(force: true)
+            return "wiped: " + out.joined(separator: ", ")
         default: return "?"
         }
     }

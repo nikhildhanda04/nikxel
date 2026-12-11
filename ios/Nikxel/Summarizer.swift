@@ -15,13 +15,16 @@ enum Summarizer {
         var title: String?
     }
 
+    /// A recording with no speech: Retry can't help it, so the Unfinished card offers Delete instead.
+    static let nothingHeard = "Nothing was heard in this recording, so there was nothing to summarize."
+
     static func summarize(transcript raw: String, mode: CaptureMode, date: Date, duration: TimeInterval,
                           template: String? = nil,
                           status: @escaping (String) -> Void) async throws -> Output {
         let transcript = Corrections.apply(raw)
         let s = Settings.shared
         let words = transcript.split(whereSeparator: \.isWhitespace).count
-        guard words >= 3 else { throw AppError("Nothing was heard in this recording, so there was nothing to summarize.") }
+        guard words >= 3 else { throw AppError(Summarizer.nothingHeard) }
 
         switch s.engine {
         case .mac:

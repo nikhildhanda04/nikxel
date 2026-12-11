@@ -99,6 +99,11 @@ final class MacBridge {
             DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
                 fail(timeout > 30 ? "The Mac took too long to answer." : notFound)
             }
+            // A Mac that's asleep or has Nikxel closed is never found: the connection sits in
+            // "preparing" and never fails, so don't wait the whole answer timeout for it.
+            DispatchQueue.global().asyncAfter(deadline: .now() + min(timeout, 12)) {
+                if conn.state != .ready { fail(notFound) }
+            }
             var buf = Data()
             func read() {
                 conn.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { d, _, done, err in

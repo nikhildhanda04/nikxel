@@ -86,10 +86,10 @@ final class Account {
     /// A pairing code from the dashboard for a device token. nil when connected, else what to tell the user.
     func pair(code: String) async -> String? {
         let c = code.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !c.isEmpty else { return "Type the pairing code from the dashboard." }
+        guard !c.isEmpty else { return "Type the 6-digit code from Nikxel on your computer." }
         guard let r = await call("POST", "/api/pair", ["code": c], auth: false) else { return Self.unreachable }
         guard r.ok, let tok = r.obj?["deviceToken"] as? String, !tok.isEmpty else {
-            return "That code didn't work. Codes expire quickly: make a new one in the dashboard and try again."
+            return "That code didn't work. Each code works once, for 10 minutes: on your computer, Organization › Connect your phone › New code, then type the new one."
         }
         save(tok, org: "")
         email = ""

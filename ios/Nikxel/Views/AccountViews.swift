@@ -11,7 +11,6 @@ struct AccountPanel: View {
     @State private var work: Task<Void, Never>?
     /// Google's ID token, kept while the user picks start/join after "not in an organization".
     @State private var pendingID: String?
-    @State private var usingCode = false
     @State private var code = ""
     @State private var orgName = ""
     @State private var invite = ""
@@ -38,7 +37,7 @@ struct AccountPanel: View {
     }
 
     @ViewBuilder private var signedOut: some View {
-        Text("Already use Nikxel on your computer? Sign in with the same account and your organization and projects come with you.")
+        Text("Use Nikxel with the same account as on your computer. No new account.")
             .font(Theme.font(15)).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
         if let label = busy {
             HStack(spacing: 10) {
@@ -48,35 +47,49 @@ struct AccountPanel: View {
                 Button("Cancel") { work?.cancel(); work = nil; busy = nil }.buttonStyle(.bordered)
             }
         } else if let id = pendingID {
-            Text("Start an organization").font(Theme.font(15, .bold)).foregroundStyle(Theme.ink)
-            field("Its name, e.g. your company", $orgName)
-            Button("Start it") { finish(id, ["org_name": orgName.trimmingCharacters(in: .whitespaces)]) }
-                .buttonStyle(.borderedProminent).tint(Theme.ink).foregroundStyle(Theme.paper)
-                .disabled(orgName.trimmingCharacters(in: .whitespaces).isEmpty)
-            Text("Or join one").font(Theme.font(15, .bold)).foregroundStyle(Theme.ink).padding(.top, 4)
-            field("Paste the invite link from your admin", $invite)
-            Button("Join") { finish(id, ["invite": Account.inviteCode(invite)]) }
-                .buttonStyle(.borderedProminent).tint(Theme.ink).foregroundStyle(Theme.paper)
-                .disabled(invite.trimmingCharacters(in: .whitespaces).isEmpty)
-        } else if usingCode {
-            field("Pairing code from the dashboard", $code)
-            HStack(spacing: 10) {
-                Button("Connect") { run("Connecting…") { await account.pair(code: code) } }
-                    .buttonStyle(.borderedProminent).tint(Theme.ink).foregroundStyle(Theme.paper)
-                    .disabled(code.trimmingCharacters(in: .whitespaces).isEmpty)
-                Button("Back") { usingCode = false; error = nil }.buttonStyle(.bordered)
-            }
-        } else {
-            Button { signInWithGoogle() } label: {
-                Text("Sign in with Google").font(Theme.font(16, .bold)).frame(maxWidth: .infinity, minHeight: 44)
+            // A Google account that isn't in any organization: most often not the one used on the
+            // computer. Say so plainly; starting a new organization is the last, smallest choice.
+            let who = Account.profile(fromIDToken: id).email ?? "This Google account"
+            Text("\(who) isn't in your team yet").font(Theme.font(15, .bold)).foregroundStyle(Theme.ink)
+            Text("Use the account you use in Nikxel on your computer, or the code it shows.")
+                .font(Theme.font(14)).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
+            Button { pendingID = nil; error = nil } label: {
+                Text("Use a code from my computer").font(Theme.font(16, .bold)).frame(maxWidth: .infinity, minHeight: 44)
             }
             .buttonStyle(.borderedProminent).tint(Theme.ink).foregroundStyle(Theme.paper)
-            Button { usingCode = true; error = nil } label: {
-                Text("Use a pairing code instead").font(Theme.font(15, .semibold)).frame(maxWidth: .infinity, minHeight: 40)
+            Button { pendingID = nil; Google.shared.disconnect(); signInWithGoogle() } label: {
+                Text("Try another Google account").font(Theme.font(15, .semibold)).frame(maxWidth: .infinity, minHeight: 40)
+            }
+            .buttonStyle(.bordered).tint(Theme.ink)
+            DisclosureGroup("New to Nikxel, or invited by someone?") {
+                VStack(alignment: .leading, spacing: 8) {
+                    field("Paste the invite link from your admin", $invite)
+                    Button("Join") { finish(id, ["invite": Account.inviteCode(invite)]) }
+                        .buttonStyle(.bordered).tint(Theme.ink)
+                        .disabled(invite.trimmingCharacters(in: .whitespaces).isEmpty)
+                    field("Or start an organization: its name", $orgName)
+                    Button("Start it") { finish(id, ["org_name": orgName.trimmingCharacters(in: .whitespaces)]) }
+                        .buttonStyle(.bordered).tint(Theme.ink)
+                        .disabled(orgName.trimmingCharacters(in: .whitespaces).isEmpty)
+                }.padding(.top, 6)
+            }
+            .font(Theme.font(14, .semibold)).tint(Theme.muted)
+        } else {
+            Text("On your computer: Nikxel › Organization › Connect your phone › Show a code. Then type it here.")
+                .font(Theme.font(13)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+            field("6-digit code from your computer", $code)
+                .keyboardType(.numberPad)
+            Button { run("Connecting…") { await account.pair(code: code) } } label: {
+                Text("Connect").font(Theme.font(16, .bold)).frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(.borderedProminent).tint(Theme.ink).foregroundStyle(Theme.paper)
+            .disabled(code.trimmingCharacters(in: .whitespaces).isEmpty)
+            Button { signInWithGoogle() } label: {
+                Text("Or sign in with Google").font(Theme.font(15, .semibold)).frame(maxWidth: .infinity, minHeight: 40)
             }
             .buttonStyle(.bordered).tint(Theme.ink)
         }
-        if let e = error {
+        if let e = error, e != Account.notInOrg {
             Text(e).font(Theme.font(13)).foregroundStyle(Theme.red).fixedSize(horizontal: false, vertical: true)
         }
     }

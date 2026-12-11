@@ -55,7 +55,7 @@ enum CloudSync {
 
     /// The Nikxel window's Organization side: one call to the org API as this device, any method.
     /// Only these routes; the page can't reach anything else with the token. (0, nil) when unreachable.
-    static let orgRoutes = #"^/api/(org(/leave|/owner)?|me/orgs|roles(/[\w-]+)?|members(/[\w-]+)?|invites|projects(/[\w-]+(/members/[\w-]+|/meetings/[^/?#]+)?)?|shared/mine|summaries/mine/\d{4}-\d\d-\d\d)$"#
+    static let orgRoutes = #"^/api/(org(/leave|/owner)?|me/orgs|roles(/[\w-]+)?|members(/[\w-]+)?|invites|projects(/[\w-]+(/members/[\w-]+|/meetings/[^/?#]+)?)?|shared/mine|summaries/mine/\d{4}-\d\d-\d\d|pairing-code)$"#
     static func orgRequest(method: String, path: String, body: Any?) -> (status: Int, data: Any?) {
         guard ["GET", "POST", "PATCH", "PUT", "DELETE"].contains(method),
               path.range(of: orgRoutes, options: .regularExpression) != nil,

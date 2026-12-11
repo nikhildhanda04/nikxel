@@ -6,7 +6,7 @@ import UIKit
 /// iPhone from the Mac. Every 2 s the app's own window is saved to
 /// Documents/nikxel/eyes.png, and Documents/nikxel/eyes-cmd.txt is read for one
 /// command: `tab home|library|chat|today|settings`, `setup`, `selftest`, `note`,
-/// `dismiss`, `chat <message>`, `float`, `server <url>`, `pairorg <code>`, `org [home|projects|shared]`, `dayreview`, `gsignin [org name]`, `signout`.
+/// `dismiss`, `chat <message>`, `float`, `server <url>`, `pairorg <code>`, `org [home|projects|project|shared]` (project opens the first one; send it with the sheet already open), `dayreview`, `gsignin [org name]`, `api METHOD path [json]`, `share`, `signout`.
 @MainActor
 enum DebugEyes {
     private static var lastCmd = ""
@@ -76,6 +76,23 @@ enum DebugEyes {
                 } catch { out = "Google: \(error.localizedDescription)" }
                 try? out.write(to: Paths.root.appendingPathComponent("eyes-log.txt"), atomically: true, encoding: .utf8)
                 app.say(Bubble(kind: .ready, icon: "person", title: String(out.prefix(80))))
+            }
+        case "api":       // api METHOD /api/path [json]: calls the Nikxel server as this iPhone; status and reply go to eyes-log.txt
+            Task {
+                let a = parts.count > 1 ? parts[1].split(separator: " ", maxSplits: 2).map(String.init) : []
+                guard a.count >= 2 else { return }
+                let body = a.count > 2 ? (try? JSONSerialization.jsonObject(with: Data(a[2].utf8))) as? [String: Any] : nil
+                let r = await Account.shared.call(a[0], a[1], body)
+                let json = r?.json.flatMap { try? JSONSerialization.data(withJSONObject: $0) }.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+                try? "\(r?.status ?? 0) \(json)".write(to: Paths.root.appendingPathComponent("eyes-log.txt"), atomically: true, encoding: .utf8)
+            }
+        case "share":     // share: the newest note to the first project, as Share to a Project… does; outcome to eyes-log.txt
+            Task {
+                var out = "no note or project"
+                if let n = Library.shared.notes.first, let p = try? await Account.shared.projects().first {
+                    out = await Account.shared.share(n, to: p) ?? "Shared \(n.title) to \(p.name)"
+                }
+                try? out.write(to: Paths.root.appendingPathComponent("eyes-log.txt"), atomically: true, encoding: .utf8)
             }
         case "signout": Account.shared.signOut()
         case "dayreview": // dayreview: writes today's Day in review, as Today's button does

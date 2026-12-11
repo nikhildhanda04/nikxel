@@ -20,7 +20,8 @@ struct OrgView: View {
     #if DEBUG
     /// The eyes command `org <tab>`: the tab to show when the sheet opens.
     static var eyesPending: Tab?
-    static func eyesTab(_ o: Any?) -> Tab { o as? String == "projects" ? .projects : o as? String == "shared" ? .shared : .home }
+    static func eyesTab(_ o: Any?) -> Tab { ["projects", "project"].contains(o as? String ?? "") ? .projects : o as? String == "shared" ? .shared : .home }
+    @State private var eyesProject: Org.Project?
     #endif
     @State private var org = Org.shared
     @State private var account = Account.shared
@@ -65,7 +66,11 @@ struct OrgView: View {
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await org.load() }
         #if DEBUG
-        .onReceive(NotificationCenter.default.publisher(for: .eyesOrg)) { n in tab = Self.eyesTab(n.object) }
+        .onReceive(NotificationCenter.default.publisher(for: .eyesOrg)) { n in
+            tab = Self.eyesTab(n.object)
+            if n.object as? String == "project" { eyesProject = org.state?.projects.first }
+        }
+        .navigationDestination(item: $eyesProject) { ProjectPageView(id: $0.id, name: $0.name) }
         .onAppear { if let t = Self.eyesPending { tab = t; Self.eyesPending = nil } }
         #endif
         .task(id: account.signedIn) { if account.signedIn { org.note = nil; await org.load() } }

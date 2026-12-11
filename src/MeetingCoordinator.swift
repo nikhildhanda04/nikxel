@@ -12,6 +12,8 @@ class MeetingCoordinator: AudioRecorderDelegate {
     var detectedSource: () -> String? = { nil }
     /// What it saw when this recording started: the meeting's source tag (MeetingSource).
     private var startedFrom: String?
+    /// Started by a detected call or mic app rather than by the user: these stop themselves when the call does.
+    private(set) var autoStarted = false
 
     /// Set while a recording is being transcribed/summarized. A double-click on
     /// the avatar used to start a fresh recording here, which buried the work in
@@ -41,9 +43,10 @@ class MeetingCoordinator: AudioRecorderDelegate {
     /// to stop it landed in that gap and started a second recording.
     /// Starts or stops recording. False when ignored (the recorder hasn't caught up with the last toggle).
     @discardableResult
-    func toggleRecording() -> Bool {
+    func toggleRecording(auto: Bool = false) -> Bool {
         guard !switching else { return false }
         if recorder.isRecording {
+            autoStarted = false
             switching = true
             stateMachine.stopRecording()
             nikxelView?.recordingStartedAt = nil
@@ -51,6 +54,7 @@ class MeetingCoordinator: AudioRecorderDelegate {
             return true
         }
         switching = true
+        autoStarted = auto
         stateMachine.startRecording()
         nikxelView?.recordingStartedAt = CACurrentMediaTime()
         MeetSpeakers.shared.start()
@@ -72,6 +76,7 @@ class MeetingCoordinator: AudioRecorderDelegate {
 
     func recorderDidStop(artifacts: RecordingArtifacts?, error: Error?) {
         switching = false
+        autoStarted = false
         let meet = MeetSpeakers.shared.stop()
         stateMachine.stopRecording()
         nikxelView?.recordingStartedAt = nil

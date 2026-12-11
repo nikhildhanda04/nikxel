@@ -209,6 +209,8 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             name: NSWorkspace.didWakeNotification,
             object: nil
         )
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(handleWillSleep), name: NSWorkspace.willSleepNotification, object: nil)
         // Lifting the lid doesn't always wake the Mac (it may never have
         // slept), but the unlock after it always comes: the open-tasks bubble.
         DistributedNotificationCenter.default().addObserver(
@@ -665,12 +667,37 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     /// Any other app took the microphone: offer to record that too, unless a call prompt already covers it.
     func offerToRecord(micApp: String?) {
+        endAutoRecordingWhenCallEnds()
         guard let app = micApp else {
             if !meetingDetector.isInMeeting { dismissRecordPrompt() }
             return
         }
         guard !meetingDetector.isInMeeting else { return }
         askToRecord(title: "\(app) is using your mic", autoRecord: false)
+    }
+
+    private var callEndTimer: Timer?
+
+    /// A recording a call or mic app started stops once neither is there any more (20 s of grace, since a
+    /// call can drop out of detection for a moment). A WhatsApp voice note holds the mic only while it's
+    /// being recorded; the recording used to run on for hours after it was sent.
+    private func endAutoRecordingWhenCallEnds() {
+        callEndTimer?.invalidate(); callEndTimer = nil
+        guard meetingCoordinator.isRecording, meetingCoordinator.autoStarted,
+              !meetingDetector.isInMeeting, meetingDetector.micApp == nil else { return }
+        callEndTimer = Timer.scheduledTimer(withTimeInterval: 20, repeats: false) { [weak self] _ in
+            guard let self, self.meetingCoordinator.isRecording, self.meetingCoordinator.autoStarted,
+                  !self.meetingDetector.isInMeeting, self.meetingDetector.micApp == nil else { return }
+            cblog("NikxelApp: the call ended — stopping the recording it started")
+            self.meetingCoordinator.toggleRecording()
+        }
+    }
+
+    /// Closing the lid (or any sleep) ends a recording: nobody is there to talk, and it would run on, empty, till they're back.
+    @objc func handleWillSleep() {
+        guard meetingCoordinator.isRecording else { return }
+        cblog("NikxelApp: the Mac is going to sleep — stopping the recording")
+        meetingCoordinator.toggleRecording()
     }
 
     private func dismissRecordPrompt() {
@@ -681,6 +708,7 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// A call or Meet just started and nothing is recording: ask once. At most every 30 min, since a
     /// Meet tab moved to the background drops out of detection and comes back as a "new" call.
     private func offerToRecord(_ inMeeting: Bool) {
+        endAutoRecordingWhenCallEnds()
         guard inMeeting else {
             // The call ended with the question still up: it's moot now.
             if meetingDetector.micApp == nil { dismissRecordPrompt() }
@@ -698,7 +726,7 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
               Date().timeIntervalSince(promptedAt[title] ?? .distantPast) > 30 * 60 else { return }
         promptedAt[title] = Date()
         if autoRecord {
-            if meetingCoordinator.toggleRecording() {
+            if meetingCoordinator.toggleRecording(auto: true) {
                 NikxelView.tell(icon: "🎙️", title: recording, lines: ["Double-click me to stop."], lifetime: 6)
             }
             return
@@ -709,7 +737,7 @@ class NikxelAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 Learning.count("call.record")
                 self?.recordPrompt = nil
                 guard let mc = self?.meetingCoordinator, !mc.isRecording else { return }
-                mc.toggleRecording()
+                mc.toggleRecording(auto: true)
             }),
             ("Not now", { [weak self] in Learning.count("call.skip"); self?.recordPrompt = nil }),
         ])

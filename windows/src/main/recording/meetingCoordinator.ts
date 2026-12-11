@@ -30,6 +30,8 @@ export class MeetingCoordinator implements AudioRecorderDelegate {
   detectedSource: () => string | null = () => null;
   /// What it saw when this recording started: the meeting's source tag (MeetingSource).
   private startedFrom: string | null = null;
+  /// Started by a detected call or mic app rather than by the user: these stop themselves when the call does.
+  autoStarted = false;
 
   /// Set while a recording is being transcribed/summarized. A double-click on
   /// the avatar used to start a fresh recording here, which buried the work in
@@ -64,9 +66,10 @@ export class MeetingCoordinator implements AudioRecorderDelegate {
   /// the double-click meant to stop it landed in that gap and started a
   /// second recording.
   /// Starts or stops recording. False when ignored (the recorder hasn't caught up with the last toggle).
-  toggleRecording(): boolean {
+  toggleRecording(auto = false): boolean {
     if (this.switching) return false;
     if (this.recorder.isRecording) {
+      this.autoStarted = false;
       this.switching = true;
       this.stateMachine.stopRecording();
       ui.setRecordingStartedAt(null);
@@ -75,6 +78,7 @@ export class MeetingCoordinator implements AudioRecorderDelegate {
       return true;
     }
     this.switching = true;
+    this.autoStarted = auto;
     this.stateMachine.startRecording();
     ui.setRecordingStartedAt(Date.now());
     MeetSpeakers.shared.start();
@@ -151,6 +155,7 @@ export class MeetingCoordinator implements AudioRecorderDelegate {
 
   recorderDidStop(artifacts: RecordingArtifacts | null, error: Error | null): void {
     this.switching = false;
+    this.autoStarted = false;
     const meet = MeetSpeakers.shared.stop();
     this.stateMachine.stopRecording();
     ui.setRecordingStartedAt(null);

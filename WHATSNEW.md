@@ -16,7 +16,10 @@ the first time someone opens Nikxel after updating (and again from Show me).
   meeting summary, pointing at its Push to dashboard bar.
 -->
 
-## 2026-12-09
+## 2026-12-11
+
+### Recordings stop when the call does
+A recording Nikxel started for a call, by itself or after you said Record, now stops about 20 seconds after the call ends. Sending a WhatsApp voice note no longer leaves Nikxel recording for hours. Closing the lid or putting the computer to sleep stops any recording too.
 
 ### Where each meeting came from
 Every meeting in Library now has a tag saying where it came from: Google Meet, Zoom, a WhatsApp call, a phone or FaceTime call, or Recorded when you started it yourself. Meetings you already had are tagged from their transcripts. Search for a tag to find them, like "WhatsApp call".

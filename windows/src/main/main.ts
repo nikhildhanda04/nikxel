@@ -42,7 +42,7 @@ import { showAboutMe } from "./system/aboutMe";
 import { OnboardingWindowController } from "./system/onboarding";
 import { Permissions } from "./system/permissions";
 import { SupportLogs } from "./system/supportLogs";
-import { UpdateError, UpdateStatus, Updater } from "./system/updater";
+import { lastFailure, UpdateError, UpdateStatus, Updater } from "./system/updater";
 import * as ReleaseUpdater from "./system/releaseUpdater";
 import { ChatbotEngine, Delivered } from "./whatsapp/chatbotEngine";
 import { ChromeWhatsApp } from "./whatsapp/chromeWhatsApp";
@@ -111,6 +111,7 @@ class NikxelApp {
   /// Meet tab moved to the background drops out of detection and comes back as a "new" call.
   /// Port of NikxelApp.offerToRecord.
   private offerToRecord(inMeeting: boolean): void {
+    this.endAutoRecordingWhenCallEnds();
     if (!inMeeting) {
       // The call ended with the question still up: it's moot now.
       if (!this.meetingDetector.micApp) this.dismissRecordPrompt();
@@ -123,8 +124,27 @@ class NikxelApp {
   /// Any other app took the microphone: offer to record that too, unless a
   /// call prompt already covers it. Port of NikxelApp.offerToRecord(micApp:).
   private offerToRecordMic(app: string | null): void {
+    this.endAutoRecordingWhenCallEnds();
     if (!app) { if (!this.meetingDetector.isInMeeting) this.dismissRecordPrompt(); return; }
     if (!this.meetingDetector.isInMeeting) this.askToRecord(`${app} is using your mic`, false);
+  }
+
+  private callEndTimer: NodeJS.Timeout | null = null;
+
+  /// A recording a call or mic app started stops once neither is there any more (20 s of grace, since a
+  /// call can drop out of detection for a moment). A WhatsApp voice note holds the mic only while it's
+  /// being recorded; the recording used to run on for hours after it was sent.
+  private endAutoRecordingWhenCallEnds(): void {
+    if (this.callEndTimer) { clearTimeout(this.callEndTimer); this.callEndTimer = null; }
+    const over = () => this.meetingCoordinator.isRecording && this.meetingCoordinator.autoStarted
+      && !this.meetingDetector.isInMeeting && !this.meetingDetector.micApp;
+    if (!over()) return;
+    this.callEndTimer = setTimeout(() => {
+      this.callEndTimer = null;
+      if (!over()) return;
+      cblog("NikxelApp: the call ended — stopping the recording it started");
+      this.meetingCoordinator.toggleRecording();
+    }, 20_000);
   }
 
   /// When each prompt was last shown, by title, and whether one is on screen.
@@ -143,7 +163,7 @@ class NikxelApp {
     if (this.meetingCoordinator.isRecording || Date.now() - (this.promptedAt.get(title) ?? 0) < 30 * 60_000) return;
     this.promptedAt.set(title, Date.now());
     if (autoRecord) {
-      if (this.meetingCoordinator.toggleRecording()) ui.tell({ icon: "🎙️", title: recording, lines: ["Double-click me to stop."], lifetime: 6 });
+      if (this.meetingCoordinator.toggleRecording(true)) ui.tell({ icon: "🎙️", title: recording, lines: ["Double-click me to stop."], lifetime: 6 });
       return;
     }
     this.recordPromptUp = true;
@@ -151,7 +171,7 @@ class NikxelApp {
       { title: "Record", action: () => {
         this.recordPromptUp = false;
         Learning.count("call.record");
-        if (!this.meetingCoordinator.isRecording) this.meetingCoordinator.toggleRecording();
+        if (!this.meetingCoordinator.isRecording) this.meetingCoordinator.toggleRecording(true);
       } },
       { title: "Not now", action: () => { this.recordPromptUp = false; Learning.count("call.skip"); } },
     ] });
@@ -176,6 +196,10 @@ class NikxelApp {
     this.meetingCoordinator.detectedSource = () => this.meetingDetector?.source ?? null;
     MeetingSource.onRefined(() => Dashboard.refresh());
     this.startUpdatePolling();
+    // The update window says what went wrong and closes; Nikxel says it again once it's back.
+    const failed = lastFailure();
+    if (failed) setTimeout(() => this.presentCard({ icon: "⚠️", title: "The last update didn't finish", kind: "warning", lifetime: 60,
+      lines: [failed, "Copy logs from the tray menu and send them to your admin."] }), 8000);
     this.avatar = createAvatarWindow(sm, {
       onDoubleClick: () => { if (!CoachTour.gesture?.("double")) this.meetingCoordinator.toggleRecording(); },
       onDrag: () => { CoachTour.gesture?.("drag"); },
@@ -252,6 +276,12 @@ class NikxelApp {
     // miss. On wake, everything that cares re-checks (the day logger backfills,
     // the reminder watcher refetches).
     const wake = () => setImmediate(() => bus.emit("wake"));
+    // Closing the lid (or any sleep) ends a recording: nobody is there to talk, and it would run on, empty.
+    powerMonitor.on("suspend", () => {
+      if (!this.meetingCoordinator.isRecording) return;
+      cblog("NikxelApp: the PC is going to sleep — stopping the recording");
+      this.meetingCoordinator.toggleRecording();
+    });
     powerMonitor.on("resume", wake);
     powerMonitor.on("unlock-screen", wake);
     bus.on("wake", () => this.dayLogger.backfillIfMissed());

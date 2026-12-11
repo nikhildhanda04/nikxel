@@ -260,6 +260,9 @@ final class AppModel {
 
     // MARK: Keeping it alive in the background
 
+    /// Background task ids registered in this launch; iOS forbids registering one twice.
+    private static var registeredBG: Set<String> = []
+
     private func beginBackground(_ job: Job) -> UIBackgroundTaskIdentifier {
         // Keeps the summary going after the user leaves the app (iOS 26 continued
         // processing, with the system's progress UI). Registered per task, right before
@@ -267,11 +270,19 @@ final class AppModel {
         // submitting an unregistered id is an uncatchable assertion, so only submit
         // when registration worked. Only possible while the app is in the foreground.
         let id = "com.nikxel.Nikxel.summary.\(job.stamp)"
-        let registered = UIApplication.shared.applicationState == .active
-            && BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: .main) { task in
-                guard let t = task as? BGContinuedProcessingTask else { task.setTaskCompleted(success: false); return }
-                MainActor.assumeIsolated { AppModel.shared.adopt(t) }
-            }
+        // Registering an id twice is also an uncatchable assertion (Retry on the same
+        // recording, or a job picked up again after a relaunch): register each id once.
+        let registered: Bool
+        if Self.registeredBG.contains(id) {
+            registered = UIApplication.shared.applicationState == .active
+        } else {
+            registered = UIApplication.shared.applicationState == .active
+                && BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: .main) { task in
+                    guard let t = task as? BGContinuedProcessingTask else { task.setTaskCompleted(success: false); return }
+                    MainActor.assumeIsolated { AppModel.shared.adopt(t) }
+                }
+            if registered { Self.registeredBG.insert(id) }
+        }
         let fallback = UIApplication.shared.beginBackgroundTask(withName: "summary-\(job.stamp)") {}
         guard registered else { return fallback }
         let request = BGContinuedProcessingTaskRequest(

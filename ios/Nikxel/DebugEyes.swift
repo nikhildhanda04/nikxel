@@ -1,6 +1,7 @@
 #if DEBUG
 import SwiftUI
 import UIKit
+import AVFoundation
 
 /// Debug builds, `-eyes YES`: lets a developer see and steer the app on a real
 /// iPhone from the Mac. Every 2 s the app's own window is saved to
@@ -94,6 +95,12 @@ enum DebugEyes {
                 }
                 try? out.write(to: Paths.root.appendingPathComponent("eyes-log.txt"), atomically: true, encoding: .utf8)
             }
+        case "route":     // route: the audio input and output in use right now
+            let session = AVAudioSession.sharedInstance()
+            let ins: [String] = session.currentRoute.inputs.map { "\($0.portType.rawValue) \($0.portName)" }
+            let outs: [String] = session.currentRoute.outputs.map { "\($0.portType.rawValue) \($0.portName)" }
+            let avail: [String] = (session.availableInputs ?? []).map { $0.portName }
+            log("in: \(ins.joined(separator: ", ")) | out: \(outs.joined(separator: ", ")) | available: \(avail.joined(separator: ", "))")
         case "notesample", "rename", "pdf", "gtask", "senddayskip", "sendpast", "unshare", "deleteday":
             Task { log(await feature(parts[0], parts.count > 1 ? parts[1] : "")) }
         case "signout":   // as Settings › Sign out: the server drops this iPhone's token, then the iPhone forgets it

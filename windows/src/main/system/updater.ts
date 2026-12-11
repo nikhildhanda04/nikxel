@@ -406,6 +406,18 @@ Relaunch
   }
 }
 
+/// The last update run's failure, once: what the update window said ("Couldn't download the update…") when the
+/// run in update.log didn't complete. Marks the log so the same failure isn't told twice. null when it worked.
+export function lastFailure(log: string = Updater.logPath): string | null {
+  let text: string;
+  try { text = fs.readFileSync(log, "utf8"); } catch { return null; }
+  const run = text.slice(text.lastIndexOf("=== update started"));
+  if (!run.startsWith("=== update started") || run.includes("=== update complete") || run.includes("=== failure shown")) return null;
+  try { fs.appendFileSync(log, "=== failure shown\n"); } catch { /* read-only: it may show again */ }
+  const said = run.split(/\r?\n/).filter(l => l.startsWith("--- ") && !/^--- (before|after|relaunch|npm|downloading)/.test(l));
+  return (said.find(l => /fail|couldn't/i.test(l)) ?? said[said.length - 1] ?? "--- The update stopped part way.").slice(4);
+}
+
 export const Updater = {
   logPath: nikxelPath("update.log"),
   get repoRoot(): string | null { return findRepoRoot(); },
